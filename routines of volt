@@ -5116,6 +5116,9 @@ class jump_shot:
 
         if target_height < 30:
             angle = math.asin(cap((ball_height - 30) / 165, -1, 1))
+            # RedUtils recalculates FlatNorm from the already adjusted
+            # ShotDirection at this second surface-height correction.
+            flat_direction = self._flat_norm(self.shot_direction, normal)
             self.shot_direction = (
                 flat_direction * math.cos(angle)
                 + normal * math.sin(angle)
@@ -5453,7 +5456,7 @@ class jump_shot:
         car = agent.me
         target = self.arrive_target
         target_normal, _, _, _ = self._nearest_surface(target)
-        target_direction = self._flat_norm(self.shot_direction, target_normal)
+        target_direction = self._flat_norm(self.shot_direction, self.surface_normal)
         to_target = self._flat_norm(target - car.location, target_normal)
 
         speed = car.velocity.magnitude()
