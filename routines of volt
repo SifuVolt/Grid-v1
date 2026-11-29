@@ -4966,9 +4966,6 @@ class jump_shot:
         self.wall_plan_last_update = -1.0
         self.wall_plan_target = None
         self.wall_dodge_direction = None
-        self.approach_stage = 0
-        self.approach_initialized = False
-        self.approach_side = 0
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
 
@@ -5271,68 +5268,9 @@ class jump_shot:
             if not self.wall_shot_active:
                 final_target = cap_in_field(agent, final_target)
 
-            # Use a separate staging target for the ground drive. Contact
-            # geometry and every launch/reachability check remain tied to
-            # final_target, not the temporary flank waypoint.
+            # Drive directly toward the hitbox-aware contact target.
+            # The temporary flank/drive-out stage is intentionally disabled.
             drive_target = final_target
-            approach_ready = True
-            if (
-                t_j > 0.35
-                and self.targets is not None
-                and not self.wall_shot_active
-            ):
-                if not self.approach_initialized:
-                    car_to_ball = (
-                        self.ball_location - agent.me.location
-                    ).flatten().normalize()
-                    shot_forward = self.shot_vector.flatten().normalize()
-                    alignment = (
-                        car_to_ball.dot(shot_forward)
-                        if car_to_ball.magnitude() > 0.001
-                        and shot_forward.magnitude() > 0.001 else 1.0
-                    )
-                    if alignment < 0.88:
-                        lateral = shot_forward.cross(Vector(z=1)).flatten()
-                        if lateral.magnitude() > 0.001:
-                            lateral = lateral.normalize()
-                            self.approach_side = sign(
-                                (agent.me.location - self.ball_location).dot(lateral)
-                            ) or 1
-                            self.approach_stage = 0
-                    else:
-                        self.approach_stage = 1
-                    self.approach_initialized = True
-
-                if self.approach_stage == 0:
-                    car_to_ball = (
-                        self.ball_location - agent.me.location
-                    ).flatten().normalize()
-                    shot_forward = self.shot_vector.flatten().normalize()
-                    current_alignment = (
-                        car_to_ball.dot(shot_forward)
-                        if car_to_ball.magnitude() > 0.001
-                        and shot_forward.magnitude() > 0.001 else 1.0
-                    )
-                    if current_alignment >= 0.88:
-                        self.approach_stage = 1
-                        drive_target = final_target
-                    else:
-                        drive_target = _shot_approach_target(
-                            agent, self.ball_location, final_target,
-                            self.shot_vector, t_j, self.approach_side
-                        )
-                        if agent.me.location.flat_dist(drive_target) <= 220:
-                            self.approach_stage = 1
-                            drive_target = final_target
-                            print(
-                                "[JUMP APPROACH] flank reached; committing to jump-shot contact",
-                                flush=True
-                            )
-                        else:
-                            approach_ready = False
-            else:
-                self.approach_stage = 1
-                self.approach_initialized = True
 
             if not self.wall_shot_active:
                 drive_target = cap_in_field(agent, drive_target)
@@ -5439,8 +5377,7 @@ class jump_shot:
                 and local_offset_target.x > 0
             )
             normal_ready = (
-                approach_ready
-                and (close_enough or aligned)
+                (close_enough or aligned)
                 and T <= self.needed_jump_time * 1.08
             )
 
