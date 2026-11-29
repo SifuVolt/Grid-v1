@@ -1843,9 +1843,24 @@ class Bot(VirxERLU):
         return utils.cap_in_field(self, target)
 
     def _king_save_targets(self, location):
-        direction = (location - self.me.location).flatten().normalize()
+        direction = (location - self.me.location).flatten()
         if direction.magnitude() < 0.001:
-            direction = (self.friend_goal.location - location).flatten().normalize()
+            direction = (self.friend_goal.location - location).flatten()
+        side = utils.side(self.team)
+        start = Vector(x=-side)
+        end = Vector(x=side)
+        unit = direction.normalize()
+        flag = unit.dot(end.cross(Vector(z=-1))) < 0
+        flag2 = unit.dot(start.cross(Vector(z=-1))) > 0
+        inside = (
+            (flag2 and flag)
+            if end.dot(start.cross(Vector(z=-1))) > 0
+            else (flag2 or flag)
+        )
+        if not inside:
+            boundary = end if start.dot(unit) < end.dot(unit) else start
+            direction = boundary.normalize() * direction.magnitude()
+        direction = direction.normalize()
         center = location + direction * 2000.0
         lateral = Vector(-direction.y, direction.x, 0) * 450.0
         return center + lateral, center - lateral
