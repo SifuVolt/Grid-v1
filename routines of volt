@@ -5918,28 +5918,74 @@ class jump_shot:
         return corrected_left, corrected_right, corrected_top, corrected_bottom
 
     def _king_goal_shot_target(self, agent, ball_location, ball_velocity, time_remaining):
-        # King.DefaultShotCheck -> Target.Clamp(Ball), including the predicted
-        # post-hit velocity and ball-radius-corrected goal opening.
+        # King.DefaultShotCheck -> Target.Clamp(Ball). Rebuild the same Target
+        # surface from the selected target pair; goal targets use Goal's special
+        # radius-offset plane, while arbitrary targets use Target(topLeft,bottomRight).
         if self.targets is not None and len(self.targets) >= 2:
-            a = self.targets[0]
-            b = self.targets[1]
-            a = a if isinstance(a, Vector) else Vector(*a)
-            b = b if isinstance(b, Vector) else Vector(*b)
-            goal_y = (a.y + b.y) * 0.5
+            top_left = (
+                self.targets[0] if isinstance(self.targets[0], Vector)
+                else Vector(*self.targets[0])
+            )
+            bottom_right = (
+                self.targets[1] if isinstance(self.targets[1], Vector)
+                else Vector(*self.targets[1])
+            )
+            goal_y = (top_left.y + bottom_right.y) * 0.5
+            goal_side = 1 if goal_y >= 0 else -1
+            is_goal_target = (
+                abs(abs(goal_y) - 5120) < 400
+                and abs(abs(top_left.x) - 890) < 300
+                and abs(abs(bottom_right.x) - 890) < 300
+                and abs(top_left.y - bottom_right.y) < 100
+            )
+            if is_goal_target:
+                # Goal(Team, shootAwayFromGoal) swaps the two corners but
+                # keeps the outward normal based on the goal's team side.
+                if (top_left.x - bottom_right.x) * goal_side >= 0:
+                    top_left = Vector(890 * goal_side, goal_y, 640)
+                    bottom_right = Vector(-890 * goal_side, goal_y, 0)
+                else:
+                    top_left = Vector(-890 * goal_side, goal_y, 0)
+                    bottom_right = Vector(890 * goal_side, goal_y, 640)
+                surface = self._king_goal_surface(
+                    top_left, bottom_right, goal_side
+                )
+            else:
+                goal_line = (
+                    bottom_right - top_left
+                ).flatten().normalize()
+                target_delta = top_left - bottom_right
+                normal = target_delta.cross(Vector(z=1)).normalize()
+                x_axis = target_delta.flatten().normalize()
+                surface = (
+                    (top_left + bottom_right) * 0.5,
+                    normal,
+                    x_axis,
+                    Vector(z=1),
+                    max(
+                        top_left.flatten().dist(bottom_right.flatten()) - 186.3,
+                        1
+                    ),
+                    max(abs(top_left.z - bottom_right.z) - 186.3, 1),
+                    goal_line
+                )
         else:
-            goal_y = 5120 * (1 if int(agent.team) == 0 else -1)
-        goal_side = 1 if goal_y >= 0 else -1
-        top_left = Vector(890 * goal_side, goal_y, 640)
-        bottom_right = Vector(-890 * goal_side, goal_y, 0)
-        surface = self._king_goal_surface(top_left, bottom_right, goal_side)
-        goal_line = surface[6]
+            goal_side = 1 if int(agent.team) == 0 else -1
+            top_left = Vector(890 * goal_side, 5120 * goal_side, 640)
+            bottom_right = Vector(-890 * goal_side, 5120 * goal_side, 0)
+            surface = self._king_goal_surface(
+                top_left, bottom_right, goal_side
+            )
 
+        goal_line = surface[6]
         car_final_velocity = (
             (ball_location - agent.me.location) / max(time_remaining, 0.001)
         ).cap(0, 2300)
         ball_after_velocity = (
             car_final_velocity
-            + self._flatten_about(ball_velocity, car_final_velocity.normalize()) * 0.8
+            + self._flatten_about(
+                ball_velocity, car_final_velocity.normalize()
+            ) * 0.8
         )
         corrected_left, corrected_right, corrected_top, corrected_bottom = (
             self._king_goal_corrected_limits(
@@ -6686,7 +6732,7 @@ class jump_shot:
                     agent.me.forward,
                     agent.me.up.cross(agent.me.forward).normalize(),
                     agent.me.up
-                ) <= 92.75
+                ) < 93.15
             )
 
             if not agent.me.airborne:
