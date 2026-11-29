@@ -6332,7 +6332,8 @@ class ground_shot:
                 agent.ball.location
                 - (self.shot_vector * agent.best_shot_value)
             )
-            distance_remaining = (
+            distance_remaining = max(
+                0.0,
                 drive_target.flat_dist(agent.me.location)
                 - agent.me.hitbox.length / 3
             )
@@ -6342,13 +6343,16 @@ class ground_shot:
         else:
             # The old lateral _shot_approach_target adjustment is retired:
             # Arrive now owns the setup waypoint and final shot-direction entry.
-            distance_remaining = (
+            distance_remaining = max(
+                0.0,
                 self.offset_target.flat_dist(agent.me.location)
                 - agent.me.hitbox.length / 3
             )
-            speed_required = (
+            speed_required = cap(
                 max(distance_remaining, drive_distance_remaining)
-                / time_remaining
+                / time_remaining,
+                0.0,
+                max_speed
             )
             agent.dbg_2d(f"Speed required: {speed_required}")
 
