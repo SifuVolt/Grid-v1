@@ -710,6 +710,7 @@ class double_jump:
         self.prev_jump = False
         self.counter = 0
         self.should_chip = False
+        self.arrive = Arrive()
 
     def update(self, shot):
         self.base_intercept_time = shot.intercept_time
@@ -925,39 +926,35 @@ class double_jump:
             self._finish(agent)
             return
 
-        # Keep Volt's existing approach-target adjustment.
-        final_target = self.offset_target.copy().flatten()
+        # Arrive at the shot setup point before the Grid-calculated jump
+        # window. The old lateral approach offset is replaced by the same
+        # direction-aware Arrive used by ground_shot and jump_shot.
+        final_target = cap_in_field(
+            agent, self.offset_target.copy().flatten()
+        )
         Tj = T - jump_time * 1.15
-
-        if Tj > 0 and self.targets is not None:
-            final_target = _shot_approach_target(
-                agent,
-                self.ball_location,
-                final_target,
-                self.shot_vector,
-                Tj
-            )
-
-        final_target = cap_in_field(agent, final_target)
-        local_target = agent.me.local_location(final_target)
+        ground_arrival_time = (
+            agent.time + max(0.05, Tj)
+        )
+        arrive_result = self.arrive.run(
+            agent,
+            final_target,
+            self.shot_vector,
+            ground_arrival_time,
+            boost_reserve=12.0,
+        )
+        local_target = arrive_result["local_target"]
         local_offset = agent.me.local_location(
             self.offset_target.flatten()
         )
-
-        angle_to_target = abs(Vector(x=1).angle2D(local_target))
-        distance_remaining = final_target.flat_dist(
-            agent.me.location
-        ) - agent.me.hitbox.length / 3
-
+        angle_to_target = arrive_result["angle"]
+        distance_remaining = max(
+            0.0,
+            final_target.flat_dist(agent.me.location)
+            - agent.me.hitbox.length / 3
+        )
         direction_sign = 1
         local_ball = agent.me.local_location(agent.ball.location)
-
-        if (
-            angle_to_target >= 1.6
-            and agent.me.local_velocity().x <= 1000
-            and local_ball.x < -250
-        ):
-            direction_sign = -1
 
         agent.line(
             agent.me.location,
@@ -979,16 +976,9 @@ class double_jump:
         # Ground approach: arrive at the contact point before jumping.
         # ---------------------------------------------------------
         if not self.jumping:
-            speed_required = distance_remaining / time_remaining
-
-            velocity = defaultDrive(
-                agent,
-                speed_required * direction_sign,
-                local_target
-            )[1]
-
-            if velocity == 0:
-                velocity = 1
+            velocity = arrive_result["velocity"]
+            if abs(velocity) < 0.001:
+                velocity = 1.0
 
             local_velocity = agent.me.local_velocity()
             time_to_target = distance_remaining / (
