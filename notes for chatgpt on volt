@@ -1107,5 +1107,40 @@ This file is the project handoff and change checklist. Read it before every code
 - Source-faithfulness caveat: the port uses Volt's Vector, agent.me wrapper, agent.gravity, agent.time, and controller API. The source RUBot wrapper's exact AimAt/Throttle equations were ported directly. The surface and car prediction calculations are ported into Python adapters rather than reusing Party Cannon C# types.
 - Static source checks only. No local Python compile, RLBot simulation, or in-game test was available in this edit session. User must pull/copy the updated routines of volt file into the local Volt project before testing.
 
-- Follow-up parity checks: Arrive.Eta now delegates to the persistent Drive instance (so it uses the same backwards-drive decision and current dodge eligibility as RedUtils); the full surface model was corrected to RedUtils' exact backboard/backwall positions; airborne landing-surface selection follows the source's Ground/Ceiling root selection; and jump-shot target geometry refreshes at the source 0.2-second cadence, stopping once jump timing begins.
+- Historical note: the earlier Arrive.Eta delegation-to-persistent-Drive implementation was not source-equivalent. The current port instead mirrors RedUtils Arrive.Distance/Eta overloads, which recompute the backwards choice from the live car state; the full surface model was corrected to RedUtils' exact backboard/backwall positions; airborne landing-surface selection follows the source's Ground/Ceiling root selection; and jump-shot target geometry refreshes at the source 0.2-second cadence, stopping once jump timing begins.
 - The jump-shot approach no longer calls Volt defaultDrive. The Party Cannon Drive subactions are internal to the Arrive instance, so a speedflip/dodge/wavedash/half-flip remains non-interruptible exactly as the source action intends.
+
+
+## 13. RedUtils / Party Cannon JumpShot execution port (2026-11-29)
+
+Current branch changes:
+- routines of volt latest relevant commit: 7a5773ab2c27a7f01705bdb5450b1eeca569dd73
+  - blob 9242e970f42daea7ddf363ae5aab02f0c37cdcb1
+  - file: https://github.com/SifuVolt/Grid-v1/blob/partycannon-python-port/routines%20of%20volt
+- tools for volt latest relevant commit: fa72df16c45f51f6a6b43a5cc668158b55e101a0
+  - blob f54414dc677832b1ef0e84e67e98e7d7b78c2ec3
+  - file: https://github.com/SifuVolt/Grid-v1/blob/partycannon-python-port/tools%20for%20volt
+
+Reference implementation:
+- Party Cannon / CodeRed RedUtilsV5 JumpShot.cs: https://github.com/ItsCodeRed/RedUtilsV5/blob/main/RedUtils/Actions/JumpShot.cs
+- Arrive.cs: https://github.com/ItsCodeRed/RedUtilsV5/blob/main/RedUtils/Actions/Arrive.cs
+- Drive.cs: https://github.com/ItsCodeRed/RedUtilsV5/blob/main/RedUtils/Actions/Drive.cs
+- Target.cs: https://github.com/ItsCodeRed/RedUtilsV5/blob/main/RedUtils/Objects/Target.cs
+- Tools.cs: https://github.com/ItsCodeRed/RedUtilsV5/blob/main/RedUtils/Tools.cs
+- Vec3.cs: https://github.com/ItsCodeRed/RedUtilsV5/blob/main/RedUtils/Math/Vec3.cs
+
+What changed:
+- Reinstated the earlier RedUtils Arrive/Drive + Field/Car/Surface/math adapter block into the current routines of volt snapshot. The previous branch head had lost that port entirely.
+- Replaced the base jump_shot approach/flight/dodge path with the RedUtils JumpShot sequence: DefaultShotCheck's initial ShotTarget calculation, fixed BallSlice state, source SetTargetLocation geometry, Target.Clamp goal geometry, 0.2-second target refresh, Arrive ETA/readiness gates, predictive AimAt roof orientation, three-frame jump release, and a world-space RedUtils Dodge action.
+- tools for volt now seeds the selected BallSlice, initial ShotTarget, and starting boost amount when constructing the normal jump_shot, matching the source constructor's immutable Slice/ShotTarget/start-boost state. The selected slice is retained during target refresh; ShotValid compares it against the live prediction instead of silently replacing the slice each update.
+- The final dodge no longer converts a car-local ball vector directly into pitch/yaw. It passes the world-space flattened ShotDirection into the RedUtils Dodge math, which calculates local dodge inputs from car forward direction and forward velocity. This is the key correction for the unwanted backflip behaviour.
+- Corrected AimAt to use Volt's already-local agent.me.angular_velocity directly. The previous adapter transformed it into local coordinates a second time, unlike RedUtils Car.LocalAngularVelocity.
+- Corrected Arrive.Distance/Eta to use the source static Drive.GetDistance/GetEta overloads, which recompute backwards mode from the live car state. Corrected Drive ETA to preserve the source's un-clamped distance-after-turn calculation.
+- Ported source Utils.Cap comparison/NaN semantics and MathF.Asin NaN behaviour. ReadyToJump preserves C# (1 / 2) integer division (zero) rather than silently changing it to Python 0.5.
+- The normal jump shot no longer aborts because an opponent is merely close. RedUtils' separate actual-ball-touch abort is not implemented because the current Volt ball wrapper does not expose LatestTouch.PlayerIndex. Teamplay and shot-selection rules were not changed.
+- The separate Volt side_shot fallback remains its own custom routine; this port applies to the normal jump_shot path.
+
+Important validation limits:
+- These commits were written through the GitHub file API. No local Python compile, unit test, RLBot packet simulation, or in-game test was run in this edit session.
+- The port preserves RedUtils equations, branch ordering and state transitions as translated, but it is not yet proven bit-for-bit float32 equivalent: Volt's existing Vector implementation stores float64 NumPy values, while RedUtils Vec3 stores C# float components. Do not claim binary-level parity until the numeric adapter is made float32-aware and compared against the C# source on test vectors.
+- Before calling this finished, compile the local Volt util/routines.py after copying this file, then test forward ground approaches, wall/sidewall prejumps, jump timing, forward dodge direction, and ETA/Arrive behaviour in-game. Preserve logs and compare the same packet snapshots against RedUtils calculations.
