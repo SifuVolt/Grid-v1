@@ -1934,6 +1934,34 @@ class Bot(VirxERLU):
         is_back = self._king_is_back(own, enemy)
         ball_to_goal = (ball + self.ball.velocity).dist(self.friend_goal.location)
 
+        # Preserve Volt's direct full-boost wall drive as a special attacking action.
+        # Only the teammate with the earliest King-style intercept may claim it.
+        if (
+            not self.defensive_emergency()
+            and (self.is_clear() or self.odd_tick == 0)
+        ):
+            wall_drive_owned = True
+            for friend in self.friends:
+                if getattr(friend, "demolished", False):
+                    continue
+                _, friend_eta = self._king_first_intercept(friend)
+                if (
+                    friend_eta < own["eta"] - 0.05
+                    or (
+                        abs(friend_eta - own["eta"]) <= 0.05
+                        and friend.index < self.me.index
+                    )
+                ):
+                    wall_drive_owned = False
+                    break
+            if wall_drive_owned:
+                wall_drive = tools.find_wall_drive(self)
+                if wall_drive is not None:
+                    if not self.is_clear():
+                        self.clear()
+                    self.push(wall_drive)
+                    return True
+
         # King's low-boost collection decision, before normal positioning.
         if (
             not important and not close_contest
