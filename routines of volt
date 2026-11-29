@@ -6440,6 +6440,21 @@ class jump_shot:
         )
         self.interruptible = self.drive_action_state is None
 
+    def _drive_distance_auto(self, agent, target):
+        # RedUtils Drive.GetDistance(car, target) chooses forward/reverse
+        # independently for this temporary Arrive midpoint target.
+        car = agent.me
+        forward_eta = self._drive_eta(agent, target, False, False)
+        backward_eta = self._drive_eta(agent, target, True, False)
+        backwards = (
+            backward_eta + 0.5 < forward_eta
+            and car.forward.dot(car.velocity) < 500
+            and self._flat_angle(
+                car.forward, target - car.location, car.up
+            ) > math.pi * 0.6
+        )
+        return self._drive_distance(agent, target, backwards)
+
     def _drive_to_arrive_target(self, agent, time_remaining):
         # Direct RedUtils Arrive.Run port. Arrive's Drive instance is persistent:
         # its reverse choice and active subaction survive frame-to-frame.
@@ -6526,8 +6541,8 @@ class jump_shot:
             and num8 > 1.4 + self.recovery_time
         )
 
-        drive_distance = self._drive_distance(
-            agent, halfway_target, backwards
+        drive_distance = self._drive_distance_auto(
+            agent, halfway_target
         )
         target_speed = (
             drive_distance + self._surface_distance(halfway_target, target)
