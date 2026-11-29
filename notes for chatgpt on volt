@@ -1080,7 +1080,7 @@ This file is the project handoff and change checklist. Read it before every code
 ## 16. Shot Arrive routine — first integrated implementation (2026-11-29)
 
 - Added a reusable `Arrive` controller class to `routines of volt`.
-- The waypoint calculation is based on King's RedUtils `Arrive.Run` direction offset (`min(distance * 0.4, clamped_speed * 0.8)`) and Botimus/Bumblebee's time-shifted arrival target-speed calculation. The direction offset collapses as the car gets close or when there is insufficient time for the turn.
+- The waypoint calculation is based on King's RedUtils `Arrive.Run` direction offset (`min(distance * 0.4, clamped_speed * 0.8)`) and its target-speed calculation: (drive distance to the shifted waypoint + remaining waypoint-to-contact distance) / time remaining. The direction offset collapses as the car gets close or when there is insufficient time for the turn. Botimus/Bumblebee's Arrive was inspected as a second reference for direction-aware shifting and deadline control.
 - Turn-radius and inverse turn-radius lookup tables follow RedUtils `Drive.TurnRadius` / `SpeedFromTurnRadius`; ETA now ports the RedUtils turn-distance, post-turn speed, and finite boost-distance calculation.
 - Actual steering/throttle/boost execution is delegated to Volt's existing `defaultDrive` / `defaultThrottle`, which already contain Party Cannon-style turn-curvature speed limiting and Noob Black-style boostless-distance budgeting. The Arrive layer preserves a 12-boost reserve for the strike.
 - Integrated the new Arrive controller into `ground_shot`, `jump_shot` ground approach, and `double_jump` ground approach. Jump routines set the Arrive deadline before the jump window, not at the ball-contact time.
