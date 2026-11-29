@@ -1155,3 +1155,14 @@ Important validation limits:
 - The existing Volt launch eligibility, predicted hitbox contact gate, jump counter/timing, boost controller, and post-dodge recovery remain in place. This is intentionally an orientation/dodge-only port, not the complete RedUtils JumpShot/Arrive port.
 - Added a six-principal-arena-plane nearest-surface adapter (floor, ceiling, side walls, back walls) for the surface normal used by the orientation controller. It is an approximation of RedUtils Field.NearestSurface around curved corners and should be checked in-game, especially for corner/wall transitions.
 - Not compiled or tested in Rocket League in this environment. Verify the user's actual Volt launcher/entrypoint before attributing in-game behaviour to this file; the root repo config may launch Noob Black instead of these Volt files.
+
+
+## 14. Jump-shot flip timing correction (2026-11-29)
+
+- The user reported that the King-oriented jump shot often reached the airborne stage but did not execute its flip.
+- Root cause in the prior Python state machine: it held jump using Volt's fixed jump-duration / vertical-velocity condition, then gated the dodge on predicted hitbox gap, >0.985 forward alignment, and the old ground-approach target being in front of the car. Those extra gates are not in RedUtils JumpShot.Run and could suppress a valid flip.
+- Replaced that section with the source RedUtils timing sequence: hold jump while timeRemaining > 0.075 or jump elapsed is below 0.05; explicitly release jump for at least three frames; continue holding it released until timeRemaining <= 0.05; then issue the King world-direction dodge controls. Keep the King's airborne AimAt active throughout.
+- Removed the stale local_target.x and predicted hitbox/alignment checks as dodge vetoes. They may be useful diagnostics, but they must not cancel the source-timed flip.
+- Tightened the expired-flight cutoff to timeRemaining <= -0.1, matching the source JumpShot's target-time expiry.
+- Ground approach, shot/contact geometry, boost logic, teamplay, shot selection, and Arrive remain unchanged.
+- Static source checks only; no Python compile or in-game test has been run. User must pull the latest branch commit before testing.
