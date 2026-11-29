@@ -5631,8 +5631,9 @@ class PartyCannonArrive:
         return self.drive.distance(agent, self.target)
 
     def eta(self, agent):
-        # RedUtils Arrive.Eta delegates to Drive.GetEta using the current target.
-        return _pc_get_eta(_PCCar(agent), self.target, allow_dodges=True)
+        # RedUtils Arrive.Eta delegates to its Drive instance, preserving the
+        # constructor's backwards decision and the live AllowDodges state.
+        return self.drive.eta(agent, self.target)
 
     def run(self, agent):
         car = _PCCar(agent)
