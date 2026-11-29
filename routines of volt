@@ -5130,14 +5130,8 @@ class jump_shot:
             target - self._surface_projection(
                 target,
                 normal,
-                next(
-                    plane for candidate, plane, name in self._surface_candidates()
-                    if candidate.dot(normal) > 0.999
-                ),
-                next(
-                    name for candidate, plane, name in self._surface_candidates()
-                    if candidate.dot(normal) > 0.999
-                )
+                surface_definition[1],
+                surface_name
             )[0]
         ).dot(normal)
         jump_time = self._time_to_jump(
