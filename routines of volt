@@ -4693,2110 +4693,1301 @@ class WallShot:
         return adjusted, normal, target_height
 
 
-class king_dodge:
-    """RedUtils Dodge action used by King's JumpShot final directional flip."""
-
-    def __init__(self, direction, jump_time=0.1, will_jump=True):
-        self.direction = direction
-        self.jump_time = jump_time
-        self.will_jump = will_jump
-        self.finished = False
-        self.interruptible = False
-        self.jumping = True
-        self.start_time = -1.0
-        self.input = Vector()
-        self.step = 0
-
-    def run(self, agent: VirxERLU):
-        car = agent.me
-        if self.start_time == -1:
-            self.start_time = agent.time
-            self.jumping = not car.airborne and self.will_jump
-        elapsed = agent.time - self.start_time
-
-        if not car.airborne and elapsed > (
-            (self.jump_time if self.jumping else 0) + 0.1
-        ):
-            self.finished = True
-        elif elapsed < self.jump_time and self.jumping:
-            agent.controller.jump = True
-        elif self.step < 3 and self.jumping:
-            agent.controller.jump = False
-            self.step += 1
-        elif elapsed < (self.jump_time if self.jumping else 0) + 0.6:
-            if self.input.magnitude() == 0:
-                forward = car.forward.flatten().normalize()
-                cross = Vector(forward.y, -forward.x, 0)
-                local_x = -cross.dot(self.direction)
-                local_y = -forward.dot(self.direction)
-                forward_velocity = car.forward.dot(car.velocity)
-                speed_fraction = abs(forward_velocity) / 2300
-                backwards_dodge = (
-                    local_x < 0 if abs(forward_velocity) < 100
-                    else ((local_x >= 0) != (forward_velocity > 0))
-                )
-                if backwards_dodge:
-                    local_x /= (16 / 15) * (1 + 1.5 * speed_fraction)
-                local_y /= 1 + 0.9 * speed_fraction
-                self.input = Vector(local_x, local_y, 0).normalize()
-
-            agent.controller.yaw = self.input.x
-            agent.controller.pitch = self.input.y
-            agent.controller.jump = True
-        else:
-            self.finished = True
-
-        if self.finished:
-            agent.pop()
-            return True
-        return False
-
-
 class jump_shot:
-    """
-    King/RedUtils JumpShot port for Volt's VirxERLU routine stack.
-
-    Shot target clamping, surface geometry, jump timing, Arrive, Drive,
-    AimAt, Throttle, drive subactions, airborne orientation and final Dodge
-    follow King's RedUtils implementation. Only the runtime object/packet
-    access is adapted to VirxERLU; this routine does not call Volt's
-    defaultDrive or defaultPD controllers.
-    """
-
+    # Hits a target point at a target time towards a target direction
     def __init__(self, intercept_time, targets=None):
+        self.ball_location = None
+        self.ball_velocity = Vector()
+        self.shot_vector = None
+        self.offset_target = None
         self.intercept_time = intercept_time
         self.targets = targets
-        self.shot_target = None
-        self.shot_direction = Vector()
-        self.dodge_direction = Vector()
-        self.arrive_direction = Vector()
-        self.target_location = None
-        self.arrive_target = None
-        self.surface_normal = Vector(z=1)
-        self.slice_location = None
-        self.slice_velocity = Vector()
-        self.jump_surface_normal = Vector(z=1)
+        # Reuse Aerial's predicted post-contact shot direction, but keep this
+        # as aim planning only; jump_shot retains its existing launch and
+        # nose-first dodge controller.
+        self._contact_aim = Aerial(
+            intercept_time, targets, fast_aerial=False
+        )
+        self.goal_aim_point = None
+        # Flags for what part of the routine we are in
+        self.jumping = False
+        self.dodging = False
+        self.counter = 0
+        self.jump_time = -1
+        self.needed_jump_time = -1
+        self._orientation_logged = False
+        self.quick_shot = False
+        self.side_mode = False
+        self.last_side_debug_time = -1
+        self.patience = shot_patience()
+        self.patience_applied = False
+        self.wall_shot_active = False
+        self.wall_shot_normal = None
+        self.contact_face_label = None
+        self._last_air_prediction_debug = -1.0
 
-        self.finished = False
-        self.interruptible = True
-        self.jumped = False
-        self.left_ground = False
-        self.jump_elapsed = 0.0
-        self.latest_touch_time = None
-        self.step = 0
-        self.last_boost_amount = None
-        self.update_timer = 0.0
-        self.arrive_eta = 999.0
-        self.on_time = False
-        self.recovery_time = 0.0
-        self.drive_backwards = None
-        self.started = False
-        self.drive_time_on_ground = 0.0
-        self.drive_action = None
-        self.drive_action_state = None
-        self.drive_allow_dodges = False
-        self.drive_time_remaining = 0.0
-        self.drive_target = None
-        self.drive_target_speed = 2300.0
-        self.drive_allow_dodges = False
-        self.drive_waste_boost = True
-        self.drive_finished = False
-        self.arrive_finished = False
+    def _predict_air_orientation(self, agent, horizon, controls):
+        return _predict_car_orientation(agent, horizon, controls)
+
+    def _set_jump_shot_orientation(self, agent):
+        local_shot_direction = agent.me.local(
+            self.shot_vector.flatten().normalize()
+        )
+        if local_shot_direction.flatten().magnitude() < 0.001:
+            local_shot_direction = agent.me.local(
+                self.ball_location - agent.me.location
+            ).flatten()
+
+        defaultPD(agent, local_shot_direction.flatten())
+
+        ball_is_airborne = self.ball_location.z > 130
+        ball_is_above_car = self.ball_location.z > agent.me.location.z + 65
+        hold_s = (
+            ball_is_airborne
+            and ball_is_above_car
+            and not self.quick_shot
+        )
+
+        if hold_s:
+            agent.controller.pitch = 1
+            yaw_command = agent.controller.yaw
+            if abs(yaw_command) > 0.08:
+                agent.controller.roll = -0.20 * sign(yaw_command)
+            else:
+                agent.controller.roll = 0
+
+        controls = (
+            agent.controller.roll,
+            agent.controller.pitch,
+            agent.controller.yaw
+        )
+        return local_shot_direction, hold_s, controls
 
     def update(self, shot):
-        # RedUtils JumpShot owns the BallSlice it was constructed with. It
-        # does not replace that slice every frame when the shot finder offers
-        # another candidate of the same type. Keep the intercept locked;
-        # ShotValid and the 0.2s SetTargetLocation refresh decide whether it
-        # remains usable.
-        return
-
-    @staticmethod
-    def _surface_definitions():
-        """
-        RedUtils Field.DrivableSurfaces, including the corner and goal surfaces.
-        Each entry is (name, location, normal, size_x, size_y, x_axis, y_axis).
-        The ceiling is intentionally excluded, matching NearestSurface().
-        """
-        q = math.sqrt(2) / 2
-        return [
-            ("Ground", Vector(), Vector(z=1), 8192, 10240,
-             Vector(x=1), Vector(y=1)),
-            ("Ceiling", Vector(0, 0, 1950), Vector(z=-1), 8192, 10240,
-             Vector(x=1), Vector(y=1)),
-            ("Orange Backboard", Vector(0, 5120, 1295), Vector(y=-1),
-             1780, 1310, Vector(x=1), Vector(z=1)),
-            ("Orange Right Backwall", Vector(1986, 5120, 975), Vector(y=-1),
-             2054, 1950, Vector(x=1), Vector(z=1)),
-            ("Orange Left Backwall", Vector(-1986, 5120, 975), Vector(y=-1),
-             2054, 1950, Vector(x=1), Vector(z=1)),
-            ("Blue Backboard", Vector(0, -5120, 1295), Vector(y=1),
-             1780, 1310, Vector(x=1), Vector(z=1)),
-            ("Blue Right Backwall", Vector(-1986, -5120, 975), Vector(y=1),
-             2054, 1950, Vector(x=1), Vector(z=1)),
-            ("Blue Left Backwall", Vector(1986, -5120, 975), Vector(y=1),
-             2054, 1950, Vector(x=1), Vector(z=1)),
-            ("Right Orange Sidewall", Vector(4096, 0, 975), Vector(x=-1),
-             1950, 10240, Vector(z=1), Vector(y=1)),
-            ("Right Blue Sidewall", Vector(-4096, 0, 975), Vector(x=1),
-             1950, 10240, Vector(z=1), Vector(y=1)),
-            ("Right Orange Corner", Vector(3520, 4544, 975),
-             Vector(-q, -q, 0), 1629, 1950, Vector(-q, q, 0), Vector(z=1)),
-            ("Left Orange Corner", Vector(-3520, 4544, 975),
-             Vector(q, -q, 0), 1629, 1950, Vector(q, q, 0), Vector(z=1)),
-            ("Right Blue Corner", Vector(-3520, -4544, 975),
-             Vector(q, q, 0), 1629, 1950, Vector(q, -q, 0), Vector(z=1)),
-            ("Left Blue Corner", Vector(3520, -4544, 975),
-             Vector(-q, q, 0), 1629, 1950, Vector(-q, -q, 0), Vector(z=1)),
-            ("Orange Goal Ground", Vector(0, 5545, 0), Vector(z=1),
-             1780, 850, Vector(x=1), Vector(y=1)),
-            ("Blue Goal Ground", Vector(0, -5545, 0), Vector(z=1),
-             1780, 850, Vector(x=1), Vector(y=1)),
-        ]
-
-    @classmethod
-    def _surface_candidates(cls):
-        return [
-            (normal, location, name)
-            for name, location, normal, sx, sy, x_axis, y_axis
-            in cls._surface_definitions()
-            if name != "Ceiling"
-        ]
-
-    @classmethod
-    def _surface_projection(cls, point, normal, plane_point, name):
-        # Surface.Limit(): clamp the two in-plane coordinates to the finite
-        # rectangular surface, rather than projecting onto an infinite plane.
-        definition = next(
-            item for item in cls._surface_definitions() if item[0] == name
-        )
-        _, location, surface_normal, sx, sy, x_axis, y_axis = definition
-        relative = point - location
-        x = cap(x_axis.dot(relative), -sx / 2, sx / 2)
-        y = cap(y_axis.dot(relative), -sy / 2, sy / 2)
-        projected = location + x_axis * x + y_axis * y
-        # Vec3.Dist(Limit(pos)) includes any amount outside the finite
-        # surface rectangle, not only the perpendicular plane distance.
-        return projected, point.dist(projected)
-
-    @classmethod
-    def _nearest_surface(cls, point, excluded_name=None, include_ceiling=False):
-        best = None
-        surfaces = (
-            cls._surface_definitions()
-            if include_ceiling else cls._surface_candidates()
-        )
-        for item in surfaces:
-            if include_ceiling:
-                name, plane_point, normal = item[0], item[1], item[2]
-            else:
-                normal, plane_point, name = item
-            if name == excluded_name:
-                continue
-            projected, distance = cls._surface_projection(
-                point, normal, plane_point, name
-            )
-            if best is None or distance < best[0]:
-                best = (distance, normal, projected, name)
-        return best[1], best[2], best[0], best[3]
-
-    def _best_jumping_surface(self, car_location, target_location):
-        car_normal, car_projection, _, car_name = self._nearest_surface(
-            car_location
-        )
-        car_target, car_distance = self._surface_projection(
-            target_location, car_normal, car_projection, car_name
-        )
-        if car_distance < 300:
-            self._jump_surface_name = car_name
-            return car_normal, car_target
-        target_normal, target_projection, _, target_name = self._nearest_surface(
-            target_location
-        )
-        self._jump_surface_name = target_name
-        return target_normal, target_projection
-
-    @classmethod
-    def _on_seam(cls, point, radius):
-        first_normal, first_projection, _, first_name = cls._nearest_surface(
-            point
-        )
-        second_normal, second_projection, _, _ = cls._nearest_surface(
-            point, excluded_name=first_name, include_ceiling=True
-        )
-        return (
-            first_projection.dist(second_projection) < radius
-            and first_normal.dot(second_normal) < 0.95
-        )
-
-    @staticmethod
-    def _flat_norm(vector, normal):
-        tangent = vector - normal * vector.dot(normal)
-        if tangent.magnitude() < 0.001:
-            return Vector()
-        return tangent.normalize()
-
-    @staticmethod
-    def _shot_power_modifier(value):
-        value = cap(value, 0, 4600)
-        if value <= 500:
-            return 0.65
-        if value <= 2300:
-            return 0.65 + (0.55 - 0.65) * ((value - 500) / 1800)
-        return 0.55 + (0.3 - 0.55) * ((value - 2300) / 4600)
-
-    @staticmethod
-    def _time_to_jump(normal, height, world_gravity):
-        gravity = normal.dot(world_gravity)
-        if gravity == 0:
-            gravity = -0.001
-        base_height = 84.65631 + gravity * 0.2 * 0.2 / 2
-        jump_count = 1
-        jump_velocity = 291.667 * jump_count - 16.25 + (
-            gravity + 1458.333
-        ) * 0.2
-        discriminant = max(
-            jump_velocity * jump_velocity
-            + 2 * gravity * (height - base_height),
-            0
-        )
-        root = math.sqrt(discriminant)
-        if height < base_height:
-            low_root = max(
-                275.417 * 275.417
-                + 2 * (gravity + 1458.333) * height,
-                0
-            )
-            return (
-                math.sqrt(low_root) - 291.667 + 16.25
-            ) / (gravity + 1458.333)
-        return 0.2 + (root - jump_velocity) / gravity
-
-    @staticmethod
-    def _predict_rotation(acceleration, time):
-        if acceleration * time > 5.5:
-            ramp_time = 5.5 / acceleration
-            return (
-                acceleration * 0.5 * ramp_time * ramp_time
-                + 5.5 * (time - ramp_time)
-            )
-        return acceleration * 0.5 * time * time
-
-    def _location_after_jump(self, agent, time, elapsed):
-        jump_remaining = cap(0.2 - elapsed, 0, 0.2)
-        sticky_remaining = cap(0.05 - elapsed, 0, 0.05)
-        car = agent.me
-        location = (
-            car.location
-            + car.velocity * time
-            + agent.gravity * (0.5 * time * time)
-        )
-        if not car.airborne:
-            location += car.up * (291.667 * time)
-        location += car.up * (
-            1458.333 * jump_remaining
-            * (time - 0.5 * jump_remaining)
-        )
-        location -= car.up * (
-            325.0 * sticky_remaining
-            * (time - 0.5 * sticky_remaining)
-        )
-        return location
-
-    def _prediction_at_time(self, agent, timestamp):
-        """
-        RedUtils Ball.Prediction timestamp lookup.
-
-        RLBot supplies prediction slices at 60 Hz. King searches the adjacent
-        slices around Slice.Time and interpolates between them; it does not
-        round the time to a 120 Hz index.
-        """
-        prediction = getattr(agent, "ball_prediction_struct", None)
-        slices = getattr(prediction, "slices", None) if prediction else None
-        if not slices or len(slices) < 2:
-            return None
-
-        # Binary-search the first slice whose game_seconds is >= timestamp.
-        low, high = 0, len(slices) - 1
-        if timestamp < slices[0].game_seconds or timestamp > slices[-1].game_seconds:
-            return None
-        while low < high:
-            middle = (low + high) // 2
-            if slices[middle].game_seconds < timestamp:
-                low = middle + 1
-            else:
-                high = middle
-
-        later_index = low
-        if later_index == 0:
-            earlier_index = 0
-            later_index = 1
-        else:
-            earlier_index = later_index - 1
-
-        earlier = slices[earlier_index]
-        later = slices[later_index]
-        interval = later.game_seconds - earlier.game_seconds
-        if interval <= 0:
-            return None
-
-        alpha = cap(
-            (timestamp - earlier.game_seconds) / interval, 0.0, 1.0
-        )
-        first = earlier.physics
-        second = later.physics
-        first_location = Vector(
-            first.location.x, first.location.y, first.location.z
-        )
-        second_location = Vector(
-            second.location.x, second.location.y, second.location.z
-        )
-        first_velocity = Vector(
-            first.velocity.x, first.velocity.y, first.velocity.z
-        )
-        second_velocity = Vector(
-            second.velocity.x, second.velocity.y, second.velocity.z
-        )
-        location = first_location + (second_location - first_location) * alpha
-        velocity = first_velocity + (second_velocity - first_velocity) * alpha
-        return location, velocity
-
-    def _read_intercept(self, agent, time_remaining):
-        sample = self._prediction_at_time(agent, self.intercept_time)
-        if sample is None:
+        self.intercept_time = shot.intercept_time
+        self.targets = shot.targets
+        self._contact_aim.intercept_time = shot.intercept_time
+        self._contact_aim.targets = shot.targets
+        self.patience_applied = False
+    def needs_half_flip(self, agent):
+        if self.targets is None:
             return False
-        location, velocity = sample
 
-        if self.slice_location is None:
-            self.slice_location = location
-            self.slice_velocity = velocity
-        elif self.slice_location.dist(location) > 60:
-            # Exact RedUtils ShotValid threshold at the original Slice.Time.
+        if self.intercept_time <= agent.time:
             return False
-        return True
 
-    def _shot_valid(self, agent, time_remaining):
-        if self.slice_location is None:
+        ball_slice = _safe_prediction_slice(
+            agent, self.intercept_time - agent.time
+        )
+        if ball_slice is None:
             return False
-        sample = self._prediction_at_time(agent, self.intercept_time)
-        if sample is None:
-            return False
-        current_location, _ = sample
-        return self.slice_location.dist(current_location) < 60
 
-    def _set_target_location(self, agent, init=False, time_remaining=None):
-        if time_remaining is None:
-            time_remaining = max(self.intercept_time - agent.time, 0.001)
+        ball = ball_slice.physics.location
+        ball_location = Vector(ball.x, ball.y, ball.z)
 
-        car = agent.me
-        ball_location = self.slice_location
-        ball_velocity = self.slice_velocity
+        direction = (ball_location - agent.me.location).normalize()
 
-        if init or self.target_location is None:
-            approach_velocity = (
-                (ball_location - car.location) / time_remaining
-                + (ball_location - car.location).flatten().normalize() * 500
-            )
-        else:
-            approach_velocity = (
-                (self.target_location - car.location) / time_remaining
-                + self.shot_direction.flatten().normalize() * 500
-            )
-        car_final_velocity = approach_velocity.cap(0, 2300)
-
-        velocity_for_power = (
-            car_final_velocity * 6 + ball_velocity
-        ) / 7
-        goal_direction = (
-            self.shot_target - ball_location
+        if self.goal_aim_point is None:
+            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+        shot_vector = (
+            self.goal_aim_point - ball_location
         ).flatten().normalize()
-        velocity_difference = (
-            car_final_velocity - ball_velocity
-        ).magnitude()
-        scoring_speed = cap(
-            velocity_difference * self._shot_power_modifier(
-                velocity_difference
-            ) + velocity_for_power.dot(goal_direction),
-            500,
-            6000
-        )
-        time_to_score = (
-            ball_location.flatten().dist(self.shot_target.flatten())
-            / scoring_speed
-        )
 
-        predicted_ball_velocity = (
-            car_final_velocity + ball_velocity * 2
-        ) / 3
-        predicted_after_hit = (
-            ball_location
-            + predicted_ball_velocity * time_to_score
-            + agent.gravity * (0.5 * time_to_score * time_to_score)
-        )
-        self.shot_direction = (
-            self.shot_target - predicted_after_hit
-        ).normalize()
+        offset_target = ball_location - shot_vector * agent.best_shot_value
 
-        normal, surface_target = self._best_jumping_surface(
-            car.location, ball_location
-        )
-        self.surface_normal = normal
-        if init:
-            # Arrive stores Direction in its constructor; refreshes only update
-            # its Target and RecoveryTime.
-            self.arrive_direction = self._flat_norm(self.shot_direction, normal)
-        surface_name = self._jump_surface_name
-        surface_definition = next(
-            item for item in self._surface_definitions()
-            if item[0] == surface_name
-        )
-        target = ball_location - self.shot_direction * 165
-        projected_target, _ = self._surface_projection(
-            target,
-            normal,
-            surface_definition[1],
-            surface_name
-        )
-        target_height = (target - projected_target).dot(normal)
-        shot_angle = math.asin(cap(self.shot_direction.dot(normal), -1, 1))
-        jump_time_for_angle = self._time_to_jump(
-            normal, max(target_height, 100) - 17, agent.gravity
-        )
+        local_target = agent.me.local_location(offset_target)
 
-        dodge_angle = min(
-            shot_angle + 0.25,
-            0.9424779,
-            max(
-                self._predict_rotation(12.46, jump_time_for_angle) + 0.4,
-                0.4
-            )
-        )
-        flat_direction = self._flat_norm(self.shot_direction, normal)
-        self.shot_direction = (
-            flat_direction * math.cos(dodge_angle - 0.25)
-            + normal * math.sin(dodge_angle - 0.25)
-        ).normalize()
-        self.dodge_direction = (
-            flat_direction * math.cos(dodge_angle)
-            + normal * math.sin(dodge_angle)
-        ).normalize()
+        return local_target.x < 0
 
-        target = ball_location - self.shot_direction * 165
-        ball_surface_target, _ = self._surface_projection(
-            ball_location,
-            normal,
-            surface_definition[1],
-            surface_name
-        )
-        target_surface_target, _ = self._surface_projection(
-            target,
-            normal,
-            surface_definition[1],
-            surface_name
-        )
-        ball_height = (ball_location - ball_surface_target).dot(normal)
-        target_height = (target - target_surface_target).dot(normal)
-
-        if target_height < 30:
-            angle = math.asin(cap((ball_height - 30) / 165, -1, 1))
-            # RedUtils recalculates FlatNorm from the already adjusted
-            # ShotDirection at this second surface-height correction.
-            flat_direction = self._flat_norm(self.shot_direction, normal)
-            self.shot_direction = (
-                flat_direction * math.cos(angle)
-                + normal * math.sin(angle)
-            ).normalize()
-            self.dodge_direction = (
-                flat_direction * math.cos(angle + 0.25)
-                + normal * math.sin(angle + 0.25)
-            ).normalize()
-            target = ball_location - self.shot_direction * 165
-
-        target_height = (
-            target - self._surface_projection(
-                target,
-                normal,
-                surface_definition[1],
-                surface_name
-            )[0]
-        ).dot(normal)
-        jump_time = self._time_to_jump(
-            normal, max(target_height, 30) - 17, agent.gravity
-        )
-
-        if normal.dot(Vector(z=1)) < 0.95:
-            target = (
-                target.flatten()
-                + Vector(z=ball_location.z + cap(
-                    target.z - ball_location.z, -80, 80
-                ))
-            )
-            target -= agent.gravity * (0.5 * jump_time * jump_time)
-
-        self.recovery_time = jump_time
-        self.target_location = target
-        self.arrive_target = self._surface_projection(
-            target,
-            normal,
-            surface_definition[1],
-            surface_name
-        )[0]
-
-    def _ready_to_jump(self, agent, time_remaining, time_to_jump):
-        predicted = self._location_after_jump(agent, time_remaining, 0)
-        normal = self._nearest_surface(agent.me.location)[0]
-        ball_vector = (self.slice_location - predicted).normalize()
-        shot_flat = self._flat_norm(self.shot_direction, normal)
-        reachable = (
-            predicted.dist(self.slice_location) < 180
-            or (predicted - self.target_location).flatten().magnitude() < 50
-            or predicted.magnitude() < min(
-                time_remaining, agent.me.boost / 33.3
-            ) * 991.667
-        ) and ball_vector.dot(shot_flat) > -0.2
-
-        return (
-            time_remaining < time_to_jump + 0.025
-            and not self._on_seam(agent.me.location, 100)
-            and self.interruptible
-            and reachable
-        )
-
-    @staticmethod
-    def _flat_angle(first, second, normal):
-        # Vec3.FlatAngle(v, up): normalize in 3D first, then flatten;
-        # it does not renormalize the flattened vectors.
-        a = first.normalize()
-        b = second.normalize()
-        a = a - normal * a.dot(normal)
-        b = b - normal * b.dot(normal)
-        return math.acos(round(cap(a.dot(b), -1.0, 1.0), 4))
-
-    @staticmethod
-    def _flat_angle_signed(first, second, normal):
-        a = first - normal * first.dot(normal)
-        b = second - normal * second.dot(normal)
-        if a.magnitude() < 0.001 or b.magnitude() < 0.001:
-            return 0.0
-        a = a.normalize()
-        b = b.normalize()
-        angle = math.atan2(normal.dot(a.cross(b)), a.dot(b))
-        return angle if angle >= 0 else angle + 2 * math.pi
-
-    @staticmethod
-    def _turn_radius(speed):
-        speed = cap(speed, 0.01, 2300.0)
-        if speed <= 500:
-            return 145 + (251 - 145) * speed / 500
-        if speed <= 1000:
-            return 251 + (425 - 251) * (speed - 500) / 500
-        if speed <= 1500:
-            return 425 + (727 - 425) * (speed - 1000) / 500
-        if speed <= 1750:
-            return 727 + (909 - 727) * (speed - 1500) / 250
-        return 909 + (1136 - 909) * (speed - 1750) / 550
-
-    @staticmethod
-    def _speed_from_turn_radius(radius):
-        radius = cap(radius, 145, 1136)
-        if radius <= 251:
-            return (radius - 145) / 106 * 500
-        if radius <= 425:
-            return 500 + (radius - 251) / 174 * 500
-        if radius <= 727:
-            return 1000 + (radius - 425) / 302 * 500
-        if radius <= 909:
-            return 1500 + (radius - 727) / 182 * 250
-        return 1750 + (radius - 909) / 227 * 550
-
-    @staticmethod
-    def _speed_after_turn(current_speed, angle, modifier=1.0):
-        turn = math.exp(angle * 0.49 * modifier) * angle * 0.49 * modifier
-        if current_speed > 1234:
-            turn *= 0.2
-        return cap((1234 * turn + current_speed) / (turn + 1), 0, 2300)
-
-    @classmethod
-    def _surface_distance(cls, first, second):
-        start_normal, start_projection, _, start_name = cls._nearest_surface(first)
-        end_normal, end_projection, _, end_name = cls._nearest_surface(second)
-        middle = (start_projection + end_projection) * 0.5
-        middle_normal, middle_projection, _, middle_name = cls._nearest_surface(middle)
-        start_def = next(x for x in cls._surface_definitions() if x[0] == start_name)
-        middle_def = next(x for x in cls._surface_definitions() if x[0] == middle_name)
-        end_def = next(x for x in cls._surface_definitions() if x[0] == end_name)
-        start_to_middle, _ = cls._surface_projection(
-            middle_projection, start_def[2], start_def[1], start_name
-        )
-        middle_to_end, _ = cls._surface_projection(
-            end_projection, middle_def[2], middle_def[1], middle_name
-        )
-        return (
-            start_projection.dist(start_to_middle)
-            + start_to_middle.dist(middle_to_end)
-            + middle_to_end.dist(end_projection)
-        )
-
-    @staticmethod
-    def _inside_field(point, radius):
-        x, y, z = abs(point.x), abs(point.y), abs(point.z)
-        if x > 4096 - radius:
-            return False
-        if y > 5120 + 850 - radius:
-            return False
-        if (x > 1780 / 2 - radius or z > 640 - radius) and y > 5120 - radius:
-            return False
-        return x + y <= 8064 - radius
-
-    def _find_landing_surface(self, agent):
-        car = agent.me
-        if not car.airborne:
-            normal, projection, _, name = self._nearest_surface(car.location)
-            return normal, projection, name
-
-        gravity = agent.gravity.z
-        a = gravity / 2
-
-        def later_root(c):
-            discriminant = car.velocity.z * car.velocity.z - 4 * a * c
-            if a == 0 or discriminant < 0:
-                return -1.0
-            return (-car.velocity.z - math.sqrt(discriminant)) / (2 * a)
-
-        ground_time = later_root(car.location.z - 15)
-        ceiling_time = later_root(car.location.z + 15 - 1950)
-        if ceiling_time < 0:
-            landing_time = ground_time
-            landing_name = "Ground"
-        else:
-            landing_time = ceiling_time
-            landing_name = "Ceiling"
-
-        landing_pos = (
-            car.location + car.velocity * landing_time
-            + agent.gravity * (0.5 * landing_time * landing_time)
-        )
-        if not self._inside_field(landing_pos, 150):
-            for normal, plane_point, name in self._surface_candidates():
-                if name == "Ground":
-                    continue
-                projection, _ = self._surface_projection(
-                    car.location, normal, plane_point, name
-                )
-                denominator = car.velocity.dot(-normal)
-                if abs(denominator) < 0.001:
-                    continue
-                surface_time = car.location.dist(projection) / denominator
-                if surface_time > 0 and surface_time < landing_time:
-                    landing_time = surface_time
-                    landing_name = name
-
-        definition = next(
-            item for item in self._surface_definitions()
-            if item[0] == landing_name
-        )
-        normal = definition[2]
-        projection, _ = self._surface_projection(
-            car.location, normal, definition[1], landing_name
-        )
-        return normal, projection, landing_name
-
-    def _landing_time(self, agent):
-        car = agent.me
-        if not car.airborne:
-            return 0.0
-
-        normal, projection, name = self._find_landing_surface(agent)
-        landing_pos = (
-            car.location + car.velocity * 0.0
-            + agent.gravity * 0.0
-        )
-        gravity = agent.gravity.z
-        a = gravity / 2
-        if abs(a) < 0.001:
-            return 0.0
-
-        def later_root(c):
-            discriminant = car.velocity.z * car.velocity.z - 4 * a * c
-            if discriminant < 0:
-                return -1.0
-            return (-car.velocity.z - math.sqrt(discriminant)) / (2 * a)
-
-        ground_time = later_root(car.location.z - 15)
-        ceiling_time = later_root(car.location.z + 15 - 1950)
-        time = ground_time if ceiling_time < 0 else ceiling_time
-        if time < 0:
-            return 0.0
-
-        predicted = (
-            car.location + car.velocity * time
-            + agent.gravity * (0.5 * time * time)
-        )
-        if not self._inside_field(predicted, 150):
-            denominator = car.velocity.dot(-normal)
-            if abs(denominator) > 0.001:
-                time = max(
-                    0.0,
-                    (car.location - projection).dot(normal) / denominator
-                )
-        return time
-
-    def _landing_position(self, agent):
-        t = self._landing_time(agent)
-        car = agent.me
-        return car.location + car.velocity * t + agent.gravity * (0.5 * t * t)
-
-    def _drive_distance(self, agent, target, backwards=False):
-        # Direct port of RedUtils Drive.GetDistance(car, target, backwards).
-        car = agent.me
-        target_normal, target_projection, _, target_name = self._nearest_surface(target)
-        target = target_projection
-        car_pos = self._landing_position(agent)
-        surface_normal, _, surface_name = self._find_landing_surface(agent)
-        car_forward = (
-            car.forward if not car.airborne else
-            (self._flat_norm(car.velocity, surface_normal)
-             if car.velocity.flatten().magnitude() > 500
-             else self._flat_norm(target - car.location, surface_normal))
-        )
-        car_right = car_forward.cross(
-            -car.up if not car.airborne else -surface_normal
-        ).normalize()
-
-        current_speed = car.velocity.dot(car_forward)
-        angle = self._flat_angle(
-            -car_forward if backwards else car_forward,
-            target - car_pos,
-            surface_normal
-        )
-        turn_speed = self._speed_after_turn(
-            -current_speed if backwards else current_speed,
-            angle,
-            0.4 if backwards else 0.5
-        )
-        radius = self._turn_radius(turn_speed)
-        sign_value = car_right.dot(target - car_pos)
-        turn_center = car_pos + car_right * (
-            self._king_sign(sign_value) * radius
-        )
-
-        surface_def = next(
-            item for item in self._surface_definitions()
-            if item[0] == surface_name
-        )
-        limited_center, _ = self._surface_projection(
-            turn_center,
-            surface_normal,
-            surface_def[1],
-            surface_name
-        )
-        if turn_center.dist(limited_center) > 1:
-            _, nearest_projection, _, _ = self._nearest_surface(
-                turn_center + surface_normal * 500
-            )
-            normal_to_center = (
-                nearest_projection - limited_center
-            ).normalize()
-            turn_center = (
-                limited_center
-                + normal_to_center * turn_center.dist(limited_center)
-            )
-
-        distance = self._surface_distance(turn_center, target)
-        if distance < radius:
-            radius = self._turn_radius_to_target(car, target)
-            sign_value = car_right.dot(target - car_pos)
-            turn_center = car_pos + car_right * (
-                self._king_sign(sign_value) * radius
-            )
-            distance = self._surface_distance(turn_center, target)
-
-        turn_angle = abs(
-            self._flat_angle(
-                car_pos - turn_center,
-                target - turn_center,
-                surface_normal
-            )
-            - (
-                2 * math.pi
-                if (target - car_pos).dot(
-                    -car_forward if backwards else car_forward
-                ) < 0 else 0
-            )
-        )
-        turn_angle -= math.acos(cap(
-            radius / distance if distance > 0.001 else 1.0,
-            0,
-            1
-        ))
-        turn_angle = cap(turn_angle, 0, 2 * math.pi)
-
-        path_distance = (
-            math.sqrt(max(distance * distance - radius * radius, 0))
-            + radius * turn_angle
-        )
-        self._last_drive_geometry = (
-            path_distance, turn_angle, radius, current_speed
-        )
-        return path_distance
-
-    def _drive_eta(self, agent, target, backwards=False, allow_dodges=False):
-        car = agent.me
-        self._drive_distance(agent, target, backwards)
-        distance, angle, radius, current_speed = self._last_drive_geometry
-        turn_distance = angle * radius
-        distance -= turn_distance
-        landing_time = self._landing_time(agent)
-
-        if backwards:
-            speed = max(self._speed_after_turn(-current_speed, angle, 0.8), 1400)
-            return (
-                landing_time
-                + turn_distance / max(self._speed_from_turn_radius(radius), 400)
-                + distance / speed
-            )
-
-        min_speed = max(self._speed_after_turn(current_speed, angle), 1400)
-        boost_accel = 991.667
-        boost_consumption = 33.3
-        final_speed = cap(
-            min_speed + boost_accel * car.boost / boost_consumption,
-            1400, 2300
-        )
-        boost_distance = (final_speed * final_speed - min_speed * min_speed) / (2 * boost_accel)
-        turn_time = turn_distance / max(self._speed_from_turn_radius(radius), 400)
-        if distance < boost_distance:
-            final_speed = cap(
-                math.sqrt(max(min_speed * min_speed + 2 * boost_accel * distance, 0)),
-                1400, 2300
-            )
-            return landing_time + turn_time + distance / ((min_speed + final_speed) / 2)
-        if allow_dodges and distance / final_speed > 1.25:
-            return (
-                landing_time + turn_time
-                + boost_distance / ((min_speed + final_speed) / 2)
-                + (distance - boost_distance) / (final_speed + 500)
-            )
-        return (
-            landing_time + turn_time
-            + boost_distance / ((min_speed + final_speed) / 2)
-            + (distance - boost_distance) / final_speed
-        )
-
-    @staticmethod
-    def _clamp_direction(direction, start, end, normal):
-        # Direct translation of RedUtils Vec3.Clamp(start, end, up).
-        vector = direction.normalize()
-        right = vector.dot(end.cross(-normal)) < 0
-        left = vector.dot(start.cross(-normal)) > 0
-        between = (
-            left and right
-            if end.dot(start.cross(-normal)) > 0
-            else left or right
-        )
-        if between:
-            return direction
-        boundary = end if start.dot(vector) < end.dot(vector) else start
-        boundary_flat = boundary - normal * boundary.dot(normal)
-        direction_flat = direction - normal * direction.dot(normal)
-        return (
-            boundary_flat.normalize() * direction_flat.magnitude()
-            + normal * direction.dot(normal)
-        )
-
-    def _limit_to_nearest_surface(self, point):
-        return self._nearest_surface(point)[1]
-
-    def _turn_radius_to_target(self, car, target):
-        distance = self._surface_distance(car.location, target)
-        sign_value = car.right.dot(target - car.location)
-        direction_sign = self._king_sign(sign_value)
-        denominator = (
-            car.right * direction_sign
-        ).dot(self._flat_norm(target - car.location, car.up))
-        if abs(denominator) < 0.001:
-            return 1e6
-        return (distance / 2) / denominator
-
-    @staticmethod
-    def _king_steer_pd(angle, rate):
-        return cap((35 * (angle + rate)) ** 3 / 10, -1, 1)
-
-    def _king_aim_at(self, agent, target_location, up=None, backwards=False):
-        # RedUtils RUBot.AimAt: exact local-angle and angular-rate PD equations.
-        car = agent.me
-        local_target = car.local(target_location - car.location)
-        if backwards:
-            local_target *= -1
-        safe_up = up if up is not None and up.magnitude() > 0 else Vector(z=1)
-        local_up = car.local(safe_up.normalize())
-
-        angular_velocity = getattr(car, "local_angular_velocity", None)
-        if callable(angular_velocity):
-            angular_velocity = angular_velocity()
-        if angular_velocity is None:
-            # VirxERLU Car.update already transforms packet angular velocity
-            # into car-local coordinates and exposes it as angular_velocity.
-            angular_velocity = getattr(car, "angular_velocity", Vector())
-            if callable(angular_velocity):
-                angular_velocity = angular_velocity()
-
-        pitch_angle = math.atan2(local_target.z, local_target.x)
-        yaw_angle = math.atan2(local_target.y, local_target.x)
-        roll_angle = math.atan2(local_up.y, local_up.z)
-
-        agent.controller.steer = (
-            self._king_steer_pd(
-                yaw_angle, -angular_velocity.z * 0.01
-            ) * (-1 if backwards else 1)
-        )
-        agent.controller.pitch = self._king_steer_pd(
-            pitch_angle, angular_velocity.y * 0.2
-        )
-        agent.controller.yaw = self._king_steer_pd(
-            yaw_angle, -angular_velocity.z * 0.15
-        )
-        agent.controller.roll = self._king_steer_pd(
-            roll_angle, angular_velocity.x * 0.25
-        )
-        return pitch_angle, yaw_angle, roll_angle
-
-    def _king_throttle(self, agent, target_speed, backwards=False):
-        # RedUtils RUBot.Throttle, including its boost gate.
-        car_speed = agent.me.local(agent.me.velocity).x
-        speed_diff = target_speed * (-1 if backwards else 1) - car_speed
-        throttle = cap(
-            speed_diff * speed_diff * (
-                1 if speed_diff > 0 else -1 if speed_diff < 0 else 0
-            ) / 1000,
-            -1,
-            1
-        )
-        agent.controller.throttle = throttle
-        agent.controller.boost = (
-            target_speed > 1400
-            and speed_diff > 50
-            and car_speed < 2250
-            and throttle == 1
-            and not backwards
-        )
-        return car_speed
-
-    def _find_next_surface(self, start, target):
-        middle = self._limit_to_nearest_surface((start + target) * 0.5)
-        start_normal, _, _, start_name = self._nearest_surface(start)
-        for step in range(8):
-            f = step * 0.25
-            point = (
-                start
-                + (middle - start) * cap(f, 0, 1)
-                + (target - middle) * cap(f - 1, 0, 1)
-            )
-            point = self._limit_to_nearest_surface(point)
-            normal, _, _, name = self._nearest_surface(point)
-            if normal.dot(start_normal) < 0.95:
-                return normal, name
-        return self._nearest_surface(target)[0], self._nearest_surface(target)[3]
-
-    @staticmethod
-    def _goal_points(goal_side):
-        return (
-            Vector(890 * goal_side, 5120 * goal_side, 640),
-            Vector(-890 * goal_side, 5120 * goal_side, 0),
-            Vector(890 * goal_side, 5120 * goal_side, 0),
-            Vector(-890 * goal_side, 5120 * goal_side, 640)
-        )
-
-    def _find_target_around_corner(self, agent, final_target, next_surface_name):
-        car = agent.me
-        my_normal, _, _, my_name = self._nearest_surface(car.location)
-        team_side = 2 * int(agent.team) - 1
-
-        def direction(point):
-            return (point - car.location).normalize()
-
-        def clamp_and_rescale(start, end, distance):
-            vector = self._clamp_direction(
-                direction(final_target), start, end, my_normal
-            )
-            return car.location + vector.normalize() * distance
-
-        if my_name == "Ground":
-            goal_side = 1 if final_target.y >= 0 else -1
-            # Choose our goal when the final target is on our own-goal side.
-            if goal_side == team_side:
-                goal_side = team_side
-            else:
-                goal_side = -team_side
-            top_left, bottom_right, bottom_left, top_right = self._goal_points(goal_side)
-            left_post = Vector(890 * goal_side, 5120 * goal_side, 320)
-            right_post = Vector(-890 * goal_side, 5120 * goal_side, 320)
-            enter_left = direction(
-                left_post - Vector(
-                    (1 if left_post.x >= 0 else -1) * 100,
-                    (1 if left_post.y >= 0 else -1) * 50,
-                    0
-                )
-            )
-            enter_right = direction(
-                right_post - Vector(
-                    (1 if right_post.x >= 0 else -1) * 100,
-                    (1 if right_post.y >= 0 else -1) * 50,
-                    0
-                )
-            )
-            exit_left = direction(
-                left_post + Vector(
-                    (1 if left_post.x >= 0 else -1) * 60,
-                    -(1 if left_post.y >= 0 else -1) * 50,
-                    0
-                )
-            )
-            exit_right = direction(
-                right_post + Vector(
-                    (1 if right_post.x >= 0 else -1) * 60,
-                    -(1 if right_post.y >= 0 else -1) * 50,
-                    0
-                )
-            )
-            if "Goal Ground" in next_surface_name:
-                target_direction = self._clamp_direction(
-                    direction(final_target), enter_left, enter_right, my_normal
-                )
-            else:
-                target_direction = self._clamp_direction(
-                    direction(final_target), exit_right, exit_left, my_normal
-                )
-            return car.location + target_direction.normalize() * car.location.dist(final_target)
-
-        if "Goal Ground" in my_name:
-            goal_side = team_side if (car.location.y >= 0) == (team_side > 0) else -team_side
-            left_post = Vector(890 * goal_side, 5120 * goal_side, 320)
-            right_post = Vector(-890 * goal_side, 5120 * goal_side, 320)
-            left_direction = direction(
-                left_post - Vector(
-                    (1 if left_post.x >= 0 else -1) * 100,
-                    (1 if left_post.y >= 0 else -1) * 50,
-                    0
-                )
-            )
-            right_direction = direction(
-                right_post - Vector(
-                    (1 if right_post.x >= 0 else -1) * 100,
-                    (1 if right_post.y >= 0 else -1) * 50,
-                    0
-                )
-            )
-            target_direction = self._clamp_direction(
-                direction(final_target), right_direction, left_direction, my_normal
-            )
-            return car.location + target_direction.normalize() * car.location.dist(final_target)
-
-        if "Backboard" in my_name or "Backwall" in my_name:
-            goal_side = team_side if (car.location.y >= 0) == (team_side > 0) else -team_side
-            top_left, bottom_right, bottom_left, top_right = self._goal_points(goal_side)
-            if "Left Backwall" in my_name:
-                left_point = top_right + Vector(
-                    (1 if top_right.x >= 0 else -1) * 50, 0, 50
-                )
-                right_point = bottom_right + Vector(
-                    (1 if bottom_right.x >= 0 else -1) * 50, 0, -50
-                )
-            elif "Right Backwall" in my_name:
-                left_point = bottom_left + Vector(
-                    (1 if bottom_left.x >= 0 else -1) * 50, 0, -50
-                )
-                right_point = top_left + Vector(
-                    (1 if top_left.x >= 0 else -1) * 50, 0, 50
-                )
-            else:
-                left_point = top_left + Vector(
-                    (1 if top_left.x >= 0 else -1) * 50, 0, 50
-                )
-                right_point = top_right + Vector(
-                    (1 if top_right.x >= 0 else -1) * 50, 0, 50
-                )
-            target_direction = self._clamp_direction(
-                direction(final_target),
-                direction(left_point),
-                direction(right_point),
-                my_normal
-            )
-            return car.location + target_direction.normalize() * car.location.dist(final_target)
-
-        return final_target
-
-    @staticmethod
-    def _rotate_about_axis(vector, angle, axis):
-        axis = axis.normalize()
-        flat = vector - axis * vector.dot(axis)
-        return (
-            flat * math.cos(angle)
-            + flat.cross(axis).normalize() * flat.magnitude() * math.sin(angle)
-            + axis * vector.dot(axis)
-        )
-
-    @staticmethod
-    def _flatten_about(vector, axis):
-        axis = axis.normalize()
-        return vector - axis * vector.dot(axis)
-
-    def _king_goal_surface(self, top_left, bottom_right, goal_side):
-        goal_line = (bottom_right - top_left).flatten().normalize()
-        centre = (top_left + bottom_right) * 0.5
-        location = centre + Vector(y=goal_side * 93.15)
-        normal = Vector(y=-goal_side)
-        x_axis = (top_left - bottom_right).flatten().normalize()
-        y_axis = Vector(z=1)
-        size_x = max(top_left.flatten().dist(bottom_right.flatten()) - 186.3, 1)
-        size_y = max(abs(top_left.z - bottom_right.z) - 186.3, 1)
-        return location, normal, x_axis, y_axis, size_x, size_y, goal_line
-
-    def _king_goal_surface_limit(self, point, surface):
-        location, normal, x_axis, y_axis, size_x, size_y, goal_line = surface
-        relative = point - location
-        x = cap(x_axis.dot(relative), -size_x / 2, size_x / 2)
-        y = cap(y_axis.dot(relative), -size_y / 2, size_y / 2)
-        return location + x_axis * x + y_axis * y
-
-    def _king_goal_corrected_limits(self, ball, top_left, bottom_right):
-        goal_line = (bottom_right - top_left).flatten().normalize()
-        radius = 93.15
-        left_flat = (top_left - ball).normalize()
-        right_flat = (bottom_right - ball).normalize()
-        left_angle = math.asin(cap(radius / max(top_left.flatten().dist(ball.flatten()), radius), -1, 1))
-        right_angle = math.asin(cap(radius / max(bottom_right.flatten().dist(ball.flatten()), radius), -1, 1))
-        left_adjusted = top_left + self._rotate_about_axis(
-            left_flat, -left_angle, Vector(z=1)
-        ).cross(Vector(z=-1)).normalize() * radius
-        right_adjusted = bottom_right + self._rotate_about_axis(
-            right_flat, right_angle, Vector(z=1)
-        ).cross(Vector(z=1)).normalize() * radius
-
-        top = (top_left + bottom_right).flatten() * 0.5 + Vector(z=top_left.z)
-        bottom = (top_left + bottom_right).flatten() * 0.5 + Vector(z=bottom_right.z)
-        top_angle = math.asin(cap(
-            radius / max(
-                self._flatten_about(top_left - ball, goal_line).magnitude(),
-                radius
-            ),
-            -1, 1
-        ))
-        top_vector = (top_left - ball).normalize()
-        top_adjusted = top + self._rotate_about_axis(
-            top_vector, -top_angle, goal_line
-        ).cross(-goal_line).normalize() * radius
-        bottom_vector = (bottom_right - ball).normalize()
-        bottom_angle = math.asin(cap(
-            radius / max(
-                self._flatten_about(bottom_right - ball, goal_line).magnitude(),
-                radius
-            ),
-            -1, 1
-        ))
-        bottom_adjusted = bottom + self._rotate_about_axis(
-            bottom_vector, bottom_angle, goal_line
-        ).cross(goal_line).normalize() * radius
-
-        corrected_left = (
-            top_left if self._flatten_about(top_left - ball, Vector(z=1)).dot(
-                self._flatten_about(top_left - bottom_right, Vector(z=1))
-            ) > 0 else left_adjusted
-        )
-        corrected_right = (
-            bottom_right if self._flatten_about(bottom_right - ball, Vector(z=1)).dot(
-                self._flatten_about(bottom_right - top_left, Vector(z=1))
-            ) > 0 else right_adjusted
-        )
-        corrected_top = (
-            top if self._flatten_about(top_left - ball, goal_line).dot(Vector(z=1)) > 0
-            else top_adjusted
-        )
-        corrected_bottom = (
-            bottom if self._flatten_about(bottom_right - ball, goal_line).dot(Vector(z=-1)) > 0
-            else bottom_adjusted
-        )
-        return corrected_left, corrected_right, corrected_top, corrected_bottom
-
-    def _king_goal_shot_target(self, agent, ball_location):
-        # KingCompat.ClampTarget(target, slice.ToBall(),
-        #                        Me.Location.Direction(slice.Location)).
-        # It clamps the car-to-ball direction into the selected Target opening.
-        if self.targets is not None and len(self.targets) >= 2:
-            top_left = (
-                self.targets[0] if isinstance(self.targets[0], Vector)
-                else Vector(*self.targets[0])
-            )
-            bottom_right = (
-                self.targets[1] if isinstance(self.targets[1], Vector)
-                else Vector(*self.targets[1])
-            )
-            target_y = (top_left.y + bottom_right.y) * 0.5
-            goal_side = 1 if target_y >= 0 else -1
-            is_goal_target = (
-                abs(abs(target_y) - 5120) < 400
-                and abs(abs(top_left.x) - 890) < 300
-                and abs(abs(bottom_right.x) - 890) < 300
-                and abs(top_left.y - bottom_right.y) < 100
-                and (
-                    (
-                        abs(top_left.z - 320) < 150
-                        and abs(bottom_right.z - 320) < 150
-                    )
-                    or (
-                        abs(top_left.z - 640) < 100
-                        and abs(bottom_right.z) < 100
-                    )
-                    or (
-                        abs(bottom_right.z - 640) < 100
-                        and abs(top_left.z) < 100
-                    )
-                )
-            )
-            if is_goal_target:
-                # Target(Goal) uses goal corners; the anti-goal constructor
-                # swaps those corners but keeps the goal-side surface normal.
-                if (top_left.x - bottom_right.x) * goal_side >= 0:
-                    top_left = Vector(890 * goal_side, target_y, 640)
-                    bottom_right = Vector(-890 * goal_side, target_y, 0)
-                else:
-                    top_left = Vector(-890 * goal_side, target_y, 0)
-                    bottom_right = Vector(890 * goal_side, target_y, 640)
-                surface = self._king_goal_surface(
-                    top_left, bottom_right, goal_side
-                )
-            else:
-                target_delta = top_left - bottom_right
-                goal_line = (bottom_right - top_left).flatten().normalize()
-                normal = target_delta.cross(Vector(z=1)).normalize()
-                surface = (
-                    (top_left + bottom_right) * 0.5,
-                    normal,
-                    target_delta.flatten().normalize(),
-                    Vector(z=1),
-                    max(
-                        top_left.flatten().dist(bottom_right.flatten()) - 186.3,
-                        1
-                    ),
-                    max(abs(top_left.z - bottom_right.z) - 186.3, 1),
-                    goal_line
-                )
-        else:
-            goal_side = 1 if int(agent.team) == 0 else -1
-            top_left = Vector(890 * goal_side, 5120 * goal_side, 640)
-            bottom_right = Vector(-890 * goal_side, 5120 * goal_side, 0)
-            surface = self._king_goal_surface(
-                top_left, bottom_right, goal_side
-            )
-
-        up = surface[6]
-        left, right, top, bottom = self._king_goal_corrected_limits(
-            ball_location, top_left, bottom_right
-        )
-        clamped = self._clamp_direction(
-            (ball_location - agent.me.location).normalize(),
-            (left - ball_location).normalize(),
-            (right - ball_location).normalize(),
-            Vector(z=1)
-        )
-        clamped = self._clamp_direction(
-            clamped,
-            (top - ball_location).normalize(),
-            (bottom - ball_location).normalize(),
-            up
-        )
-
-        perpendicular = up.cross(Vector(z=-1))
-        if perpendicular.dot(
-            ball_location - (top_left + bottom_right) * 0.5
-        ) > 0:
-            denominator = clamped.dot(perpendicular)
-            if abs(denominator) < 0.001:
-                return self._king_goal_surface_limit(
-                    ball_location + clamped.normalize() * 1000,
-                    surface
-                )
-            distance = abs(
-                (ball_location - top_left).dot(perpendicular) / denominator
-            )
-            return self._king_goal_surface_limit(
-                ball_location + clamped * distance, surface
-            )
-
-        return ball_location + clamped.normalize() * 1000
-
-    @staticmethod
-    def _king_angle(first, second):
-        if first.magnitude() < 0.001 or second.magnitude() < 0.001:
-            return math.pi / 2
-        return math.acos(round(cap(
-            first.normalize().dot(second.normalize()), -1, 1
-        ), 4))
-
-    @staticmethod
-    def _king_sign(value):
-        return 1 if value > 0 else (-1 if value < 0 else 0)
-
-    @staticmethod
-    def _king_cross2(vector):
-        # RedUtils Vec3.Cross() with no argument: (y, -x, 0).
-        return Vector(vector.y, -vector.x, 0)
-
-    def _king_location_after_speed_flip(self, agent):
-        car = agent.me
-        if car.boost > 0:
-            boost_time = min(car.boost / 33.3, 1.3)
-            forward = car.velocity.flatten().normalize()
-            velocity = (
-                car.velocity + forward * 500
-                + forward * 991.667 * boost_time * (1.3 - 0.5 * boost_time)
-            )
-        else:
-            velocity = car.velocity + car.velocity.flatten().normalize() * 500
-        return car.location + velocity.cap(0, 2300) * 1.3
-
-    def _king_start_drive_action(self, kind, direction=None):
-        self.drive_action_state = {
-            "kind": kind,
-            "direction": direction if direction is not None else Vector(),
-            "start_time": None,
-            "step": 0,
-            "jumping": True,
-            "input": Vector(),
-            "side": 0,
-            "finished": False,
-        }
-
-    def _king_run_drive_action(self, agent):
-        state = self.drive_action_state
-        if state is None:
-            return False
-
-        car = agent.me
-        kind = state["kind"]
-        if kind != "speedflip" and state["start_time"] is None:
-            state["start_time"] = agent.time
-            state["jumping"] = not car.airborne
-        elapsed = (
-            0.0 if kind == "speedflip"
-            else agent.time - state["start_time"]
-        )
-
-        if kind == "dodge":
-            jump_time = 0.1
-            if not car.airborne and elapsed > (jump_time if state["jumping"] else 0) + 0.1:
-                state["finished"] = True
-            elif elapsed < jump_time and state["jumping"]:
-                agent.controller.jump = True
-            elif state["step"] < 3 and state["jumping"]:
-                agent.controller.jump = False
-                state["step"] += 1
-            elif elapsed < (jump_time if state["jumping"] else 0) + 0.6:
-                if state["input"].magnitude() == 0:
-                    forward = car.forward.flatten().normalize()
-                    cross = self._king_cross2(forward)
-                    direction = state["direction"]
-                    local_x = -cross.dot(direction)
-                    local_y = -forward.dot(direction)
-                    forward_velocity = car.forward.dot(car.velocity)
-                    speed_fraction = abs(forward_velocity) / 2300
-                    backwards_dodge = (
-                        local_x < 0 if abs(forward_velocity) < 100
-                        else ((local_x >= 0) != (forward_velocity > 0))
-                    )
-                    if backwards_dodge:
-                        local_x /= (16 / 15) * (1 + 1.5 * speed_fraction)
-                    local_y /= 1 + 0.9 * speed_fraction
-                    state["input"] = Vector(local_x, local_y, 0).normalize()
-                agent.controller.yaw = state["input"].x
-                agent.controller.pitch = state["input"].y
-                agent.controller.jump = True
-            else:
-                state["finished"] = True
-
-        elif kind == "speedflip":
-            agent.controller.throttle = 1
-            flip_time = state.get("flip_time")
-            if flip_time is None:
-                # Keep correcting the approach angle until velocity is aligned.
-                forward_speed = car.velocity.dot(car.forward)
-                angle = (
-                    0.06 * forward_speed
-                    / max(self._turn_radius(forward_speed), 0.01)
-                )
-                direction = state["direction"]
-                left = self._rotate_about_axis(
-                    direction, angle, Vector(z=1)
-                ).flatten().normalize()
-                right = self._rotate_about_axis(
-                    direction, -angle, Vector(z=1)
-                ).flatten().normalize()
-                if self._king_angle(car.velocity, left) < self._king_angle(car.velocity, right):
-                    self._king_aim_at(agent, car.location + left)
-                    if self._flat_angle(car.velocity, left, Vector(z=1)) < 0.05:
-                        state["flip_time"] = agent.time
-                        state["side"] = 1
-                else:
-                    self._king_aim_at(agent, car.location + right)
-                    if self._flat_angle(car.velocity, right, Vector(z=1)) < 0.05:
-                        state["flip_time"] = agent.time
-                        state["side"] = -1
-            else:
-                phase = agent.time - flip_time
-                if 0 < phase < 0.1:
-                    agent.controller.jump = True
-                elif 0.12 < phase < 0.15:
-                    agent.controller.jump = True
-                    agent.controller.pitch = -1
-                    agent.controller.roll = state["side"] * 0.5
-                elif 0.15 < phase < 0.75:
-                    agent.controller.pitch = 1
-                    agent.controller.roll = state["side"]
-                elif 0.75 < phase < 0.9:
-                    agent.controller.pitch = 1
-                    agent.controller.handbrake = True
-                    agent.controller.roll = state["side"]
-                    agent.controller.yaw = state["side"]
-                elif phase > 0.9:
-                    state["finished"] = True
-            if not self._inside_field(car.location, 150) or (
-                state.get("flip_time") is None and car.airborne
-            ):
-                state["finished"] = True
-
-        elif kind == "half_flip":
-            if elapsed < 0.1 and state["jumping"]:
-                agent.controller.jump = True
-            elif state["step"] < 3 and state["jumping"]:
-                agent.controller.jump = False
-                state["step"] += 1
-            elif elapsed < (0.1 if state["jumping"] else 0) + 0.2:
-                agent.controller.yaw = 0
-                agent.controller.pitch = 1
-                agent.controller.jump = True
-            elif elapsed < (0.1 if state["jumping"] else 0) + 1.0:
-                self._king_aim_at(agent, car.location + car.velocity.flatten())
-            else:
-                state["finished"] = True
-
-        elif kind == "wavedash":
-            jump_time = 0.05
-            if elapsed < jump_time and state["jumping"]:
-                agent.controller.jump = True
-            elif (
-                not car.airborne and elapsed >= jump_time
-            ):
-                state["finished"] = True
-            elif (
-                not car.airborne
-            ):
-                state["finished"] = True
-            elif car.location.z < 40 and car.velocity.z < -100:
-                if state["input"].magnitude() == 0:
-                    local = car.local(state["direction"])
-                    state["input"] = Vector(local.y, -local.x, 0)
-                agent.controller.yaw = state["input"].x
-                agent.controller.pitch = state["input"].y
-                agent.controller.jump = True
-            else:
-                landing_normal = self._find_landing_surface(agent)[0]
-                direction = (
-                    self._flat_norm(state["direction"], landing_normal)
-                    if state["direction"].magnitude() > 0
-                    else self._flat_norm(car.velocity, landing_normal)
-                )
-                self._king_aim_at(
-                    agent,
-                    car.location + direction + landing_normal * 0.2,
-                    landing_normal
-                )
-
-        if state["finished"]:
-            # RedUtils clears a finished subaction at the start of the next
-            # Drive.Run call, not in the frame in which it finishes.
-            self.drive_action_state = state
-            return True
-
-        if kind == "speedflip":
-            self._king_throttle(
-                agent, self.drive_target_speed + 500, self.drive_backwards
-            )
-        return True
-
-    def _king_drive_run(
-        self, agent, target, target_speed, backwards, allow_dodges, waste_boost
-    ):
-        car = agent.me
-        self.drive_target = target
-        self.drive_target_speed = target_speed
-        self.drive_allow_dodges = allow_dodges
-        self.drive_waste_boost = waste_boost
-
-        if self.drive_action_state is not None:
-            if self.drive_action_state["finished"]:
-                self.drive_action_state = None
-                self.drive_backwards = False
-                self.drive_time_on_ground = 0.0
-                self.interruptible = True
-                self.drive_finished = (
-                    self._limit_to_nearest_surface(car.location).dist(
-                        self._limit_to_nearest_surface(target)
-                    ) < 100
-                )
-                return
-            else:
-                self._king_run_drive_action(agent)
-                self.interruptible = False
-                self.drive_finished = (
-                    self._limit_to_nearest_surface(car.location).dist(
-                        self._limit_to_nearest_surface(target)
-                    ) < 100
-                )
-                return
-
-        if not car.airborne:
-            self.drive_time_on_ground += dt
-
-        target_normal, _, _, target_name = self._nearest_surface(target)
-        my_normal, my_projection, _, my_name = self._nearest_surface(car.location)
-        car_speed = car.velocity.magnitude()
-        forward_speed = car.velocity.dot(car.forward)
-        final_target = self._limit_to_nearest_surface(target)
-        next_normal, next_name = target_normal, target_name
-
-        if my_normal.dot(target_normal) < 0.95:
-            start = self._limit_to_nearest_surface(car.location)
-            next_normal, next_name = self._find_next_surface(start, final_target)
-            next_definition = next(
-                item for item in self._surface_definitions()
-                if item[0] == next_name
-            )
-            final_target, _ = self._surface_projection(
-                final_target, next_normal, next_definition[1], next_name
-            )
-            my_definition = next(
-                item for item in self._surface_definitions()
-                if item[0] == my_name
-            )
-            closest_surface_point, _ = self._surface_projection(
-                final_target, my_normal, my_definition[1], my_name
-            )
-            final_target = (
-                closest_surface_point
-                - self._flat_norm(next_normal, my_normal)
-                * max(closest_surface_point.dist(final_target) - 75, 0)
-            )
-
-        if my_name != target_name:
-            final_target = self._find_target_around_corner(
-                agent, final_target, next_name
-            )
-
-        turn_radius = self._turn_radius(abs(forward_speed))
-        nearest_turn_center = (
-            my_projection
-            + self._flat_norm(car.right, my_normal)
-            * self._king_sign(car.right.dot(final_target - car.location))
-            * turn_radius
-        )
-        landing_time = self._landing_time(agent)
-        self.drive_time_remaining = (
-            self._drive_distance(agent, target, backwards)
-            / max(target_speed, 0.001)
-        )
-
-        if (
-            self._surface_distance(nearest_turn_center, target) > turn_radius - 40
-            and not car.airborne
-        ):
-            self._king_throttle(agent, target_speed, backwards)
-        elif car.airborne:
-            if not math.isfinite(self.drive_time_remaining):
-                self.drive_time_remaining = 0.01
-            self._king_throttle(
-                agent,
-                self._drive_distance(agent, target, backwards)
-                / max(self.drive_time_remaining - landing_time, 0.01)
-            )
-        else:
-            self._king_throttle(
-                agent,
-                max(
-                    self._speed_from_turn_radius(
-                        self._turn_radius_to_target(car, target)
-                    ),
-                    400
-                ),
-                backwards
-            )
-
-        if car.airborne and car.velocity.flatten().magnitude() >= 500:
-            landing_normal = self._find_landing_surface(agent)[0]
-            blend = cap(landing_time * 1.5 - 0.6, 0, 0.75)
-            velocity_direction = self._flat_norm(car.velocity, landing_normal)
-            target_direction = (
-                velocity_direction * (1 - blend) + Vector(z=-1) * blend
-            )
-            self._king_aim_at(
-                agent, car.location + target_direction, landing_normal
-            )
-            angle_to_target = self._king_angle(car.forward, target_direction)
-        else:
-            angles = self._king_aim_at(
-                agent, final_target, backwards=backwards
-            )
-            angle_to_target = angles[0]
-
-        agent.controller.boost = (
-            agent.controller.boost
-            and (
-                angle_to_target < 0.3
-                or (angle_to_target < 0.8 and car.airborne)
-            )
-            and not backwards
-            and waste_boost
-        )
-
-        nearest_turn_distance = self._surface_distance(nearest_turn_center, target)
-        target_turn_speed = self._speed_from_turn_radius(
-            self._turn_radius_to_target(car, target)
-        )
-        agent.controller.handbrake = (
-            (
-                abs(angle_to_target) > 2
-                or (nearest_turn_distance < turn_radius - 40 and target_turn_speed < 400)
-            )
-            and my_normal.dot(Vector(z=1)) > 0.9
-            and car.velocity.normalize().dot(car.forward) > 0.9
-        )
-
-        predicted_location = (
-            car.location
-            + (
-                car.velocity + car.velocity.flatten().normalize() * 500
-            ).cap(0, 2300) * 1.3
-        )
-        time_left = (
-            car.location.flatten().dist(final_target.flatten())
-            / max(car_speed + 500, 1410)
-        )
-        speed_flip_time_left = (
-            car.location.flatten().dist(final_target.flatten())
-            / max(
-                car_speed + 500 + min(car.boost, 40) * 991.667 / 2,
-                1410
-            )
-        )
-
-        if (
-            allow_dodges
-            and self._inside_field(predicted_location, 50)
-            and car_speed < 2000
-            and car.location.z < 600
-            and agent.gravity.z < -500
-            and abs(car.velocity.dot(car.up)) < 100
-            and forward_speed > 0
-            and target_speed > 100 + forward_speed
-        ):
-            if (
-                car.location.z < 200
-                and not car.airborne
-                and car_speed > 1000
-                and self._flat_angle(
-                    car.forward, final_target - car.location, Vector(z=1)
-                ) < 0.1
-                and self.drive_time_on_ground > 0.2
-            ):
-                if (
-                    speed_flip_time_left > 1.35
-                    and car.boost > 0
-                    and self._inside_field(predicted_location, 500)
-                    and waste_boost
-                ):
-                    self._king_start_drive_action(
-                        "speedflip", (target - car.location).flatten().normalize()
-                    )
-                elif time_left > 1.25:
-                    self._king_start_drive_action(
-                        "dodge", (target - car.location).flatten().normalize()
-                    )
-            elif (
-                car.location.z > 100
-                and not getattr(car, "doublejumped", False)
-                and not getattr(car, "has_double_jumped", False)
-                and not getattr(car, "double_jumped", False)
-                and (car.airborne or car.velocity.dot(car.up) < 200)
-                and time_left > 1.0
-            ):
-                self._king_start_drive_action(
-                    "wavedash", (target - car.location).flatten().normalize()
-                )
-
-        elif (
-            allow_dodges
-            and self._inside_field(predicted_location, 50)
-            and car_speed < 2000
-            and car.location.z < 600
-            and agent.gravity.z < -500
-            and abs(car.velocity.dot(car.up)) < 100
-            and forward_speed <= 0
-            and car.location.z < 200
-            and not car.airborne
-            and car_speed > 800
-            and backwards
-            and self._flat_angle(
-                -car.forward, final_target - car.location, Vector(z=1)
-            ) < 0.1
-            and self.drive_time_on_ground > 0.2
-            and time_left > 1.25
-        ):
-            self._king_start_drive_action("half_flip")
-
-        self.drive_finished = (
-            self._limit_to_nearest_surface(car.location).dist(
-                self._limit_to_nearest_surface(target)
-            ) < 100
-        )
-        self.interruptible = self.drive_action_state is None
-
-    def _drive_distance_auto(self, agent, target):
-        # RedUtils Drive.GetDistance(car, target) chooses forward/reverse
-        # independently for this temporary Arrive midpoint target.
-        car = agent.me
-        forward_eta = self._drive_eta(agent, target, False, False)
-        backward_eta = self._drive_eta(agent, target, True, False)
-        backwards = (
-            backward_eta + 0.5 < forward_eta
-            and car.forward.dot(car.velocity) < 500
-            and self._flat_angle(
-                car.forward, target - car.location, car.up
-            ) > math.pi * 0.6
-        )
-        return self._drive_distance(agent, target, backwards)
-
-    def _drive_to_arrive_target(self, agent, time_remaining):
-        # Direct RedUtils Arrive.Run port. Arrive's Drive instance is persistent:
-        # its reverse choice and active subaction survive frame-to-frame.
-        car = agent.me
-        target = self.arrive_target
-        time_remaining = max(time_remaining, 0.001)
-        speed = car.velocity.magnitude()
-
-        if self.drive_backwards is None:
-            forward_eta = self._drive_eta(agent, target, False, False)
-            backward_eta = self._drive_eta(agent, target, True, False)
-            self.drive_backwards = (
-                backward_eta + 0.5 < forward_eta
-                and car.forward.dot(car.velocity) < 500
-                and self._flat_angle(
-                    car.forward, target - car.location, car.up
-                ) > math.pi * 0.6
-            )
-
-        backwards = self.drive_backwards
-        distance = self._drive_distance(agent, target, backwards)
-        eta_without_dodges = self._drive_eta(
-            agent, target, backwards, False
-        )
-        time_surplus = time_remaining - eta_without_dodges
-
-        target_normal = self._nearest_surface(target)[0]
-        direction_to_target = self._flat_norm(
-            target - car.location, target_normal
-        )
-        offset = min(
-            self._surface_distance(target, car.location) * 0.4,
-            cap(speed, 1410, 2300) * 0.8
-        )
-        turn_speed = cap(speed, 500, 2300)
-        turn_radius = self._turn_radius(turn_speed)
-        turn_time = (
-            turn_radius
-            * self._flat_angle(car.forward, target, car.up)
-            / max(turn_speed, 0.001)
-        )
-        radius_limited = (
-            self._turn_radius_to_target(car, target) - 100 < turn_radius
-        )
-        target_direction = self.arrive_direction
-        angle_to_shot_direction = self._king_angle(
-            direction_to_target, target_direction
-        )
-
-        if (
-            time_remaining > self.recovery_time + turn_time + 0.1
-            and (
-                (not radius_limited and time_surplus > 0.1)
-                or angle_to_shot_direction > 1.6
-            )
-        ):
-            offset *= cap(offset / (turn_radius * 1.5), 0, 1)
-        else:
-            offset = 0.0
-
-        start = direction_to_target.cross(target_normal).normalize()
-        end = direction_to_target.cross(-target_normal).normalize()
-        approach_direction = self._clamp_direction(
-            target_direction, start, end, target_normal
-        ).normalize()
-        drive_target = self._limit_to_nearest_surface(
-            target - approach_direction * offset
-        )
-        halfway_target = self._limit_to_nearest_surface(
-            target - approach_direction * offset * 0.5
-        )
-
-        flat_distance = car.location.flatten().dist(target.flatten())
-        num8 = flat_distance / max(speed + 500, 1410)
-        speed_flip_location = self._king_location_after_speed_flip(agent)
-        drive_direction = self._king_cross2(target_direction)
-        predicted_side = self._flat_norm(
-            target - speed_flip_location, Vector(z=1)
-        ).dot(drive_direction)
-        current_side = self._flat_norm(
-            target - car.location, Vector(z=1)
-        ).dot(drive_direction)
-        self.drive_allow_dodges = (
-            self._king_sign(predicted_side) == self._king_sign(current_side)
-            and num8 > 1.4 + self.recovery_time
-        )
-
-        drive_distance = self._drive_distance_auto(
-            agent, halfway_target
-        )
-        target_speed = (
-            drive_distance + self._surface_distance(halfway_target, target)
-        ) / max(time_remaining, 0.001)
-
-        self.arrive_eta = eta_without_dodges
-        self.on_time = (
-            max(time_remaining * 1.05, time_remaining + 0.1)
-            > self._drive_eta(
-                agent, target, backwards, self.drive_allow_dodges
-            )
-        )
-
-        self._king_drive_run(
-            agent, drive_target, target_speed, backwards,
-            self.drive_allow_dodges, True
-        )
-
-    def _finish(self, agent, recover=False):
-        self.finished = True
-        agent.pop()
-        agent.shooting = False
-        agent.shot_weight = -1
-        agent.shot_time = -1
-        if recover and agent.me.airborne:
-            agent.push(recovery())
 
     def run(self, agent: VirxERLU):
         if not agent.shooting:
             agent.shooting = True
 
-        time_remaining = self.intercept_time - agent.time
-        if time_remaining > 6:
-            self._finish(agent, recover=agent.me.airborne)
+        # Rust applies shot_patience once when the routine first owns the
+        # intercept. Do not keep moving the committed intercept every packet.
+        if not getattr(self, "patience_applied", False):
+            self.intercept_time = self.patience.adjust(
+                agent, self.intercept_time, self.targets
+            )
+            self.patience_applied = True
+
+        T = self.intercept_time - agent.time
+        time_remaining = cap(T, 0.000001, 6)
+
+        # Cache the goal aim point from the live ball on the first frame.
+        if self.goal_aim_point is None:
+            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+        goal_aim = self.goal_aim_point
+
+        # Refresh the selected prediction slice until the jump begins. Once
+        # airborne, keep the committed intercept fixed just like Volt-Rust.
+        if not self.jumping:
+            prediction = getattr(agent, "ball_prediction_struct", None)
+            slices = getattr(prediction, "slices", None) if prediction is not None else None
+            if not slices:
+                agent.pop()
+                agent.shooting = False
+                agent.shot_weight = -1
+                agent.shot_time = -1
+                if agent.me.airborne:
+                    agent.push(recovery())
+                return
+
+            slice_n = round(T * 120) - 1
+            slice_n = max(0, min(slice_n, len(slices) - 1))
+            ball_physics = slices[slice_n].physics
+            self.ball_location = Vector(
+                ball_physics.location.x,
+                ball_physics.location.y,
+                ball_physics.location.z
+            )
+            self.ball_velocity = Vector(
+                ball_physics.velocity.x,
+                ball_physics.velocity.y,
+                ball_physics.velocity.z
+            )
+            self.needed_jump_time = virxrlcu.get_jump_time(
+                self.ball_location.z - agent.me.location.z,
+                agent.me.velocity.z,
+                agent.gravity.z
+            )
+
+        # Party Cannon shot direction: blend the direct goal-centre vector
+        # with the predicted post-impact scoring direction, then apply the
+        # jump-specific wall correction.
+        goal_shot_direction = (
+            goal_aim - self.ball_location
+        ).flatten().normalize()
+        predicted_shot_direction = (
+            self._contact_aim._party_cannon_shot_direction(
+                agent,
+                self.ball_location,
+                self.ball_velocity,
+                T
+            )
+        ).flatten().normalize()
+
+        if (
+            goal_shot_direction.magnitude() > 0.001
+            and predicted_shot_direction.magnitude() > 0.001
+        ):
+            self.shot_vector = (
+                goal_shot_direction * 0.65
+                + predicted_shot_direction * 0.35
+            ).normalize()
+        else:
+            self.shot_vector = goal_shot_direction
+
+        self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
+            self.ball_location, self.shot_vector
+        )
+        self.wall_shot_active = wall_normal is not None
+        self.wall_shot_normal = wall_normal
+
+        # Use the actual hitbox length and rotated local hitbox offset.
+        # The car reference point is placed behind the ball so the front of
+        # the hitbox reaches the 92.75-unit ball contact surface.
+        self.offset_target = self._contact_aim._party_cannon_hitbox_target(
+            agent, self.ball_location, self.shot_vector
+        )
+        self.contact_approach_target = self.offset_target.copy()
+        self.contact_point = self.ball_location - self.shot_vector * 92.75
+
+        local_ball = agent.me.local_location(self.ball_location).flatten()
+        local_target = agent.me.local_location(self.offset_target).flatten()
+        contact_distance = agent.me.location.dist(self.offset_target)
+        contact_limit = (
+            92.75 + float(agent.me.hitbox.length)
+        ) * 1.02
+
+        # ------------------------- GROUND APPROACH -------------------------
+        if not self.jumping:
+            t_j = T - self.needed_jump_time * 1.15
+            final_target = self.offset_target.copy().flatten()
+            distance_remaining = agent.me.location.flat_dist(final_target)
+            final_target = cap_in_field(agent, final_target)
+            local_final_target = agent.me.local_location(final_target)
+            angle_to_target = abs(
+                math.atan2(local_final_target.y, local_final_target.x)
+            )
+
+            vf = agent.me.velocity + agent.gravity * T
+            if agent.me.airborne:
+                distance_remaining = agent.me.local_location(
+                    self.offset_target.flatten()
+                ).x
+            distance_remaining -= agent.me.hitbox.length / 3
+            speed_required = distance_remaining / time_remaining
+            ball_speed_toward_shot = agent.ball.velocity.dot(self.shot_vector)
+
+            if (
+                speed_required < 1900
+                and agent.me.boost > 50
+                and T > 2
+                and distance_remaining > 2560
+                and ball_speed_toward_shot > 1000
+            ):
+                speed_required *= 0.75
+
+            current_forward_speed = agent.me.local(agent.me.velocity).x
+            power_dodge_window = (
+                T < 0.35
+                and T > 0.1
+                and agent.me.local_location(agent.ball.location).x > 0
+                and current_forward_speed > 700
+            )
+            drive_speed = speed_required
+            if power_dodge_window:
+                drive_speed = max(
+                    drive_speed,
+                    min(current_forward_speed, 1200)
+                )
+
+            _, velocity = defaultDrive(
+                agent, drive_speed, local_final_target
+            )
+            if abs(velocity) < 0.001:
+                velocity = 1.0
+
+            local_offset_target = agent.me.local_location(
+                self.offset_target.flatten()
+            )
+            local_vf = agent.me.local(vf.flatten())
+            time_to_contact = distance_remaining / (
+                velocity + dodge_impulse(agent)
+            )
+
+            # Keep the existing VirxERLU CLib jump-shot viability check as
+            # the Python-side equivalent of Rust's runtime reachability gate.
+            runtime_reachable = virxrlcu.jump_shot_is_viable(
+                T,
+                agent.boost_accel,
+                tuple(agent.gravity),
+                agent.me.get_raw(agent),
+                self.offset_target.z,
+                tuple((final_target - agent.me.location).normalize()),
+                distance_remaining
+            )
+
+            close_enough = (
+                abs(velocity) < 100
+                and distance_remaining < agent.me.hitbox.length * 0.5
+            )
+            aligned = (
+                abs(local_offset_target.y) < 92
+                and local_vf.x >= (
+                    local_offset_target.x - agent.me.hitbox.length / 3
+                )
+                and local_offset_target.x > 0
+            )
+            normal_ready = (
+                (close_enough or aligned)
+                and T <= self.needed_jump_time * 1.08
+            )
+
+            if normal_ready and runtime_reachable:
+                self.quick_shot = T <= 0.45
+                self.jumping = True
+                self.jump_time = -1
+                print(
+                    f"[RUST JUMP SHOT] launch quick={self.quick_shot} "
+                    f"T={T:.3f} jump={self.needed_jump_time:.3f} "
+                    f"distance={distance_remaining:.1f} "
+                    f"speed={velocity:.1f} aligned={aligned}",
+                    flush=True
+                )
+                return
+            elif normal_ready and not runtime_reachable:
+                print(
+                    f"[RUST JUMP SHOT] launch blocked T={T:.3f} "
+                    f"distance={distance_remaining:.1f} "
+                    f"speed={velocity:.1f} boost={agent.me.boost:.0f}",
+                    flush=True
+                )
+
+            if (
+                T <= self.needed_jump_time
+                or (
+                    t_j > 0
+                    and distance_remaining > 50
+                    and not runtime_reachable
+                )
+            ):
+                print(
+                    f"[RUST JUMP SHOT] abort approach "
+                    f"T={T:.3f} Tj={t_j:.3f} "
+                    f"distance={distance_remaining:.1f} "
+                    f"jump={self.needed_jump_time:.3f}",
+                    flush=True
+                )
+                agent.pop()
+                agent.shooting = False
+                agent.shot_weight = -1
+                agent.shot_time = -1
+                if agent.me.airborne:
+                    agent.push(recovery())
+                return
+
+            if (
+                agent.boost_amount != "unlimited"
+                and agent.me.boost < 48
+                and angle_to_target < 0.03
+                and velocity > 600
+                and time_to_contact >= self.needed_jump_time * 1.15 + 1.5
+            ):
+                if agent.gravity.z < -450 and time_to_contact < 5:
+                    agent.push(wave_dash(local_offset_target))
+                else:
+                    agent.push(flip(local_offset_target))
+                return
+
             return
 
-        if self.last_boost_amount is None:
-            self.last_boost_amount = agent.me.boost
+        # -------------------------- JUMP / FLIGHT --------------------------
+        if self.jump_time == -1:
+            self.jump_time = agent.time
+        jump_elapsed = max(0.0, agent.time - self.jump_time)
 
-        latest_touch = getattr(agent.ball, "latest_touch", None)
-        if latest_touch is None:
-            latest_touch = getattr(agent, "latest_touch", None)
-        if self.latest_touch_time is None and latest_touch is not None:
-            self.latest_touch_time = getattr(
-                latest_touch, "time",
-                getattr(latest_touch, "time_seconds", None)
+        if T <= -0.8 or (not agent.me.airborne and self.counter >= 3):
+            print(
+                f"[RUST JUMP SHOT] abort flight T={T:.3f} "
+                f"airborne={agent.me.airborne} counter={self.counter} "
+                f"elapsed={jump_elapsed:.3f}",
+                flush=True
             )
-
-        if not self.jumped and not self._read_intercept(agent, time_remaining):
-            self._finish(agent, recover=agent.me.airborne)
+            agent.pop()
+            agent.shooting = False
+            agent.shot_weight = -1
+            agent.shot_time = -1
+            agent.push(recovery())
             return
 
-        if self.shot_target is None:
-            self.shot_target = self._king_goal_shot_target(
-                agent, self.slice_location
+        vf = (
+            agent.me.velocity
+            + agent.gravity * T
+        )
+        xf = (
+            agent.me.location
+            + agent.me.velocity * T
+            + agent.gravity * (0.5 * T * T)
+        )
+        if jump_elapsed <= 1.0e-6:
+            vf += agent.me.up * jump_speed
+            xf += agent.me.up * (jump_speed * T)
+
+        hf = vf.z
+        tau = max(jump_max_duration - jump_elapsed, 0.0)
+        vf += agent.me.up * (jump_acc * tau)
+        xf += agent.me.up * (
+            jump_acc * tau * (T - 0.5 * tau)
+        )
+
+        delta_x = self.offset_target - xf
+        if delta_x.magnitude() > 50:
+            local_aim = agent.me.local(delta_x)
+        else:
+            local_aim = agent.me.local(self.shot_vector.flatten())
+
+        if self.counter < 3 and not self.dodging:
+            defaultPD(agent, local_aim, upside_down=False)
+            agent.controller.pitch = max(
+                agent.controller.pitch, -0.35
+            )
+            if (
+                self.ball_location.z > 130
+                and self.ball_location.z > agent.me.location.z + 65
+                and not self.quick_shot
+            ):
+                agent.controller.pitch = 1.0
+                agent.controller.roll = (
+                    -0.20 * sign(agent.controller.yaw)
+                    if abs(agent.controller.yaw) > 0.08
+                    else 0.0
+                )
+
+        if (
+            self.counter < 3
+            and T > 0
+            and delta_x.magnitude() > 1
+        ):
+            forward_need = delta_x.dot(agent.me.forward) / T
+            contact_direction = delta_x.normalize()
+            forward_angle = math.acos(cap(
+                agent.me.forward.dot(contact_direction), -1, 1
+            ))
+            agent.controller.boost = (
+                forward_need
+                >= (agent.boost_accel + 66.667) * (13 / 120)
+                and forward_angle < 0.4
+                and agent.me.boost > 0
+            )
+            agent.controller.throttle = cap(
+                forward_need / (66.667 * (1 / 120)),
+                -1,
+                1
             )
 
-        if not self.started:
-            self._set_target_location(
-                agent, init=True, time_remaining=time_remaining
+        if self.counter == 3:
+            predicted_forward, predicted_right, predicted_up = (
+                self._predict_air_orientation(
+                    agent,
+                    min(max(0.0, T), 0.15),
+                    (
+                        agent.controller.roll,
+                        agent.controller.pitch,
+                        agent.controller.yaw
+                    )
+                )
             )
-            self.started = True
+            # Molten's hitbox-intersection approach, evaluated with the
+            # predicted orientation rather than car-centre distance alone.
+            contact_distance = _predicted_hitbox_ball_gap(
+                agent,
+                xf,
+                self.ball_location,
+                predicted_forward,
+                predicted_right,
+                predicted_up
+            )
+            shot_alignment = predicted_forward.flatten().normalize().dot(
+                self.shot_vector.flatten().normalize()
+            )
+            contact_limit = 92.75 + 18.0
+            close_contact = (
+                T <= 0.15
+                and contact_distance <= contact_limit
+            )
+            aligned_contact = (
+                T <= 0.15
+                and contact_distance <= contact_limit + 25.0
+                and shot_alignment > 0.985
+            )
+            dodge_window_open = jump_elapsed <= 1.25
 
-        if not self.jumped:
-            # King stores NearestSurface(Me.Location) at the instant before
-            # launch, rather than re-running BestJumpingSurface here.
-            normal, _, _, surface_name = self._nearest_surface(
+            if (
+                (close_contact or aligned_contact)
+                and dodge_window_open
+                and local_target.x > 0
+            ):
+                dodge_direction = (
+                    local_ball.normalize()
+                    if local_ball.magnitude() > 1
+                    else Vector(x=1)
+                )
+                self.dodge_direction = dodge_direction
+                self.counter = 4
+                agent.last_flip_time = agent.time
+                print(
+                    f"[RUST JUMP SHOT] forward dodge "
+                    f"elapsed={jump_elapsed:.3f} "
+                    f"distance={contact_distance:.1f} T={T:.3f}",
+                    flush=True
+                )
+                agent.controller.jump = True
+                agent.controller.pitch = -dodge_direction.x
+                agent.controller.yaw = dodge_direction.y
+                agent.controller.roll = 0.0
+            elif (
+                jump_elapsed > 1.25
+                or local_target.x <= 0
+                or (
+                    contact_distance > contact_limit + 150
+                    and T < 0.12
+                )
+            ):
+                print(
+                    f"[RUST JUMP SHOT] no dodge "
+                    f"local_x={local_target.x:.1f} "
+                    f"distance={contact_distance:.1f} "
+                    f"limit={contact_limit:.1f} T={T:.3f}",
+                    flush=True
+                )
+                self.counter = 5
+
+        elif self.counter == 4:
+            self.dodging = True
+        elif self.counter == 5:
+            agent.pop()
+            agent.shooting = False
+            agent.shot_weight = -1
+            agent.shot_time = -1
+            agent.push(recovery())
+            return
+
+        if self.counter < 3:
+            if (
+                jump_elapsed <= jump_max_duration
+                and (
+                    jump_elapsed <= 0.10
+                    or hf <= self.offset_target.z
+                )
+            ):
+                agent.controller.jump = True
+            else:
+                self.counter += 1
+
+        if self.counter == 5:
+            agent.pop()
+            agent.shooting = False
+            agent.shot_weight = -1
+            agent.shot_time = -1
+            agent.push(recovery())
+            return
+
+        l_vf = vf + agent.me.location
+        agent.line(
+            l_vf - Vector(z=100),
+            l_vf + Vector(z=100),
+            agent.renderer.red
+        )
+
+class side_shot(jump_shot):
+    """Jump shot that deliberately approaches from the side and dodges inward."""
+
+    def __init__(self, intercept_time, targets=None, approach_side="right"):
+        super().__init__(intercept_time, targets)
+        self.side_mode = True
+        self.side_lateral_distance = None
+        self.approach_side = approach_side
+
+
+    def run(self, agent: VirxERLU):
+        print(
+            f"[JUMP SHOT RUN] id={id(self)} "
+            f"T={self.intercept_time - agent.time:.3f} "
+            f"jumping={self.jumping} counter={self.counter} "
+            f"boost={agent.me.boost:.0f}",
+            flush=True
+        )
+        if not agent.shooting:
+            agent.shooting = True
+
+        self.intercept_time = self.patience.adjust(
+            agent, self.intercept_time, self.targets
+        )
+        T = self.intercept_time - agent.time
+        # Capping T above 0 to prevent division problems
+        time_remaining = cap(T, 0.000001, 6)
+
+        if not self.jumping or self.ball_location is None:
+            prediction = getattr(agent, "ball_prediction_struct", None)
+            slices = getattr(prediction, "slices", None) if prediction is not None else None
+
+            if not slices:
+                agent.pop()
+                agent.shooting = False
+                agent.shot_weight = -1
+                agent.shot_time = -1
+                if agent.me.airborne:
+                    agent.push(recovery())
+                return
+
+            slice_n = round(T * 120) - 1
+            slice_n = max(0, min(slice_n, len(slices) - 1))
+
+            agent.dbg_2d(f"Shot slice #: {slice_n}")
+
+            ball = slices[slice_n].physics.location
+            self.ball_location = Vector(ball.x, ball.y, ball.z)
+            ball_physics = slices[slice_n].physics
+            predicted_ball_velocity = Vector(
+                ball_physics.velocity.x,
+                ball_physics.velocity.y,
+                ball_physics.velocity.z
+            )
+            self.ball_velocity = predicted_ball_velocity
+
+            self.needed_jump_time = virxrlcu.get_jump_time(
+                ball.z - agent.me.location.z,
+                agent.me.velocity.z,
+                agent.gravity.z
+            )
+
+        # Always aim the contact toward the opponent's goal.
+        # Never use car-to-ball direction as the shot direction:
+        # that can put the approach point on the wrong side of the ball.
+        if self.goal_aim_point is None:
+            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+        target_center = self.goal_aim_point
+
+        goal_shot_vector = (
+            target_center - self.ball_location
+        ).flatten().normalize()
+
+        # Predict the outgoing ball path using Aerial's relative goal aim
+        # point and contact-power model. Blend it conservatively with the
+        # existing goal-centre direction so the established ground-shot
+        # contact choice stays stable.
+        if self.ball_location is not None:
+            predicted_shot_vector = (
+                self._contact_aim._party_cannon_shot_direction(
+                    agent,
+                    self.ball_location,
+                    self.ball_velocity,
+                    T
+                )
+            ).flatten().normalize()
+        else:
+            predicted_shot_vector = Vector()
+
+        if (
+            predicted_shot_vector.magnitude() > 0.001
+            and goal_shot_vector.magnitude() > 0.001
+        ):
+            self.shot_vector = (
+                goal_shot_vector * 0.65
+                + predicted_shot_vector * 0.35
+            ).normalize()
+        else:
+            self.shot_vector = goal_shot_vector
+
+        # Apply Party Cannon's wall-shot contact-angle correction before
+        # building the approach target, so all existing contact choices use
+        # the corrected shot direction.
+        self.wall_shot_active = False
+        self.wall_shot_normal = None
+        self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
+            self.ball_location, self.shot_vector
+        )
+        if wall_normal is not None:
+            self.wall_shot_active = True
+            self.wall_shot_normal = wall_normal
+            print(
+                f"[WALL JUMP SHOT] clearance={wall_clearance:.1f} "
+                f"normal=({wall_normal.x:.0f},{wall_normal.y:.0f},"
+                f"{wall_normal.z:.0f})",
+                flush=True
+            )
+
+        # Aim the car reference point so the front of its actual hitbox,
+        # rather than its origin, reaches the chosen ball contact surface.
+        hitbox_target = self._contact_aim._party_cannon_hitbox_target(
+            agent, self.ball_location, self.shot_vector
+        )
+        self.offset_target = hitbox_target.copy()
+        contact_label = getattr(self, "contact_label", None)
+        hitbox = agent.me.hitbox
+        contact_standoff = (
+            92.75
+            + float(getattr(hitbox, "length", 118.01)) * 0.5
+        )
+        refreshed_contact = _contact_approach_from_label(
+            self.ball_location,
+            self.shot_vector,
+            contact_label,
+            contact_standoff
+        )
+        if refreshed_contact is not None:
+            nominal_hitbox_target = (
+                self.ball_location
+                - self.shot_vector * contact_standoff
+            )
+            refreshed_contact += hitbox_target - nominal_hitbox_target
+            self.offset_target = refreshed_contact
+            self.contact_point = (
+                self.ball_location
+                + (refreshed_contact - self.ball_location).normalize() * 92.75
+            )
+            self.contact_approach_target = refreshed_contact.copy()
+            print(
+                f"[JUMP CONTACT REFRESH] {contact_label} "
+                f"point={self.contact_point} approach={self.offset_target}",
+                flush=True
+            )
+
+        if self.side_mode:
+            # Rebuild the lateral setup from the latest predicted intercept
+            # every frame. The car approaches from the side opposite the goal.
+            left_of_shot = Vector(
+                -self.shot_vector.y,
+                self.shot_vector.x,
+                0
+            ).normalize()
+            intercept_length = agent.me.location.flat_dist(
+                self.ball_location
+            )
+            if self.side_lateral_distance is None:
+                self.side_lateral_distance = intercept_length * 0.5
+            lateral_distance = self.side_lateral_distance
+            side_sign = 1 if self.approach_side == "right" else -1
+            self.offset_target = (
+                self.ball_location
+                - left_of_shot * lateral_distance * side_sign
+            )
+            self.contact_point = (
+                self.ball_location
+                - left_of_shot * 92.75 * side_sign
+            )
+            self.contact_approach_target = self.offset_target.copy()
+            if (
+                self.last_side_debug_time < 0
+                or agent.time - self.last_side_debug_time >= 0.35
+            ):
+                self.last_side_debug_time = agent.time
+                print(
+                    f"[SIDE SHOT SETUP] intercept_distance={intercept_length:.0f} "
+                    f"lateral_distance={lateral_distance:.0f} "
+                    f"ball=({self.ball_location.x:.0f},{self.ball_location.y:.0f}) "
+                    f"setup=({self.offset_target.x:.0f},{self.offset_target.y:.0f})",
+                    flush=True
+                )
+
+        if self.wall_shot_active and not self.side_mode:
+            # Party Cannon adds a small tangential offset and compensates
+            # the wall target for gravity during the required jump time.
+            normal = self.wall_shot_normal
+            tangent = self.shot_vector - normal * self.shot_vector.dot(normal)
+            if tangent.magnitude() > 0.001:
+                self.offset_target -= tangent.normalize() * 25
+
+            if abs(normal.z) < 0.95:
+                self.offset_target = Vector(
+                    self.offset_target.x,
+                    self.offset_target.y,
+                    self.ball_location.z + cap(
+                        self.offset_target.z - self.ball_location.z,
+                        -120,
+                        120
+                    )
+                )
+                self.offset_target -= agent.gravity * (
+                    0.5 * self.needed_jump_time ** 2
+                )
+            self.contact_approach_target = self.offset_target.copy()
+
+        # Choose an actual point on the front hitbox instead of always
+        # aiming the centre of the nose at the ball.
+        #
+        # Predict a short-horizon impact frame from the car's current angular
+        # velocity, then score several front-face candidates against the
+        # intended outgoing ball direction. The selected point is converted
+        # back into a car-centre target, so the approach and jump still use
+        # the existing controller and timing.
+        contact_face_label = "centre"
+        contact_face_score = -1.0
+        contact_face_alignment = 0.0
+        if not self.side_mode and not self.wall_shot_active:
+            shot_forward = self.shot_vector.flatten().normalize()
+            car_forward = agent.me.forward.normalize()
+            car_up = agent.me.up.normalize()
+            car_right = car_up.cross(car_forward).normalize()
+
+            if (
+                shot_forward.magnitude() > 0.001
+                and car_forward.magnitude() > 0.001
+                and car_up.magnitude() > 0.001
+                and car_right.magnitude() > 0.001
+            ):
+                car_up = car_right.cross(car_forward).normalize()
+
+                # Predict the controller's actual jump-shot rotation with
+                # Rocket League's torque/damping model, not a constant-alpha
+                # approximation. The model is stepped at the game's 120 Hz.
+                orientation_horizon = min(max(T, 0.0), 0.30) if self.jumping else 0.0
+                planned_controls = (0.0, 0.0, 0.0)
+                if self.jumping and agent.me.airborne and self.counter < 3:
+                    _, _, planned_controls = self._set_jump_shot_orientation(agent)
+                impact_forward, impact_right, impact_up = (
+                    self._predict_air_orientation(
+                        agent, orientation_horizon, planned_controls
+                    )
+                )
+
+                if (
+                    self._last_air_prediction_debug < 0
+                    or agent.time - self._last_air_prediction_debug >= 0.30
+                ):
+                    self._last_air_prediction_debug = agent.time
+                    print(
+                        f"[JUMP SHOT PHYSICS] yaw={planned_controls[2]:.2f} "
+                        f"roll={planned_controls[0]:.2f} "
+                        f"pitch={planned_controls[1]:.2f} "
+                        f"horizon={orientation_horizon:.3f}",
+                        flush=True
+                    )
+                # RLBot's local +Y axis is car-right (up cross forward).
+                # Keep candidate labels consistent with the hitbox's local
+                # coordinate convention.
+                impact_right = impact_up.cross(impact_forward).normalize()
+                impact_up = impact_forward.cross(impact_right).normalize()
+
+                hitbox = agent.me.hitbox
+                half_length = float(
+                    getattr(hitbox, "length", 118.01)
+                ) * 0.5
+                half_width = float(
+                    getattr(hitbox, "width", 84.2)
+                ) * 0.5
+                half_height = float(
+                    getattr(hitbox, "height", 36.16)
+                ) * 0.5
+
+                # Preserve the hitbox-centre offset used by the existing
+                # Party Cannon hitbox target calculation.
+                local_offset = getattr(agent.me, "hitbox_offset", None)
+                if local_offset is None:
+                    local_offset = getattr(hitbox, "offset", None)
+                world_hitbox_offset = Vector()
+                if local_offset is not None:
+                    world_hitbox_offset = (
+                        impact_forward * float(getattr(local_offset, "x", 0.0))
+                        + impact_right * float(getattr(local_offset, "y", 0.0))
+                        + impact_up * float(getattr(local_offset, "z", 0.0))
+                    )
+
+                # Lateral offsets use RLBot's local +Y (car-right) axis.
+                candidates = [
+                    ("centre", 0.0, 0.0),
+                    ("top_left", -half_width * 0.82, half_height * 0.82),
+                    ("top_right", half_width * 0.82, half_height * 0.82),
+                    ("left", -half_width * 0.88, 0.0),
+                    ("right", half_width * 0.88, 0.0),
+                    ("top", 0.0, half_height * 0.88),
+                    ("bottom", 0.0, -half_height * 0.70),
+                ]
+
+                impact_horizon = min(max(T, 0.0), 0.30)
+                predicted_car = (
+                    agent.me.location
+                    + agent.me.velocity * impact_horizon
+                    + agent.gravity * (0.5 * impact_horizon * impact_horizon)
+                )
+
+                scored_candidates = []
+                for label, lateral_offset, vertical_offset in candidates:
+                    front_point_offset = (
+                        impact_forward * half_length
+                        + impact_right * lateral_offset
+                        + impact_up * vertical_offset
+                        + world_hitbox_offset
+                    )
+                    predicted_contact_point = (
+                        predicted_car + front_point_offset
+                    )
+                    incoming_normal = (
+                        self.ball_location - predicted_contact_point
+                    ).normalize()
+
+                    if incoming_normal.magnitude() < 0.001:
+                        continue
+
+                    shot_alignment = incoming_normal.dot(shot_forward)
+                    front_alignment = incoming_normal.dot(impact_forward)
+                    required_car_centre = (
+                        self.ball_location
+                        - shot_forward * 92.75
+                        - front_point_offset
+                    )
+                    reach_cost = required_car_centre.dist(predicted_car)
+                    score = (
+                        shot_alignment
+                        + max(-1.0, min(1.0, front_alignment)) * 0.12
+                        - reach_cost * 0.00020
+                    )
+                    scored_candidates.append((
+                        score, label, required_car_centre, shot_alignment
+                    ))
+
+                if scored_candidates:
+                    scored_candidates.sort(
+                        key=lambda candidate: candidate[0],
+                        reverse=True
+                    )
+                    selected = scored_candidates[0]
+
+                    # Keep the previous face choice when it remains close
+                    # to the best candidate, preventing frame-to-frame
+                    # switching between neighbouring front-face points.
+                    previous_label = getattr(
+                        self, "contact_face_label", None
+                    )
+                    if previous_label is not None:
+                        previous = next(
+                            (
+                                candidate for candidate in scored_candidates
+                                if candidate[1] == previous_label
+                            ),
+                            None
+                        )
+                        if (
+                            previous is not None
+                            and previous[0] >= selected[0] - 0.06
+                        ):
+                            selected = previous
+
+                    (
+                        contact_face_score,
+                        contact_face_label,
+                        selected_target,
+                        contact_face_alignment
+                    ) = selected
+
+                    self.contact_face_label = contact_face_label
+                    self.offset_target = selected_target
+                    self.contact_approach_target = selected_target.copy()
+                    self.contact_point = (
+                        self.ball_location - shot_forward * 92.75
+                    )
+
+        print(
+            f"[JUMP SHOT AIM FIX] "
+            f"ball=({self.ball_location.x:.0f},{self.ball_location.y:.0f}) "
+            f"target=({target_center.x:.0f},{target_center.y:.0f}) "
+            f"shot_dir=({self.shot_vector.x:.2f},{self.shot_vector.y:.2f}) "
+            f"face={contact_face_label} "
+            f"face_score={contact_face_score:.3f} "
+            f"face_align={contact_face_alignment:.3f} "
+            f"offset=({self.offset_target.x:.0f},{self.offset_target.y:.0f})",
+            flush=True
+        )
+        agent.sphere(self.ball_location, 92.75)
+
+        car_to_ball = self.ball_location - agent.me.location
+        final_target = self.offset_target.copy().flatten()
+        drive_target = final_target.copy()
+        drive_distance_remaining = drive_target.flat_dist(agent.me.location)
+        Tj = T - self.needed_jump_time * 1.15
+        agent.dbg_2d(f"Needed jump time: {round(self.needed_jump_time, 2)}")
+
+        if Tj > 0 and self.targets is not None and not self.side_mode:
+            drive_target = _shot_approach_target(
+                agent, self.ball_location, final_target,
+                self.shot_vector, Tj
+            )
+            drive_distance_remaining = drive_target.flat_dist(
                 agent.me.location
             )
-            surface_definition = next(
-                item for item in self._surface_definitions()
-                if item[0] == surface_name
-            )
-            target_surface, _ = self._surface_projection(
-                self.target_location, normal,
-                surface_definition[1], surface_name
-            )
-            height = cap(
-                (self.target_location - target_surface).dot(normal) - 17,
-                1,
-                270
-            )
-            time_to_jump = max(self._time_to_jump(normal, height, agent.gravity), 0.15)
 
-            self._drive_to_arrive_target(agent, time_remaining)
-            self.left_ground = self.left_ground or agent.me.airborne
-            self.update_timer += dt
+        distance_remaining = final_target.flat_dist(agent.me.location)
+        drive_target = cap_in_field(agent, drive_target)
+        local_final_target = agent.me.local_location(drive_target)
 
-            if self.interruptible and (
-                time_remaining < time_to_jump - 0.025
-                or (self.left_ground and not agent.me.airborne)
-                or not self._shot_valid(agent, time_remaining)
-                or agent.me.boost > self.last_boost_amount
-                or not self.on_time
+        # whether we should go forwards or backwards
+        angle_to_target = abs(Vector(x=1).angle2D(local_final_target))
+        direction = 1
+
+        # drawing debug lines to show the dodge point and final target (which differs due to the adjustment)
+        agent.line(agent.me.location, self.offset_target, agent.renderer.white)
+        agent.line(self.offset_target-Vector(z=100), self.offset_target+Vector(z=100), agent.renderer.green)
+        agent.line(drive_target-Vector(z=100), drive_target+Vector(z=100), agent.renderer.purple)
+        vf = agent.me.velocity + agent.gravity * T
+
+        distance_remaining = agent.me.local_location(self.offset_target).x if agent.me.airborne else distance_remaining
+        distance_remaining -= agent.me.hitbox.length / 3
+        speed_distance_remaining = (
+            distance_remaining if agent.me.airborne
+            else max(distance_remaining, drive_distance_remaining)
+        )
+        speed_required = speed_distance_remaining / time_remaining
+        agent.dbg_2d(f"Speed required: {round(speed_required, 2)}")
+
+        ball_speed_toward_shot = agent.ball.velocity.dot(self.shot_vector)
+
+        if (
+            speed_required < 1900
+            and agent.me.boost > 50
+            and T > 2
+            and distance_remaining > 2560
+            and ball_speed_toward_shot > 1000    
+        ):
+            agent.dbg_2d(
+                f"Building speed | Ball speed toward shot: {round(ball_speed_toward_shot)}"
+            )
+            speed_required *= 0.75
+
+        if not self.jumping:
+            agent.dbg_2d(f"jump time: {self.needed_jump_time}")
+            print(
+                f"[SHOT APPROACH] "
+                f"boost={agent.me.boost:.0f} "
+                f"T={T:.2f} "
+                f"ball_speed={agent.ball.velocity.flatten().magnitude():.0f} "
+                f"ball_x={agent.me.local_location(agent.ball.location).x:.0f} "
+                f"jumping={self.jumping} "
+                f"counter={self.counter} "
+                f"jump_time={self.needed_jump_time:.2f}",
+                flush=True
+            )
+
+            # Normal driving still uses the predicted ball timing so we don't arrive
+            # too early. However, once we're committed to a forward power dodge,
+            # don't aggressively brake in the final few frames before the dodge.
+            #
+            # The goal is to arrive at the ball at the correct time, while preserving
+            # enough forward momentum for the dodge to actually go through the ball.
+
+            current_forward_speed = agent.me.local_velocity().x
+
+            power_dodge_window = (
+                T < 0.35
+                and T > 0.1
+                and agent.me.local_location(agent.ball.location).x > 0
+                and current_forward_speed > 700
+            )
+
+            drive_speed = speed_required * direction
+
+            if power_dodge_window and direction == 1:
+                # Still slow down if we're substantially too fast, but don't allow
+                # defaultDrive to turn the final approach into a hard brake.
+                minimum_final_speed = min(current_forward_speed, 1200)
+                drive_speed = max(drive_speed, minimum_final_speed)
+
+            velocity = defaultDrive(agent, drive_speed, local_final_target)[1]
+
+            if velocity == 0:
+                velocity = 1
+
+            local_offset_target = agent.me.local_location(self.offset_target.flatten())
+            local_vf = agent.me.local(vf.flatten())
+            time = speed_distance_remaining / (velocity + dodge_impulse(agent))
+
+
+            if (
+                (
+                    self.side_mode
+                    and distance_remaining < 180
+                    and T <= self.needed_jump_time * 1.08
+                )
                 or (
-                    self.arrive_eta < time_remaining - 0.25
-                    and self.update_timer > 0.2
-                )
-            ):
-                self._finish(agent, recover=agent.me.airborne)
-                return
-
-            if (
-                self.update_timer > 0.2
-                and time_remaining > time_to_jump + 0.2
-            ):
-                self._set_target_location(
-                    agent, init=False, time_remaining=time_remaining
-                )
-                self.update_timer = 0.0
-            elif self._ready_to_jump(agent, time_remaining, time_to_jump):
-                self.jumped = True
-                self.interruptible = False
-                self.jump_elapsed = 0.0
-                self.jump_surface_normal = self._nearest_surface(
-                    agent.me.location
-                )[0]
-                return
-
-        else:
-            self.interruptible = False
-            self.jump_elapsed += dt
-
-            # King's hitbox.IsTouching check, using Volt's oriented hitbox
-            # helper and the ball's next available prediction slice.
-            prediction = getattr(agent, "ball_prediction_struct", None)
-            slices = getattr(prediction, "slices", None) if prediction else None
-            if slices and len(slices) > 1:
-                physics = slices[1].physics
-                contact_ball = Vector(
-                    physics.location.x, physics.location.y, physics.location.z
-                )
-            else:
-                contact_ball = agent.ball.location
-
-            contact_car = self._location_after_jump(
-                agent, 0.0333, self.jump_elapsed
-            )
-            predicted_car = self._location_after_jump(
-                agent, time_remaining, self.jump_elapsed
-            )
-            touching = (
-                _predicted_hitbox_ball_gap(
-                    agent,
-                    contact_car,
-                    contact_ball,
-                    agent.me.forward,
-                    agent.me.up.cross(agent.me.forward).normalize(),
-                    agent.me.up
-                ) < 93.15
-            )
-
-            if not agent.me.airborne:
-                agent.controller.jump = False
-            else:
-                dodge_up = self.dodge_direction.cross(
-                    self.dodge_direction.cross(-self.jump_surface_normal)
-                ).normalize()
-                self._king_aim_at(
-                    agent,
-                    agent.me.location + self.dodge_direction,
-                    dodge_up,
-                    backwards=False
-                )
-                offset = self.target_location - predicted_car
-                if time_remaining > 0:
-                    agent.controller.boost = (
-                        offset.dot(agent.me.forward) / time_remaining
-                        >= 1058.334 * max(dt, 13 / 120)
-                        and offset.normalize().dot(agent.me.forward) > 0.25
+                    (
+                        abs(velocity) < 100
+                        and distance_remaining < agent.me.hitbox.length / 2
                     )
-                    agent.controller.throttle = (
-                        1 if offset.normalize().dot(agent.me.forward) > 0.5 else 0
+                    or (
+                        abs(local_offset_target.y) < 92
+                        and direction * local_vf.x >= direction * (
+                            local_offset_target.x - agent.me.hitbox.length / 3
+                        )
+                        and direction * local_offset_target.x > 0
                     )
-
-            touch_time = (
-                getattr(latest_touch, "time",
-                        getattr(latest_touch, "time_seconds", None))
-                if latest_touch is not None else None
-            )
-            touch_player = (
-                getattr(latest_touch, "player_index",
-                        getattr(latest_touch, "playerIndex", None))
-                if latest_touch is not None else None
-            )
-            opponent_touched = (
-                self.latest_touch_time is not None
-                and touch_time is not None
-                and touch_time != self.latest_touch_time
-                and touch_player is not None
-                and touch_player != agent.me.index
-                and agent.ball.location.dist(predicted_car) > 300
-            )
-
-            if (
-                time_remaining < -0.1
-                or (time_remaining > 0.4 and not self._shot_valid(agent, time_remaining))
-                or opponent_touched
+                ) and T <= self.needed_jump_time * 1.08
             ):
-                self._finish(agent, recover=True)
-                return
+                self.quick_shot = T <= 0.45
+                self.jumping = True
+                print(
+                    f"[JUMP SHOT TYPE] quick={self.quick_shot} T={T:.3f}",
+                    flush=True
+                )
+            elif T <= self.needed_jump_time or (
+                Tj > 0
+                and distance_remaining > 50
+                and not virxrlcu.jump_shot_is_viable(
+                    T,
+                    agent.boost_accel,
+                    tuple(agent.gravity),
+                    agent.me.get_raw(agent),
+                    self.offset_target.z,
+                    tuple((final_target - agent.me.location).normalize()),
+                    distance_remaining
+                )
+            ):
+                time_expired = T <= self.needed_jump_time
 
-            if self.jump_elapsed < 0.025 or (time_remaining > 0.075 and not touching):
-                agent.controller.jump = True
-            elif self.step < 3 or (time_remaining > 0.05 and not touching):
-                agent.controller.jump = False
-                self.step += 1
-            else:
-                car_to_ball = (
-                    self.slice_location - contact_car
-                ).normalize()
-                # King uses Vec3.FlatAngle/FlatNorm with their default world-Z
-                # flattening here, not the jump surface normal.
-                shot_flat = self.shot_direction.flatten().normalize()
-                car_flat = car_to_ball.flatten().normalize()
-                angle = math.acos(round(cap(
-                    self.shot_direction.normalize().flatten().dot(
-                        car_to_ball.normalize().flatten()
-                    ), -1, 1
-                ), 4))
+                print(
+                    f"[JUMP SHOT ABORT] phase=approach "
+                    f"reason={'time_expired' if time_expired else 'not_viable'} "
+                    f"id={id(self)} "
+                    f"T={T:.3f} Tj={Tj:.3f} "
+                    f"distance={distance_remaining:.1f} "
+                    f"needed_jump={self.needed_jump_time:.3f} "
+                    f"boost={agent.me.boost:.0f}",
+                    flush=True
+                )
 
-                if angle > 0.8:
-                    if angle > 2:
-                        dodge_direction = car_flat
-                    else:
-                        dodge_direction = (car_flat + shot_flat).normalize()
+                agent.pop()
+                agent.shooting = False
+                agent.shot_weight = -1
+                agent.shot_time = -1
+
+                if agent.me.airborne:
+                    agent.push(recovery())
+            elif agent.boost_amount != 'unlimited' and agent.me.boost < 48 and angle_to_target < 0.03 and velocity > 600 and time >= self.needed_jump_time * 1.15 + 1.5:
+                if agent.gravity.z < -450 and time < 5:
+                    agent.push(wave_dash(agent.me.local_location(self.offset_target)))
                 else:
-                    dodge_direction = shot_flat
+                    agent.push(flip(agent.me.local_location(self.offset_target)))
+            elif (
+                agent.boost_amount != 'unlimited'
+                and direction == -1
+                and distance_remaining > 2560
+                and velocity < 200
+                and time >= self.needed_jump_time * 1.15 + 2
+                and agent.me.local_location(agent.ball.location).x < -250
+            ):
+                agent.push(flip(agent.me.local_location(self.offset_target), True))
+        else:
+            if self.jump_time == -1:
+                self.jump_time = agent.time
 
-                self._finish(agent, recover=False)
-                agent.push(king_dodge(dodge_direction, 0.1, True))
+            jump_elapsed = agent.time - self.jump_time
+            tau = max(0.0, jump_max_duration - jump_elapsed)
+
+            xf = agent.me.location + agent.me.velocity * T + 0.5 * agent.gravity * T * T
+
+            if jump_elapsed == 0:
+                vf += agent.me.up * jump_speed
+                xf += agent.me.up * jump_speed * T
+
+            hf = vf.z
+            vf += agent.me.up * jump_acc * tau
+            xf += agent.me.up * jump_acc * tau * (T - 0.5 * tau)
+
+            delta_x = self.offset_target - xf
+            d_direction = delta_x.normalize()
+
+            # ORIENT THE NOSE DURING THE EXISTING JUMP WINDOW.
+            # First steer toward the ball's horizontal position, then use S
+            # (positive pitch) to raise the nose when the ball is airborne
+            # and above the car. This adds no waiting phase and leaves the
+            # existing counter-3 dodge trigger intact.
+            if self.counter < 3 and not self.dodging:
+                # Keep the original jump-shot power posture: pitch back (S)
+                # while the car rises, then let the existing forward/directional
+                # dodge drive the hitbox through the ball.
+                #
+                # Yaw toward the planned outgoing shot direction, not the
+                # instantaneous car-to-ball vector. The approach target was
+                # already built from the hitbox-aware centre contact, so this
+                # keeps the car behind that contact line without flattening
+                # the nose-up pitch that creates the power shot.
+                local_shot_direction, hold_s, _ = (
+                    self._set_jump_shot_orientation(agent)
+                )
+
+                if not self._orientation_logged:
+                    print(
+                        f"[JUMP SHOT ORIENT] T={T:.3f} "
+                        f"ball_z={self.ball_location.z:.0f} "
+                        f"car_z={agent.me.location.z:.0f} "
+                        f"shot_yaw=({local_shot_direction.x:.2f},"
+                        f"{local_shot_direction.y:.2f}) "
+                        f"hold_S={hold_s} counter={self.counter}",
+                        flush=True
+                    )
+                    self._orientation_logged = True
+
+            if direction == 1 and abs(agent.me.forward.dot(d_direction)) > 0.5 and self.counter < 3:
+                delta_v = delta_x.dot(agent.me.forward) / T
+                if agent.me.boost > 0 and delta_v >= agent.boost_accel * min_boost_time:
+                    agent.controller.boost = True
+                    delta_v -= agent.boost_accel * min_boost_time
+
+                if abs(delta_v) > throttle_accel * min_boost_time:
+                    agent.controller.throttle = cap(delta_v / (throttle_accel * min_boost_time), -1, 1)
+
+            
+            # Advance through the jump sequence without getting stuck
+            # indefinitely at counter == 3.
+
+            if T <= -0.8 or (not agent.me.airborne and self.counter >= 3):
+                print(
+                    f"[JUMP SHOT ABORT] phase=jump "
+                    f"reason={'intercept_expired' if T <= -0.8 else 'landed_before_dodge'} "
+                    f"id={id(self)} "
+                    f"T={T:.3f} airborne={agent.me.airborne} "
+                    f"counter={self.counter} "
+                    f"jump_elapsed={jump_elapsed:.3f} "
+                    f"boost={agent.me.boost:.0f}",
+                    flush=True
+                )
+
+                agent.pop()
+                agent.shooting = False
+                agent.shot_weight = -1
+                agent.shot_time = -1
+                agent.push(recovery())
                 return
 
-        self.last_boost_amount = agent.me.boost
+            if self.counter == 3:
+                local_target = agent.me.local_location(
+                    self.offset_target
+                ).flatten()
+
+                # Only dodge if the target is still in front and close enough
+                # for the dodge to have a realistic chance of making contact.
+                close_enough = (
+                    agent.me.location.dist(self.offset_target)
+                    < (92.75 + agent.me.hitbox.length) * 1.02
+                )
+
+                if close_enough and (local_target.x > 0 or self.side_mode):
+                    # Aim the dodge at the predicted ball contact itself,
+                    # not at the approach point behind the ball. The selected
+                    # centre/left/right contact has already shaped that approach.
+                    # This also gives quick shots a directional flip without
+                    # adding the S-tilt they do not have time to perform.
+                    local_ball_for_dodge = agent.me.local_location(
+                        self.ball_location
+                    ).flatten()
+
+                    if local_ball_for_dodge.magnitude() > 1:
+                        dodge_direction = local_ball_for_dodge.normalize()
+                    else:
+                        dodge_direction = Vector(x=1)
+
+                    agent.controller.pitch = -dodge_direction.x
+                    agent.controller.yaw = dodge_direction.y
+                    agent.controller.jump = True
+
+                    agent.last_flip_time = agent.time
+                    self.dodging = True
+                    self.counter = 4
+
+                elif local_target.x <= 0 or (
+                    agent.me.location.dist(self.offset_target)
+                    > (92.75 + agent.me.hitbox.length) * 1.02 + 150
+                    and T < 0.12
+                ):
+                    print(
+                        f"[JUMP SHOT NO DODGE] id={id(self)} "
+                        f"local_target_x={local_target.x:.1f} "
+                        f"distance={agent.me.location.dist(self.offset_target):.1f} "
+                        f"T={T:.3f} counter={self.counter}",
+                        flush=True
+                    )
+                    # Do not keep waiting for a dodge opportunity that has passed.
+                    self.counter = 5
+
+            elif self.counter == 4:
+                # The dodge has started. Let the existing recovery/timeout
+                # logic take over instead of repeatedly initiating a new dodge.
+                self.dodging = True
+
+            elif self.counter == 5:
+                print(
+                    f"[JUMP SHOT ABORT] phase=jump "
+                    f"reason=no_dodge_window id={id(self)} "
+                    f"T={T:.3f} counter={self.counter}",
+                    flush=True
+                )
+                # No useful dodge opportunity remained.
+                agent.pop()
+                agent.shooting = False
+                agent.shot_weight = -1
+                agent.shot_time = -1
+                agent.push(ball_recovery())
+                return
+
+            # Hold jump long enough to reliably leave the ground.
+            # The old hf <= offset_target.z check compared vertical
+            # velocity against world height and could release jump too early.
+            minimum_jump_hold = 0.06
+
+            if (
+                jump_elapsed <= jump_max_duration
+                and (
+                    jump_elapsed <= minimum_jump_hold
+                    or hf <= self.offset_target.z
+                )
+            ):
+                agent.controller.jump = True
+            elif self.counter < 3:
+                self.counter += 1
+
+        l_vf = vf + agent.me.location
+        agent.line(l_vf-Vector(z=100), l_vf+Vector(z=100), agent.renderer.red)
 
 class ground_shot:
     # Hits a target point at a target time towards a target direction
