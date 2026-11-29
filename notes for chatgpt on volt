@@ -1249,3 +1249,15 @@ Important validation limits:
 - Wall-shot planning, wall-drive reachability, wall handoff, and wall-specific 3D steering are unchanged.
 - The shared `_shot_approach_target` helper remains in the file because other routines still call it; this change disables it only for `jump_shot`.
 - No compile or in-game test has been run for this change.
+
+
+## 15. King strategy integration — first pass (2026-11-30)
+
+- The normal Volt offense/defense decision path in instructions for chatgpt on volt now hands off to _run_king_strategy() after the existing kickoff handling and committed wall_approach handling. The previous Volt team-role, teamplay-shot, transition-bump, and generic boost/shot-selection path is bypassed for normal play.
+- Added a Python adaptation of King's MyBall possession comparison, ImportantBall, CanBlock, CanDefend, IsBack, teammate/opponent defensive-coverage checks, shot-angle checks, and the King decision order: low-boost collection, back-post rotation, shadowing, saving, clearing, then shooting.
+- Added King's target-based boost detour decision to the agent strategy. Existing Volt goto_boost, goto, shot-finder, and shot-execution routines remain the action layer.
+- Preserved the existing Volt kickoff assignments/cheat, committed direct wall-drive routine, defensive-aerial exception, airborne recovery, and emergency goal-line clear.
+- This is a first strategic integration, not yet a complete RedUtils parity port: _king_drive_eta currently translates King's ground ETA model onto Volt's flat-field vectors and does not yet reproduce RedUtils' full surface-aware Drive.GetDistance / landing model. Shot candidates still come from Volt tools.find_shot; King's exact RUBot.FindShot, DefaultShotCheck, ClearShotCheck, and SaveShotCheck candidate construction have not yet been ported.
+- No Python compile, RLBot runtime, or in-game test has been performed. Do not describe this as validated.
+- Launcher caveat remains: root rlbot.toml points at src/bot.toml / Noob Black, not this Volt agent file. Confirm the Volt-specific launcher before testing this branch.
+- Next migration work: port King's exact shot-check ordering/target construction onto Volt's retained routines, then replace the provisional ground ETA with the full RedUtils surface-aware reachability model and compare boost routing against King's PathViable.
