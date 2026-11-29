@@ -5684,7 +5684,7 @@ class jump_shot:
                 and touch_time is not None
                 and touch_time != self.latest_touch_time
                 and touch_player is not None
-                and touch_player != agent.index
+                and touch_player != agent.me.index
                 and agent.ball.location.dist(predicted_car) > 300
             )
 
