@@ -5406,7 +5406,7 @@ class jump_shot:
         surface_normal, _, surface_name = self._find_landing_surface(agent)
         car_forward = (
             car.forward if not car.airborne else
-            (car.velocity.flatten().normalize()
+            (self._flat_norm(car.velocity, surface_normal)
              if car.velocity.flatten().magnitude() > 500
              else self._flat_norm(target - car.location, surface_normal))
         )
@@ -5428,7 +5428,7 @@ class jump_shot:
         radius = self._turn_radius(turn_speed)
         sign_value = car_right.dot(target - car_pos)
         turn_center = car_pos + car_right * (
-            (1 if sign_value >= 0 else -1) * radius
+            self._king_sign(sign_value) * radius
         )
 
         surface_def = next(
@@ -5458,7 +5458,7 @@ class jump_shot:
             radius = self._turn_radius_to_target(car, target)
             sign_value = car_right.dot(target - car_pos)
             turn_center = car_pos + car_right * (
-                (1 if sign_value >= 0 else -1) * radius
+                self._king_sign(sign_value) * radius
             )
             distance = self._surface_distance(turn_center, target)
 
