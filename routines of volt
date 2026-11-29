@@ -4892,44 +4892,86 @@ class jump_shot:
         )
         return location
 
-    def _read_intercept(self, agent, time_remaining):
+    def _prediction_at_time(self, agent, timestamp):
+        """
+        RedUtils Ball.Prediction timestamp lookup.
+
+        RLBot supplies prediction slices at 60 Hz. King searches the adjacent
+        slices around Slice.Time and interpolates between them; it does not
+        round the time to a 120 Hz index.
+        """
         prediction = getattr(agent, "ball_prediction_struct", None)
         slices = getattr(prediction, "slices", None) if prediction else None
-        if not slices:
-            return False
+        if not slices or len(slices) < 2:
+            return None
 
-        index = round(time_remaining * 120) - 1
-        index = max(0, min(index, len(slices) - 1))
-        physics = slices[index].physics
-        location = Vector(
-            physics.location.x, physics.location.y, physics.location.z
+        # Binary-search the first slice whose game_seconds is >= timestamp.
+        low, high = 0, len(slices) - 1
+        if timestamp < slices[0].game_seconds or timestamp > slices[-1].game_seconds:
+            return None
+        while low < high:
+            middle = (low + high) // 2
+            if slices[middle].game_seconds < timestamp:
+                low = middle + 1
+            else:
+                high = middle
+
+        later_index = low
+        if later_index == 0:
+            earlier_index = 0
+            later_index = 1
+        else:
+            earlier_index = later_index - 1
+
+        earlier = slices[earlier_index]
+        later = slices[later_index]
+        interval = later.game_seconds - earlier.game_seconds
+        if interval <= 0:
+            return None
+
+        alpha = cap(
+            (timestamp - earlier.game_seconds) / interval, 0.0, 1.0
         )
-        velocity = Vector(
-            physics.velocity.x, physics.velocity.y, physics.velocity.z
+        first = earlier.physics
+        second = later.physics
+        first_location = Vector(
+            first.location.x, first.location.y, first.location.z
         )
+        second_location = Vector(
+            second.location.x, second.location.y, second.location.z
+        )
+        first_velocity = Vector(
+            first.velocity.x, first.velocity.y, first.velocity.z
+        )
+        second_velocity = Vector(
+            second.velocity.x, second.velocity.y, second.velocity.z
+        )
+        location = first_location + (second_location - first_location) * alpha
+        velocity = first_velocity + (second_velocity - first_velocity) * alpha
+        return location, velocity
+
+    def _read_intercept(self, agent, time_remaining):
+        sample = self._prediction_at_time(agent, self.intercept_time)
+        if sample is None:
+            return False
+        location, velocity = sample
 
         if self.slice_location is None:
             self.slice_location = location
             self.slice_velocity = velocity
-        else:
-            # RedUtils ShotValid: reject a committed slice when the refreshed
-            # prediction has moved more than 60 units at that same timestamp.
-            if self.slice_location.dist(location) > 60:
-                return False
+        elif self.slice_location.dist(location) > 60:
+            # Exact RedUtils ShotValid threshold at the original Slice.Time.
+            return False
         return True
 
     def _shot_valid(self, agent, time_remaining):
-        prediction = getattr(agent, "ball_prediction_struct", None)
-        slices = getattr(prediction, "slices", None) if prediction else None
-        if not slices or self.slice_location is None:
+        if self.slice_location is None:
             return False
-        index = round(time_remaining * 120) - 1
-        index = max(0, min(index, len(slices) - 1))
-        physics = slices[index].physics
-        current = Vector(
-            physics.location.x, physics.location.y, physics.location.z
-        )
-        return self.slice_location.dist(current) < 60
+        sample = self._prediction_at_time(agent, self.intercept_time)
+        if sample is None:
+            return False
+        current_location, _ = sample
+        return self.slice_location.dist(current_location) < 60
 
     def _set_target_location(self, agent, init=False, time_remaining=None):
         if time_remaining is None:
