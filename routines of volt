@@ -4728,6 +4728,9 @@ class jump_shot:
         self.king_dodge_direction = None
         self.king_dodge_input = None
         self.king_dodge_start_time = -1.0
+        # Locked at launch: direction from the car's nose toward the selected
+        # ball contact point. Its vertical component naturally sets pitch.
+        self.nose_approach_direction = None
 
     def _predict_air_orientation(self, agent, horizon, controls):
         return _predict_car_orientation(agent, horizon, controls)
@@ -4859,20 +4862,26 @@ class jump_shot:
         return cap(((35.0 * (angle + rate)) ** 3) / 10.0, -1.0, 1.0)
 
     def _king_aim_at(self, agent):
-        # Direct port of RedUtils RUBot.AimAt, including its roof/up target
-        # and local-angular-velocity feedback.
-        dodge_direction = self.king_dodge_direction
-        if dodge_direction is None or dodge_direction.magnitude() < 0.001:
-            dodge_direction = self.shot_vector.normalize()
+        # Keep King's AimAt PD controller, but aim the actual nose at the
+        # selected ball contact line rather than pointing the whole car along
+        # the outgoing shot vector. The 3D nose direction supplies pitch from
+        # ball height and yaw from left/right contact geometry.
+        nose_direction = self.nose_approach_direction
+        if nose_direction is None or nose_direction.magnitude() < 0.001:
+            nose_direction = (
+                self.ball_location - agent.me.location
+            ).normalize()
+        if nose_direction.magnitude() < 0.001:
+            nose_direction = agent.me.forward.normalize()
 
         surface_normal, _ = self._king_nearest_surface(agent.me.location)
-        target_up = dodge_direction.cross(
-            dodge_direction.cross(-surface_normal)
+        target_up = nose_direction.cross(
+            nose_direction.cross(-surface_normal)
         ).normalize()
         if target_up.magnitude() < 0.001:
             target_up = surface_normal
 
-        local_target = agent.me.local(dodge_direction)
+        local_target = agent.me.local(nose_direction)
         local_up = agent.me.local(target_up)
         target_pitch = math.atan2(local_target.z, local_target.x)
         target_yaw = math.atan2(local_target.y, local_target.x)
@@ -4933,6 +4942,7 @@ class jump_shot:
         self._contact_aim.intercept_time = shot.intercept_time
         self._contact_aim.targets = shot.targets
         self.patience_applied = False
+        self.nose_approach_direction = None
     def needs_half_flip(self, agent):
         if self.targets is None:
             return False
@@ -5049,15 +5059,28 @@ class jump_shot:
         self.wall_shot_active = wall_normal is not None
         self.wall_shot_normal = wall_normal
 
-        # Use the actual hitbox length and rotated local hitbox offset.
-        # The car reference point is placed behind the ball so the front of
-        # the hitbox reaches the 92.75-unit ball contact surface.
+        # Lock a 3D approach line from the car toward the predicted ball.
+        # The hit point is the near-side point on the sphere along this line;
+        # the front nose (not a side/roof hitbox overlap) is the intended
+        # contact surface. Its z component automatically increases pitch for
+        # higher balls, while its x/y components select left/right approach.
+        if not self.jumping or self.nose_approach_direction is None:
+            self.nose_approach_direction = (
+                self.ball_location - agent.me.location
+            ).normalize()
+            if self.nose_approach_direction.magnitude() < 0.001:
+                self.nose_approach_direction = self.shot_vector.normalize()
+        if self.nose_approach_direction.magnitude() < 0.001:
+            self.nose_approach_direction = agent.me.forward.normalize()
+
         self.offset_target = self._contact_aim._party_cannon_hitbox_target(
-            agent, self.ball_location, self.shot_vector
+            agent, self.ball_location, self.nose_approach_direction
         )
         self._king_set_orientation_targets(agent)
         self.contact_approach_target = self.offset_target.copy()
-        self.contact_point = self.ball_location - self.shot_vector * 92.75
+        self.contact_point = (
+            self.ball_location - self.nose_approach_direction * 92.75
+        )
 
         local_target = agent.me.local_location(self.offset_target).flatten()
         contact_distance = agent.me.location.dist(self.offset_target)
