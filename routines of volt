@@ -2638,106 +2638,13 @@ class half_flip:
         return True
 
 
-class shot_reposition:
-    """
-    Ground-only J-turn setup for a shot whose ball is behind the car.
-
-    First moves around the goal-side shoulder of the ball, then cuts back to
-    a staging point behind it. The original shot routine takes over once the
-    car is lined up on the correct side; no jump/backflip is used.
-    """
-
-    def __init__(self, shot):
-        self.shot = shot
-        self.phase = 0
-        self.start_time = -1.0
-        self.last_debug = -1.0
-
-    def run(self, agent: VirxERLU, manual=False):
-        if self.start_time < 0:
-            self.start_time = agent.time
-
-        if (
-            agent.me.airborne
-            or agent.time - self.start_time > 2.8
-            or self.shot.intercept_time - agent.time < 0.35
-        ):
-            agent.pop()
-            return
-
-        ball = agent.ball.location
-        goal = getattr(self.shot, "goal_aim_point", None)
-        if goal is None:
-            goal = agent.foe_goal.location
-
-        shot_direction = (goal - ball).flatten().normalize()
-        if shot_direction.magnitude() < 0.001:
-            agent.pop()
-            return
-
-        lateral = Vector(-shot_direction.y, shot_direction.x, 0).normalize()
-        local_ball = agent.me.local_location(ball)
-        if self.phase == 0:
-            # Choose the side with more room, then move around the ball's
-            # goal-side shoulder before cutting back behind it.
-            side_a = 1 if ball.x < 0 else -1
-            side_b = -side_a
-            waypoint_a = ball + shot_direction * 300 + lateral * (side_a * 700)
-            waypoint_b = ball + shot_direction * 300 + lateral * (side_b * 700)
-            room_a = min(4096 - abs(waypoint_a.x), 5120 - abs(waypoint_a.y))
-            room_b = min(4096 - abs(waypoint_b.x), 5120 - abs(waypoint_b.y))
-            self.side_sign = side_a if room_a >= room_b else side_b
-            self.phase = 1
-
-        if self.phase == 1:
-            target = (
-                ball + shot_direction * 300
-                + lateral * (self.side_sign * 700)
-            )
-            if agent.me.location.flat_dist(target) < 260:
-                self.phase = 2
-        else:
-            # Staging point is on the side opposite the goal, so the next
-            # shot drive approaches through the ball toward the goal.
-            target = (
-                ball - shot_direction * 650
-                + lateral * (self.side_sign * 180)
-            )
-            if (
-                local_ball.x > 150
-                and agent.me.location.flat_dist(target) < 520
-            ):
-                agent.pop()
-                agent.push(self.shot)
-                print(
-                    f"[SHOT J-TURN] complete ball_local="
-                    f"({local_ball.x:.0f},{local_ball.y:.0f})",
-                    flush=True
-                )
-                return
-
-        target = cap_in_field(agent, target.flatten())
-        local_target = agent.me.local_location(target)
-        defaultDrive(agent, 1250, local_target)
-        agent.controller.boost = False
-
-        if agent.time - self.last_debug >= 0.5:
-            self.last_debug = agent.time
-            print(
-                f"[SHOT J-TURN] phase={self.phase} "
-                f"ball_local=({local_ball.x:.0f},{local_ball.y:.0f}) "
-                f"target=({target.x:.0f},{target.y:.0f})",
-                flush=True
-            )
-
-
 class half_flip_manager:
     """Single decision gate for shot and navigation half-flips."""
 
     @staticmethod
     def active(agent):
         return any(
-            routine.__class__.__name__ in {"half_flip", "shot_reposition"}
+            routine.__class__.__name__ == "half_flip"
             for routine in getattr(agent, "stack", ())
         )
 
@@ -2786,12 +2693,12 @@ class half_flip_manager:
             return False
 
         print(
-            f"[SHOT J-TURN] start "
-            f"ball_x={local_ball.x:.0f} ball_y={local_ball.y:.0f} "
-            f"distance={distance:.0f} forward_speed={forward_speed:.0f}",
+            f"[HALF FLIP] Shot reposition "
+            f"ball_x={local_ball.x:.0f} distance={distance:.0f} "
+            f"forward_speed={forward_speed:.0f}",
             flush=True
         )
-        agent.push(shot_reposition(shot))
+        agent.push(half_flip())
         return True
 
     @classmethod
