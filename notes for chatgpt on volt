@@ -1185,3 +1185,13 @@ Important validation limits:
 - Ground approach, launch gate/timing, offset_target/contact target, shot vector, boost/throttle projection, jump timing, King directional dodge controls/timing, and recovery were intentionally left unchanged. King orientation helper remains in source but is no longer called by jump_shot flight.
 - This is the orientation-only test; static source re-fetch verified the replacement.
 - Follow-up fidelity detail: the up-vector now follows Party Cannon's two phases: world-up while the jump sequence is active, then car-to-ball direction after the three release frames, matching the source AerialShot's `_jumped ? Direction(ball) : Vec3.Up` behavior. No compile or in-game test has been run. User must pull commit before local testing. Root launcher caveat remains: root rlbot.toml points to src/bot.toml/Noob Black, so ensure actual Volt entrypoint is used.
+
+
+## 15. Goalie handoff and opponent-corner support adjustment (2026-11-29)
+
+- When role election promotes the former goalie to active challenger while the ball is on our half, that challenger now keeps its own shot instead of yielding to an overlapping/stale teammate shot communication.
+- After a car leaves the goalie role, its boost lock now remains active for as long as the ball is on our half. It no longer expires after five seconds or requires the ball to still be moving toward our goal. The lock releases once the ball crosses midfield.
+- When the non-goalie support/transition player is in the opponent's deep half (team-relative ball depth below -2500), it now holds a support lane about 1600 units behind the ball, with a moderated lateral offset, and faces the ball. It no longer follows the old prepare-for-attack route toward the opponent end and waits facing the net.
+- These changes affect only teamplay handoff/boost eligibility and the non-goalie's deep-attacking-half positioning. Shot geometry, shot routines, and the elected attacker's shot planner are unchanged.
+- Commits: agent 55d26cd9c6214194ea732448381344d2102bef2b; routines c791d9668e098f4e2a2c2c9007e3c501f1d35d88.
+- Static source verification completed. No compile or in-game test has been run. Root rlbot.toml still loads src/bot.toml / Noob Black rather than the separate Volt entrypoint; confirm the actual Volt launcher before testing.
