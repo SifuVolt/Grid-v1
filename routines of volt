@@ -6276,15 +6276,8 @@ class ground_shot:
             speed_required = 2300
             agent.dbg_2d(f"Max speed")
         else:
-            if self.targets is not None:
-                drive_target = _shot_approach_target(
-                    agent, self.ball_location, drive_target,
-                    self.shot_vector, T
-                )
-                drive_distance_remaining = drive_target.flat_dist(
-                    agent.me.location
-                )
-
+            # The old lateral _shot_approach_target adjustment is retired:
+            # Arrive now owns the setup waypoint and final shot-direction entry.
             distance_remaining = (
                 self.offset_target.flat_dist(agent.me.location)
                 - agent.me.hitbox.length / 3
@@ -6400,20 +6393,6 @@ class ground_shot:
             agent.shot_time = -1
             if agent.me.airborne:
                 agent.push(recovery())
-        elif (
-            agent.boost_amount != "unlimited"
-            and agent.me.boost < 48
-            and angle_to_target < 0.03
-            and velocity > 500
-            and arrive_result["time_remaining"] > 2.5
-            and distance_remaining > 1800
-        ):
-            # Only build speed when the arrival deadline leaves enough
-            # margin for recovery and the final contact run-in.
-            agent.push(
-                flip(agent.me.local_location(self.offset_target.flatten()))
-            )
-
 class emergency_clear:
     """
     Emergency defensive clear.
