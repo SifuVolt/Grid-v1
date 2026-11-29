@@ -314,9 +314,8 @@ def find_wall_drive(agent, cap_=5.0):
     )
 
     def target_point(ball_pos):
-        deviation = abs(ball_pos.y - goal_y)
-        height = deviation * math.tan(
-            min(deviation / 5120.0, 1.0) * math.pi / 4.0
+        height = (
+            470.0 if ball_pos.y * side(agent.team) <= 0 else 300.0
         )
         return Vector(goal.x, goal_y, height)
 
