@@ -1400,7 +1400,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     # Calculate Grid's double-jump candidate ONCE per search.
     grid_candidate = None
 
-    if can_double_jump and not agent.me.airborne:
+    if can_double_jump and not agent.me.airborne and not king_first:
         grid_candidate = grid_find_double_jump(
             agent,
             targets=(Vector(*targets[0]), Vector(*targets[1])),
@@ -1489,7 +1489,8 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             and not bool(shot.get("fast", False))
         )
         if (
-            not normal_aerial_available
+            not king_first
+            and not normal_aerial_available
             and slice_can_aerial
             and (
                 agent.boost_amount == "unlimited"
@@ -1578,7 +1579,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 if time_remaining < required_sequence_time:
                     continue
 
-            if not useful_non_aerial_shot(
+            if not king_first and not useful_non_aerial_shot(
                 agent,
                 ball_location,
                 ball_slice.physics.velocity,
