@@ -3244,6 +3244,8 @@ class grid_defense:
         self.goalie = goalie
         self.fast = fast
         self.prev_front = None
+        self.support_goto = goto(Vector(), vector=None, brake=False)
+        self.support_goto.allow_wall_dash = False
 
     @staticmethod
     def _angle(a, b):
@@ -3576,6 +3578,24 @@ class grid_defense:
 
         agent.controller.boost = False
         agent.controller.handbrake = False
+
+        # When the ball is deep in the opponent corner, the non-goalie
+        # transition player is support, not a second attacker. Hold a lane
+        # behind the ball and face the play instead of driving up toward the
+        # opponent goal and waiting there.
+        ball_depth = ball.y * side_value
+        if not self.goalie and ball_depth < -2500:
+            support_depth = max(-3500, min(-700, ball_depth + 1600))
+            support_target = Vector(
+                cap(ball.x * 0.45, -1800, 1800),
+                support_depth * side_value,
+                0
+            )
+            self.support_goto.target = support_target
+            self.support_goto.vector = ball
+            self.support_goto.brake = False
+            self.support_goto.run(agent, manual=True)
+            return
 
         # Match Grid's original prepare_for_attack transition exactly.
         # goal_location points toward the opponent goal, while side_value
