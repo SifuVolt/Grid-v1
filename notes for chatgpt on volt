@@ -1050,3 +1050,12 @@ This file is the project handoff and change checklist. Read it before every code
 - Files changed: routines of volt; this notes file.
 - Commits for the port: c8f4151, 6976661, fb7949, ff1724c, 297231f, 5e94caf, 46d121a, 92a75f8, 9ffe425, 9d62e2e, 46eef73, 425f0ef, f44353f, e3c5d22, cb04098, 8988c5a, 19307e0.
 - No Python compile, RLBot launch, or in-game test has been run in this environment. Pull the branch locally and test the correct Volt launcher/configuration before treating this as validated.
+
+
+## 19. Side-shot flag runtime crash — 2026-11-29
+
+- User reported UnboundLocalError: side_shot_selected in tools.find_shot at the side-shot fallback.
+- Root cause: the branch initialized side_setup_selected = False, but the conditional assignment and final guard used side_shot_selected. If approach_side was None, the latter local was read before assignment.
+- Fixed the initialization to side_shot_selected = False, matching both later references. No shot-selection logic or side-shot behaviour was otherwise changed.
+- Commit: d2752dee95a7c7ef79ddd9ca08b65af8851180a5.
+- Verified the branch source now has one consistent flag at initialization, assignment, and final guard. Not run in Rocket League.
