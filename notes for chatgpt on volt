@@ -1036,3 +1036,17 @@ This file is the project handoff and change checklist. Read it before every code
 - Fixed the shot planner to stop importing/calling the nonexistent routine. Where its old side-shot setup heuristic triggers, it now falls back to the available King-derived `jump_shot` routine. This is a startup/runtime compatibility fallback, not a true side-shot implementation; restore a dedicated side-shot class only when one is implemented in `routines of volt`.
 - Commits: `d9bc6e463fdd86ef7b3b5f042ac6963f6457f9af` (remove missing import/use jump-shot fallback), `7ffce810c8ee74ccbc56470e6c91171fb8312d4b` (clarify diagnostics).
 - Not compiled or tested in-game; user must pull the branch before testing.
+
+
+## 17. King C# JumpShot parity port — 2026-11-29
+
+- Reworked the King-derived jump_shot in the root routines of volt source file to follow King/RedUtils/Actions/JumpShot.cs more closely.
+- Replaced rounded 120 Hz prediction indexing with a binary search and interpolation between the two prediction slices surrounding the exact intercept timestamp. Shot validity now compares the refreshed interpolated ball location against the locked intercept location using King's 60-unit threshold.
+- Replaced the five infinite-plane surface approximation with RedUtils' finite arena surfaces: floor, side/back walls, backboards, four corners, and goal floors. Surface projection now clamps both in-plane axes and measures distance to the finite rectangle. BestJumpingSurface retains the selected surface identity; seam checks include the ceiling in the second-surface search, matching RedUtils' overload.
+- Matched King's jump-shot target-direction, power modifier, jump-angle/dodge-angle, surface-height correction, jump-time, rotation prediction, jump trajectory, launch reachability, hold/release timing, and final directional-dodge geometry. The second low-surface correction recalculates FlatNorm from the already-adjusted direction, as in C#.
+- Added RedUtils-style surface path distance, turn radius, speed-after-turn, drive distance, and ETA calculations. The Arrive target shaping and arrival-speed calculation now use King's direction clamp, recovery-time window, intermediate target, and surface-distance calculation.
+- Preserved the committed jump state: enemy proximity alone does not cancel the shot. The C# opponent-touch cancellation is also mirrored when Volt's runtime exposes a latest-touch record.
+- Important adapter boundary: King's RUBot Drive.Run steering/throttle/boost and its dodge/speedflip/wavedash subaction system are not copied byte-for-byte; the translated Arrive target and speed are handed to Volt's existing defaultDrive controller. The current Volt goal-aim target also remains _relative_goal_aim_point, not King's separate Target.ClampTarget finder. These are remaining differences to review if in-game behaviour still diverges.
+- Files changed: routines of volt; this notes file.
+- Commits for the port: c8f4151, 6976661, fb7949, ff1724c, 297231f, 5e94caf, 46d121a, 92a75f8, 9ffe425, 9d62e2e, 46eef73, 425f0ef, f44353f, e3c5d22, cb04098, 8988c5a, 19307e0.
+- No Python compile, RLBot launch, or in-game test has been run in this environment. Pull the branch locally and test the correct Volt launcher/configuration before treating this as validated.
