@@ -4804,7 +4804,9 @@ class jump_shot:
         x = cap(x_axis.dot(relative), -sx / 2, sx / 2)
         y = cap(y_axis.dot(relative), -sy / 2, sy / 2)
         projected = location + x_axis * x + y_axis * y
-        return projected, abs(relative.dot(surface_normal))
+        # Vec3.Dist(Limit(pos)) includes any amount outside the finite
+        # surface rectangle, not only the perpendicular plane distance.
+        return projected, point.dist(projected)
 
     @classmethod
     def _nearest_surface(cls, point, excluded_name=None):
@@ -5378,7 +5380,7 @@ class jump_shot:
             )
             distance = self._surface_distance(turn_center, target)
 
-        first_angle = self._flat_angle_signed(
+        first_angle = self._flat_angle(
             car_pos - turn_center, target - turn_center, car_normal
         )
         if (target - car_pos).dot(-car_forward if backwards else car_forward) < 0:
@@ -5571,20 +5573,18 @@ class jump_shot:
             self.started = True
 
         if not self.jumped:
-            normal, surface_target = self._best_jumping_surface(
-                agent.me.location, self.target_location
+            # King stores NearestSurface(Me.Location) at the instant before
+            # launch, rather than re-running BestJumpingSurface here.
+            normal, _, _, surface_name = self._nearest_surface(
+                agent.me.location
+            )
+            surface_definition = next(
+                item for item in self._surface_definitions()
+                if item[0] == surface_name
             )
             target_surface, _ = self._surface_projection(
-                self.target_location,
-                normal,
-                next(
-                    plane for candidate, plane, name in self._surface_candidates()
-                    if candidate.dot(normal) > 0.999
-                ),
-                next(
-                    name for candidate, plane, name in self._surface_candidates()
-                    if candidate.dot(normal) > 0.999
-                )
+                self.target_location, normal,
+                surface_definition[1], surface_name
             )
             height = cap(
                 (self.target_location - target_surface).dot(normal) - 17,
