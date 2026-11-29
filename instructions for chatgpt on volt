@@ -1827,17 +1827,18 @@ class Bot(VirxERLU):
         return large if large is not None else (viable[0] if viable else None)
 
     def _king_shadow_target(self):
-        distance = self.me.location.dist(self.ball.location)
-        index = min(359, max(0, int(distance / 1410.0 * 60.0)))
+        distance_to_live_ball = self.me.location.dist(self.ball.location)
+        index = min(359, max(0, int(distance_to_live_ball / 1410.0 * 60.0)))
         prediction = getattr(self, "ball_prediction_struct", None)
         slices = getattr(prediction, "slices", None) if prediction is not None else None
         ball_location = self.ball.location
         if slices and index < len(slices):
             ball_location = self._king_slice_location(slices[index])
+        predicted_distance = self.me.location.dist(ball_location)
         target = (
             ball_location
             + (self.friend_goal.location - self.me.location).normalize()
-            * distance * 0.8
+            * predicted_distance * 0.8
         ).flatten()
         return utils.cap_in_field(self, target)
 
@@ -2009,6 +2010,23 @@ class Bot(VirxERLU):
             return True
 
         if action_kind in {"backpost", "shadow"}:
+            if action_kind == "shadow":
+                shadow_detour = 0.05 + (0.05 if is_back else 0.0)
+                if is_back:
+                    shadow_detour += 0.4
+                route_boost = self._king_find_boost_route(
+                    action_target, shadow_detour
+                )
+                if route_boost is not None:
+                    if current_name == "goto_boost":
+                        active = getattr(self.stack[0], "boost", None)
+                        if active is not None and active.location.dist(route_boost.location) < 10:
+                            return True
+                        self.clear()
+                    elif not self.is_clear():
+                        self.clear()
+                    self.push(routines.goto_boost(route_boost))
+                    return True
             if current_name == "goto" and getattr(self.stack[0], "_king_mode", None) == action_kind:
                 self.stack[0].target = action_target
                 self.stack[0].vector = ball
@@ -2031,6 +2049,8 @@ class Bot(VirxERLU):
             max_detour = 0.05 + (0.05 if is_back else 0.0)
             if shot is None and is_back:
                 max_detour += 0.4
+            if action_kind == "park" and is_back:
+                max_detour -= 0.05
             route_boost = self._king_find_boost_route(action_target, max_detour)
             if route_boost is not None:
                 if current_name == "goto_boost":
