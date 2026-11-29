@@ -5501,7 +5501,7 @@ class jump_shot:
                 eta_backward + 0.5 < eta_forward
                 and car.forward.dot(car.velocity) < 500
                 and self._flat_angle(
-                    car.forward, target, car.up
+                    car.forward, target - car.location, car.up
                 ) > math.pi * 0.6
             )
         eta = self._drive_eta(agent, target, self.drive_backwards, False)
