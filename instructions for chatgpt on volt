@@ -1920,6 +1920,15 @@ class Bot(VirxERLU):
                 self.push(routines.emergency_clear())
             return True
 
+        # Keep Volt's emergency-clear override for genuinely deep/close
+        # low-ball threats; ordinary defensive decisions now use King's logic.
+        if self.defensive_emergency():
+            distance_to_ball = self.me.location.flat_dist(ball)
+            if ball_depth > 2500 or distance_to_ball < 1100:
+                self.clear()
+                self.push(routines.emergency_clear())
+                return True
+
         possession = self._king_possession()
         own = possession["own"]
         enemy = possession["enemy"]
