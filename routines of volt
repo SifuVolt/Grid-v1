@@ -208,12 +208,11 @@ class wave_dash:
 
 class wall_approach:
     """
-    Noob Black wall-shot execution adapted to Volt's routine stack.
+    King/RedUtils wall-shot geometry with Volt's unfolded wall-drive route.
 
-    The finder supplies a contact that passed Noob's wall transforms and
-    120 Hz reachability test. This routine drives to the corresponding
-    unfolded floor/wall point, then hands the contact to Volt's existing
-    jump-shot or aerial controller.
+    The routine refreshes King's surface-relative contact and jump plan,
+    drives to the corresponding unfolded floor/wall point, then hands the
+    validated plan to Volt's jump-shot or aerial controller.
     """
 
     def __init__(
@@ -227,6 +226,8 @@ class wall_approach:
         self.start_time = -1.0
         self.last_debug_time = -1.0
         self.handed_off = False
+        self.wall_plan = None
+        self.wall_plan_update_time = -1.0
 
     def update(self, shot):
         self.intercept_time = shot.intercept_time
@@ -375,10 +376,17 @@ class wall_approach:
             min(deviation / 5120.0, 1.0) * math.pi / 4.0
         )
         shot_target = Vector(goal.x, goal.y, target_height)
-        wall_plan = WallShot.king_wall_plan(
-            agent, ball, ball_velocity, T, shot_target,
-            double_jump=self.selected_mode == "double"
-        )
+        if (
+            self.wall_plan is None
+            or self.wall_plan_update_time < 0
+            or agent.time - self.wall_plan_update_time >= 0.2
+        ):
+            self.wall_plan = WallShot.king_wall_plan(
+                agent, ball, ball_velocity, T, shot_target,
+                double_jump=self.selected_mode == "double"
+            )
+            self.wall_plan_update_time = agent.time
+        wall_plan = self.wall_plan
         if wall_plan is None:
             agent.pop()
             agent.shooting = False
@@ -4953,6 +4961,7 @@ class jump_shot:
         self.wall_plan_enabled = False
         self.wall_plan_mode = "single"
         self.wall_plan = None
+        self.wall_plan_last_update = -1.0
         self.wall_plan_target = None
         self.wall_dodge_direction = None
         self.approach_stage = 0
@@ -5181,16 +5190,24 @@ class jump_shot:
 
         wall_plan = self.wall_plan
         if self.wall_plan_enabled and not self.jumping:
-            wall_plan = WallShot.king_wall_plan(
-                agent, self.ball_location, self.ball_velocity, T,
-                self.wall_plan_target or goal_aim,
-                double_jump=self.wall_plan_mode == "double"
-            )
-            if wall_plan is None:
-                self.wall_plan_enabled = False
-                self.wall_plan = None
+            if (
+                self.wall_plan is None
+                or self.wall_plan_last_update < 0
+                or agent.time - self.wall_plan_last_update >= 0.2
+            ):
+                wall_plan = WallShot.king_wall_plan(
+                    agent, self.ball_location, self.ball_velocity, T,
+                    self.wall_plan_target or goal_aim,
+                    double_jump=self.wall_plan_mode == "double"
+                )
+                self.wall_plan_last_update = agent.time
+                if wall_plan is None:
+                    self.wall_plan_enabled = False
+                    self.wall_plan = None
+                else:
+                    self.wall_plan = wall_plan
             else:
-                self.wall_plan = wall_plan
+                wall_plan = self.wall_plan
 
         if wall_plan is not None and self.wall_plan_enabled:
             self.shot_vector = wall_plan["shot_direction"]
