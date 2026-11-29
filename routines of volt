@@ -4754,6 +4754,8 @@ class jump_shot:
         return [
             ("Ground", Vector(), Vector(z=1), 8192, 10240,
              Vector(x=1), Vector(y=1)),
+            ("Ceiling", Vector(0, 0, 1950), Vector(z=-1), 8192, 10240,
+             Vector(x=1), Vector(y=1)),
             ("Orange Backboard", Vector(0, 5120, 1295), Vector(y=-1),
              1780, 1310, Vector(x=1), Vector(z=1)),
             ("Orange Right Backwall", Vector(1986, 5120, 975), Vector(y=-1),
@@ -4790,6 +4792,7 @@ class jump_shot:
             (normal, location, name)
             for name, location, normal, sx, sy, x_axis, y_axis
             in cls._surface_definitions()
+            if name != "Ceiling"
         ]
 
     @classmethod
@@ -4809,9 +4812,17 @@ class jump_shot:
         return projected, point.dist(projected)
 
     @classmethod
-    def _nearest_surface(cls, point, excluded_name=None):
+    def _nearest_surface(cls, point, excluded_name=None, include_ceiling=False):
         best = None
-        for normal, plane_point, name in cls._surface_candidates():
+        surfaces = (
+            cls._surface_definitions()
+            if include_ceiling else cls._surface_candidates()
+        )
+        for item in surfaces:
+            if include_ceiling:
+                name, plane_point, normal = item[0], item[1], item[2]
+            else:
+                normal, plane_point, name = item
             if name == excluded_name:
                 continue
             projected, distance = cls._surface_projection(
@@ -4843,7 +4854,7 @@ class jump_shot:
             point
         )
         second_normal, second_projection, _, _ = cls._nearest_surface(
-            point, excluded_name=first_name
+            point, excluded_name=first_name, include_ceiling=True
         )
         return (
             first_projection.dist(second_projection) < radius
