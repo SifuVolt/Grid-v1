@@ -4725,6 +4725,7 @@ class jump_shot:
         self.wall_shot_normal = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
+        self.arrive = Arrive()
 
     def _predict_air_orientation(self, agent, horizon, controls):
         return _predict_car_orientation(agent, horizon, controls)
@@ -4944,9 +4945,19 @@ class jump_shot:
                     min(current_forward_speed, 1200)
                 )
 
-            _, velocity = defaultDrive(
-                agent, drive_speed, local_final_target
+            # Arrive at the contact standoff before the jump window,
+            # not at the ball's intercept time.
+            ground_arrival_time = (
+                agent.time + max(0.05, T - self.needed_jump_time * 1.15)
             )
+            arrive_result = self.arrive.run(
+                agent,
+                final_target,
+                self.shot_vector,
+                ground_arrival_time,
+                boost_reserve=12.0,
+            )
+            velocity = arrive_result["velocity"]
             if abs(velocity) < 0.001:
                 velocity = 1.0
 
@@ -5989,6 +6000,158 @@ class side_shot(jump_shot):
         l_vf = vf + agent.me.location
         agent.line(l_vf-Vector(z=100), l_vf+Vector(z=100), agent.renderer.red)
 
+class Arrive:
+    """
+    Time-aware ground arrival for shot setup.
+
+    RedUtils Arrive supplies the direction-aware waypoint and turn-aware
+    arrival timing; Botimus Arrive supplies the time-shifted target-speed
+    calculation. Volt's defaultDrive/defaultThrottle provide the actual
+    Party Cannon-style curvature control and Noob Black-style boost budget.
+    """
+
+    def __init__(self):
+        self.target = None
+        self.direction = None
+        self.arrival_time = 0.0
+        self.drive_target = None
+        self.time_remaining = 0.0
+        self.eta = 0.0
+        self.on_time = False
+        self.finished = False
+
+    @staticmethod
+    def _turn_radius(speed):
+        # RedUtils Drive.TurnRadius(speed), piecewise-linear lookup.
+        speed = cap(speed, 0.01, max_speed)
+        points = (
+            (0.0, 145.0), (500.0, 251.0), (1000.0, 425.0),
+            (1500.0, 727.0), (1750.0, 909.0), (2300.0, 1136.0),
+        )
+        for index in range(1, len(points)):
+            x1, y1 = points[index - 1]
+            x2, y2 = points[index]
+            if speed <= x2:
+                blend = (speed - x1) / max(x2 - x1, 1.0)
+                return y1 + (y2 - y1) * blend
+        return points[-1][1]
+
+    def run(self, agent, target, direction=None, arrival_time=None,
+            boost_reserve=12.0):
+        car = agent.me
+        self.target = target.copy().flatten()
+        self.direction = (
+            direction.copy().flatten().normalize()
+            if direction is not None else Vector()
+        )
+        self.arrival_time = (
+            float(arrival_time)
+            if arrival_time is not None else agent.time + 1.0
+        )
+        self.time_remaining = max(
+            self.arrival_time - agent.time, 1.0 / 120.0
+        )
+
+        distance = car.location.flat_dist(self.target)
+        speed = car.velocity.flatten().magnitude()
+        usable_speed = cap(speed, 500.0, max_speed)
+        turn_radius = self._turn_radius(usable_speed)
+        shifted_target = self.target.copy()
+        shift = 0.0
+
+        # Estimate the turn needed to reach the final standoff.
+        heading = car.forward.flatten().normalize()
+        to_target = (self.target - car.location).flatten().normalize()
+        if heading.magnitude() > 0.001 and to_target.magnitude() > 0.001:
+            turn_angle = abs(math.atan2(
+                heading.x * to_target.y - heading.y * to_target.x,
+                heading.dot(to_target)
+            ))
+        else:
+            turn_angle = math.pi
+        turn_time = turn_radius * turn_angle / max(usable_speed, 500.0)
+
+        # King's RedUtils Arrive direction offset: min(distance * .4,
+        # speed * .8). The offset is suppressed when the turn cannot fit
+        # before arrival, preventing a late, unnecessary detour.
+        if (
+            self.direction.magnitude() > 0.001
+            and distance > turn_radius * 1.1
+            and self.time_remaining > turn_time + 0.10
+        ):
+            shift = min(
+                distance * 0.40,
+                cap(speed, 1410.0, max_speed) * 0.80
+            )
+            shifted_target = (
+                self.target - self.direction * shift
+            ).flatten()
+
+        shift_time = shift / max(usable_speed, 500.0) * 1.2
+        drive_time = max(
+            1.0 / 120.0,
+            self.time_remaining - shift_time
+        )
+        drive_distance = car.location.flat_dist(shifted_target)
+        target_speed = cap(
+            (drive_distance + shift) / drive_time,
+            0.0,
+            max_speed
+        )
+        local_target = car.local_location(shifted_target).flatten()
+        angle_to_target = abs(math.atan2(
+            local_target.y, local_target.x
+        ))
+
+        # Botimus Arrive's anti-creep rule for a distant, perfectly aligned
+        # target whose required speed is very low.
+        if (
+            target_speed < 800.0
+            and drive_distance > 1000.0
+            and angle_to_target < 0.10
+        ):
+            target_speed = 0.0
+
+        self.drive_target = cap_in_field(agent, shifted_target)
+        local_target = car.local_location(self.drive_target).flatten()
+        _, velocity = defaultDrive(agent, target_speed, local_target)
+
+        # Do not consume the reserve needed for the actual strike.
+        if (
+            agent.boost_amount != "unlimited"
+            and car.boost <= boost_reserve
+        ):
+            agent.controller.boost = False
+
+        # ETA is deliberately conservative and includes the heading turn.
+        travel_speed = max(
+            1400.0,
+            min(max_speed, speed + (
+                500.0 if car.boost > boost_reserve else 0.0
+            ))
+        )
+        self.eta = turn_time + distance / travel_speed
+        self.on_time = self.eta <= self.time_remaining + 0.12
+        self.finished = (
+            distance <= max(90.0, float(car.hitbox.length) * 0.35)
+            and angle_to_target < 0.35
+        )
+
+        return {
+            "velocity": velocity,
+            "target_speed": target_speed,
+            "distance": distance,
+            "drive_distance": drive_distance,
+            "angle": angle_to_target,
+            "local_target": local_target,
+            "time_remaining": self.time_remaining,
+            "eta": self.eta,
+            "on_time": self.on_time,
+            "finished": self.finished,
+            "shift": shift,
+        }
+
+
 class ground_shot:
     # Hits a target point at a target time towards a target direction
     def __init__(self, intercept_time, targets=None):
@@ -6003,6 +6166,7 @@ class ground_shot:
         self.contact_approach_target = None
         self.contact_normal = None
         self.contact_label = None
+        self.arrive = Arrive()
 
     def update(self, shot):
         self.intercept_time = shot.intercept_time
@@ -6145,40 +6309,111 @@ class ground_shot:
                 )
                 speed_required *= 0.75
 
-        # Keep contact, viability and dodge checks tied to the original
-        # hitbox-aware standoff while steering toward the adjusted approach target.
+        # Arrive owns the ground approach. Its direction-aware waypoint
+        # leaves the car behind the contact standoff, facing the shot.
         final_target = cap_in_field(agent, drive_target)
-        local_final_target = agent.me.local_location(final_target)
+        arrive_result = self.arrive.run(
+            agent,
+            final_target,
+            self.shot_vector,
+            self.intercept_time,
+            boost_reserve=12.0,
+        )
+        velocity = arrive_result["velocity"]
+        if abs(velocity) < 0.001:
+            velocity = 1.0
 
-        # the angle to the final target, in radians
-        angle_to_target = abs(Vector(x=1).angle2D(local_final_target))
+        local_final_target = agent.me.local_location(final_target).flatten()
+        local_offset_target = agent.me.local_location(
+            self.offset_target.flatten()
+        )
+        angle_to_target = arrive_result["angle"]
         local_ball = agent.me.local_location(agent.ball.location)
+        local_vf = agent.me.local(
+            agent.me.velocity + agent.gravity * T
+        ).flatten()
 
-        direction = 1
-
-        # drawing debug lines to show the dodge point and final target (which differs due to the adjustment)
         agent.line(agent.me.location, self.offset_target, agent.renderer.white)
-        agent.line(self.offset_target-Vector(z=100), self.offset_target+Vector(z=100), agent.renderer.green)
-        agent.line(final_target-Vector(z=100), final_target+Vector(z=100), agent.renderer.purple)
-        vf = agent.me.velocity + agent.gravity * T
-        local_vf = agent.me.local(vf.flatten())
+        agent.line(
+            self.offset_target - Vector(z=100),
+            self.offset_target + Vector(z=100),
+            agent.renderer.green
+        )
+        agent.line(
+            self.arrive.drive_target - Vector(z=100),
+            self.arrive.drive_target + Vector(z=100),
+            agent.renderer.purple
+        )
+        agent.dbg_2d(
+            f"ARRIVE dist={arrive_result['distance']:.0f} "
+            f"eta={arrive_result['eta']:.2f}/{T:.2f} "
+            f"shift={arrive_result['shift']:.0f} "
+            f"speed={arrive_result['target_speed']:.0f} "
+            f"on_time={arrive_result['on_time']}"
+        )
 
-        if T < 0.35 and T > 0.1 and min(abs(velocity) + dodge_impulse(agent), 2300) <= (abs(speed_required) if agent.me.boost > 12 else 1900) and ((abs(velocity) < 100 and distance_remaining < agent.me.hitbox.length / 2) or (abs(local_offset_target.y) < 92 and direction * local_vf.x >= direction * (local_offset_target.x - agent.me.hitbox.length / 3) and direction * local_offset_target.x > 0)):
-            agent.push(flip(agent.me.local_location(self.offset_target), cancel=angle_to_target > 2))
+        close_to_contact = (
+            abs(local_offset_target.y) < 92.0
+            and local_offset_target.x > 0
+            and local_vf.x >= (
+                local_offset_target.x - agent.me.hitbox.length / 3
+            )
+        )
+        close_enough = (
+            abs(velocity) < 100
+            and distance_remaining < agent.me.hitbox.length / 2
+        )
+
+        if (
+            T < 0.35
+            and T > 0.10
+            and min(abs(velocity) + dodge_impulse(agent), 2300)
+            <= (abs(speed_required) if agent.me.boost > 12 else 1900)
+            and (close_enough or close_to_contact)
+        ):
+            agent.push(
+                flip(
+                    agent.me.local_location(self.offset_target),
+                    cancel=angle_to_target > 2.0
+                )
+            )
         elif agent.me.airborne:
             agent.push(recovery(final_target if T > 0.5 else None))
-        elif T <= 0 or (T > 0.35 and distance_remaining > 50 and not virxrlcu.ground_shot_is_viable(T, agent.boost_accel, agent.me.get_raw(agent), self.offset_target.z, tuple((self.offset_target - agent.me.location).normalize()), distance_remaining)):
-            # If we're out of time or not fast enough, we pop
+        elif (
+            T <= 0
+            or (
+                T > 0.35
+                and distance_remaining > 50
+                and not virxrlcu.ground_shot_is_viable(
+                    T,
+                    agent.boost_accel,
+                    agent.me.get_raw(agent),
+                    self.offset_target.z,
+                    tuple((self.offset_target - agent.me.location).normalize()),
+                    distance_remaining
+                )
+            )
+        ):
             agent.pop()
             agent.shooting = False
             agent.shot_weight = -1
             agent.shot_time = -1
             if agent.me.airborne:
                 agent.push(recovery())
-        elif agent.boost_amount != 'unlimited' and agent.me.boost < 48 and angle_to_target < 0.03 and velocity > 500 and T > 1 and time >= 1.5:
-            speed_gain_routine = wave_dash if agent.gravity.z < -450 and time < 3 and time > 1 else flip
-            agent.push(speed_gain_routine(agent.me.local_location(self.offset_target)))
-            
+        elif (
+            agent.boost_amount != "unlimited"
+            and agent.me.boost < 48
+            and angle_to_target < 0.03
+            and velocity > 500
+            and arrive_result["time_remaining"] > 2.5
+            and distance_remaining > 1800
+        ):
+            # Only build speed when the arrival deadline leaves enough
+            # margin for recovery and the final contact run-in.
+            agent.push(
+                flip(agent.me.local_location(self.offset_target.flatten()))
+            )
+
 class emergency_clear:
     """
     Emergency defensive clear.
