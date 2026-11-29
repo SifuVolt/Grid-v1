@@ -4951,7 +4951,7 @@ class jump_shot:
     @staticmethod
     def _time_to_jump(normal, height, world_gravity):
         gravity = normal.dot(world_gravity)
-        if abs(gravity) < 0.001:
+        if gravity == 0:
             gravity = -0.001
         base_height = 84.65631 + gravity * 0.2 * 0.2 / 2
         jump_count = 1
