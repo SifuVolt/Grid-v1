@@ -1517,39 +1517,110 @@ class Bot(VirxERLU):
 
     def _king_drive_eta(self, car, target, position=None, forward=None,
                         velocity=None, boost=None):
-        """King/RedUtils ground ETA translation used by possession and boost routing."""
+        """RedUtils Drive.GetEta translated for Volt's grounded floor movement."""
         location = car.location if position is None else position
-        facing = car.forward.flatten() if forward is None else forward.flatten()
         motion = car.velocity.flatten() if velocity is None else velocity.flatten()
         boost_amount = float(car.boost if boost is None else boost)
         delta = (target - location).flatten()
         distance = delta.magnitude()
         if distance < 1.0:
             return 0.0, 0.0
+
         direction = delta.normalize()
+        facing = car.forward.flatten() if forward is None else forward.flatten()
         if facing.magnitude() < 0.001:
             facing = direction
         else:
             facing = facing.normalize()
-        angle = math.acos(utils.cap(facing.dot(direction), -1.0, 1.0))
-        forward_speed = max(0.0, motion.dot(facing))
-        speed_after_turn = self._king_speed_after_turn(forward_speed, angle)
-        radius = self._king_turn_radius(speed_after_turn)
-        turn_distance = min(distance, angle * radius)
-        remaining = max(0.0, distance - turn_distance)
-        turn_time = turn_distance / max(self._king_speed_from_turn_radius(radius), 400.0)
-        start_speed = max(speed_after_turn, 1400.0)
-        max_speed = utils.cap(start_speed + 991.667 * boost_amount / 33.3, 1400.0, 2300.0)
-        boost_distance = max(0.0, (max_speed * max_speed - start_speed * start_speed) / 1983.334)
-        if remaining < boost_distance and boost_distance > 0.001:
-            end_speed = utils.cap(math.sqrt(max(0.0, start_speed * start_speed + 1983.334 * remaining)), 1400.0, 2300.0)
-            used = 33.3 * (remaining / max((start_speed + end_speed) / 2.0, 1.0))
-            return turn_time + remaining / max((start_speed + end_speed) / 2.0, 1.0), used
-        used = boost_amount
-        boost_leg = boost_distance / max((start_speed + max_speed) / 2.0, 1.0)
-        rest = max(0.0, remaining - boost_distance)
-        travel_speed = max_speed + (500.0 if rest / max(max_speed, 1.0) > 1.25 else 0.0)
-        return turn_time + boost_leg + rest / max(travel_speed, 1.0), used
+
+        # RedUtils' full Field/Surface route is three-dimensional. For a
+        # grounded Volt car on the floor, this is its exact flat-surface
+        # tangent-circle calculation. Airborne cars use a conservative
+        # straight-line fallback until landing-surface prediction is ported.
+        if position is None and car.airborne:
+            speed = max(0.0, motion.dot(facing))
+            angle = math.acos(utils.cap(facing.dot(direction), -1.0, 1.0))
+            after_turn = max(self._king_speed_after_turn(speed, angle), 1400.0)
+            max_speed = utils.cap(after_turn + 991.667 * boost_amount / 33.3, 1400.0, 2300.0)
+            boost_distance = max(0.0, (max_speed * max_speed - after_turn * after_turn) / 1983.334)
+            if distance < boost_distance and boost_distance > 0.001:
+                end_speed = utils.cap(math.sqrt(max(0.0, after_turn * after_turn + 1983.334 * distance)), 1400.0, 2300.0)
+                used = 33.3 * distance / max((after_turn + end_speed) / 2.0, 1.0)
+                return 0.25 + distance / max((after_turn + end_speed) / 2.0, 1.0), used
+            boost_leg = boost_distance / max((after_turn + max_speed) / 2.0, 1.0)
+            rest = max(0.0, distance - boost_distance)
+            return 0.25 + boost_leg + rest / max(max_speed, 1.0), boost_amount
+
+        up = Vector(z=1) if position is not None else car.up.normalize()
+        if up.magnitude() < 0.001:
+            up = Vector(z=1)
+        right = facing.cross(-up).normalize()
+        if right.magnitude() < 0.001:
+            right = Vector(-facing.y, facing.x, 0)
+
+        angle = abs(facing.angle2D(direction))
+        forward_speed = motion.dot(facing)
+        after_turn = self._king_speed_after_turn(forward_speed, angle)
+        radius = self._king_turn_radius(after_turn)
+        turn_center = location + right * utils.sign(right.dot(delta)) * radius
+        tangent_distance = turn_center.flat_dist(target)
+
+        if tangent_distance + 50.0 < radius:
+            denominator = abs(right.dot(direction))
+            radius = distance / 2.0 / max(denominator, 0.001)
+            turn_center = location + right * utils.sign(right.dot(delta)) * radius
+            tangent_distance = turn_center.flat_dist(target)
+
+        start_to_center = location - turn_center
+        target_from_center = target - turn_center
+        travel_angle = abs(start_to_center.angle2D(target_from_center))
+        if delta.dot(facing) < 0:
+            travel_angle = abs(travel_angle - 2.0 * math.pi)
+        travel_angle -= math.acos(utils.cap(
+            radius / max(tangent_distance, 0.001), 0.0, 1.0
+        ))
+        travel_angle = utils.cap(travel_angle, 0.0, 2.0 * math.pi)
+
+        path_distance = math.sqrt(max(
+            tangent_distance * tangent_distance - radius * radius, 0.0
+        )) + radius * travel_angle
+        turn_distance = travel_angle * radius
+        straight_distance = max(0.0, path_distance - turn_distance)
+        turn_time = turn_distance / max(
+            self._king_speed_from_turn_radius(radius), 400.0
+        )
+
+        start_speed = max(after_turn, 1400.0)
+        max_speed = utils.cap(
+            start_speed + 991.667 * boost_amount / 33.3,
+            1400.0, 2300.0
+        )
+        boost_distance = max(
+            0.0,
+            (max_speed * max_speed - start_speed * start_speed) / 1983.334
+        )
+        if straight_distance < boost_distance and boost_distance > 0.001:
+            end_speed = utils.cap(math.sqrt(max(
+                start_speed * start_speed + 1983.334 * straight_distance,
+                0.0
+            )), 1400.0, 2300.0)
+            used = 33.3 * straight_distance / max(
+                (start_speed + end_speed) / 2.0, 1.0
+            )
+            return (
+                turn_time
+                + straight_distance / max((start_speed + end_speed) / 2.0, 1.0),
+                used
+            )
+
+        boost_leg = boost_distance / max(
+            (start_speed + max_speed) / 2.0, 1.0
+        )
+        remaining = max(0.0, straight_distance - boost_distance)
+        travel_speed = max_speed + (
+            500.0 if remaining / max(max_speed, 1.0) > 1.25 else 0.0
+        )
+        return turn_time + boost_leg + remaining / max(travel_speed, 1.0), boost_amount
 
     def _king_slice_location(self, ball_slice):
         if ball_slice is None:
