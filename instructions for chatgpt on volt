@@ -1317,6 +1317,12 @@ class Bot(VirxERLU):
 
         side = utils.side(self.team)
         ball_is_our_side = self.ball.location.y * side > 640
+
+        # Once role election has handed the defensive player the first-man
+        # challenge on our half, that player must keep its own shot. A teammate's
+        # stale/overlapping shot message must not make it cancel and rotate away.
+        if ball_is_our_side and self.get_grid_active_challenger() == self.me.index:
+            return True
         
         for friend in self.friends:
             message = self.get_teammate_comm(friend.index, max_age=0.5)
@@ -1956,12 +1962,14 @@ class Bot(VirxERLU):
             self._last_goalie_role_time = self.time
 
         last_goalie_role_time = getattr(self, "_last_goalie_role_time", None)
+        # After leaving the goalie role, stay in defensive mode until the
+        # ball has actually crossed out of our half. Do not require it to keep
+        # moving toward goal, and do not expire this lock after an arbitrary
+        # five seconds: a slow roller is still our responsibility.
         recently_released_goalie_under_threat = (
             not goalie_holding_net
             and last_goalie_role_time is not None
-            and 0.0 <= self.time - last_goalie_role_time <= 5.0
             and ball_depth > 0
-            and self.ball.velocity.y * side > 150
         )
 
         cover_player_deep_defending = (
