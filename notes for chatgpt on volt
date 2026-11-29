@@ -1176,3 +1176,11 @@ Important validation limits:
 - King's AimAt PD controller now aims along the locked 3D nose-approach direction during flight, rather than aiming the nose along the outgoing shot/dodge vector. The 3D vector automatically creates more pitch for higher ball intercepts and left/right yaw for lateral contact lines. King's shot/dodge direction remains separately calculated and still controls the dodge/outgoing direction.
 - The nose direction is refreshed during ground approach and locked on launch so it does not chase a moving car-to-ball vector during flight. Existing shot selection, outgoing shot vector, jump timing, dodge timing, and Arrive/ground approach logic are otherwise unchanged.
 - Static source verification only; no Python compile or in-game test has been run. The root `rlbot.toml` still references `src/bot.toml`, which launches Noob Black; verify the actual launcher/config used for Volt before testing.
+
+
+## 16. Party Cannon aerial orientation in jump_shot (2026-11-29)
+
+- User requested a clean orientation test: port Party Cannon's aerial controller into Volt's jump_shot flight only, without changing the existing approach.
+- In jump_shot flight, replaced the King AimAt orientation call with the same Party Cannon AerialShot aiming pattern already used by Volt's Aerial routine: aim at predicted contact error (delta_x; fall back to shot_vector when error <= 50), convert to car-local coordinates, set roof-up target to world-up during the jump sequence, and call defaultPD(agent, local_aim, up=local_up).
+- Ground approach, launch gate/timing, offset_target/contact target, shot vector, boost/throttle projection, jump timing, King directional dodge controls/timing, and recovery were intentionally left unchanged. King orientation helper remains in source but is no longer called by jump_shot flight.
+- This is the orientation-only test; static source re-fetch verified the replacement. No compile or in-game test has been run. User must pull commit before local testing. Root launcher caveat remains: root rlbot.toml points to src/bot.toml/Noob Black, so ensure actual Volt entrypoint is used.
