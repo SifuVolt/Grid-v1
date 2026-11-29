@@ -1726,7 +1726,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             elif projected_lateral < -half_goal_width + 92.75:
                 approach_side = "right"
 
-        side_setup_selected = False
+        side_shot_selected = False
         if approach_side is not None:
             goal_center = Vector(
                 (best_targets[0][0] + best_targets[1][0]) * 0.5,
