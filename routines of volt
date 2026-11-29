@@ -6161,6 +6161,12 @@ class jump_shot:
                 self.drive_backwards = False
                 self.drive_time_on_ground = 0.0
                 self.interruptible = True
+                self.drive_finished = (
+                    self._limit_to_nearest_surface(car.location).dist(
+                        self._limit_to_nearest_surface(target)
+                    ) < 100
+                )
+                return
             else:
                 self._king_run_drive_action(agent)
                 self.interruptible = False
