@@ -1609,8 +1609,8 @@ class Bot(VirxERLU):
                 fastest_eta = eta
             if car.team != self.team and eta < enemy_eta:
                 location = self._king_slice_location(intercept)
-                if car.location.direction(self.foe_goal.location).dot(
-                    location.direction(car.location)
+                if (self.foe_goal.location - car.location).normalize().dot(
+                    (car.location - location).normalize()
                 ) > 0:
                     enemy_eta = eta
                     enemy_intercept = intercept
@@ -1620,8 +1620,8 @@ class Bot(VirxERLU):
         own_location = self._king_slice_location(own_intercept)
         own_has_possession = (
             fastest_eta > own_eta - 0.2
-            and self.me.location.direction(self.friend_goal.location).dot(
-                own_location.direction(self.me.location)
+            and (self.friend_goal.location - self.me.location).normalize().dot(
+                (self.me.location - own_location).normalize()
             ) > 0
         )
         return {
