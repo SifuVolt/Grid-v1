@@ -1332,7 +1332,7 @@ def _parse_shot_with_boost_budget(
     return {"found": 0}
 
 
-def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
+def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True, king_first=False):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_shot was ran")
         return
@@ -1551,6 +1551,8 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                             flush=True
                         )
 
+        if king_first and best_shot is not None:
+            break
 
         if shot['found'] == 1:
             # At very low boost, a single-jump shot must leave enough time
@@ -1622,8 +1624,10 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 best_intercept_time = intercept_time
                 best_ball_z = ball_location[2]
                 best_ball_location = Vector(*ball_location)
+                if king_first:
+                    break
     # Compare Grid's candidate against Volt's best C-parser candidate.
-    if grid_candidate is not None:
+    if grid_candidate is not None and not king_first:
         grid_time = grid_candidate["time"]
         grid_time_remaining = grid_time - agent.time - (1 / 120)
 
