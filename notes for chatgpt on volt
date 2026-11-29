@@ -1166,3 +1166,13 @@ Important validation limits:
 - Tightened the expired-flight cutoff to timeRemaining <= -0.1, matching the source JumpShot's target-time expiry.
 - Ground approach, shot/contact geometry, boost logic, teamplay, shot selection, and Arrive remain unchanged.
 - Static source checks only; no Python compile or in-game test has been run. User must pull the latest branch commit before testing.
+
+
+## 15. Nose-led jump-shot contact orientation (2026-11-29)
+
+- The user clarified that the ball contact point may vary; the non-negotiable requirement is that the car's front nose makes contact. Contact direction determines the near-side point on the ball, and the nose must be oriented through that point.
+- Added a locked 3D nose-approach direction when the jump shot launches: normalize(predicted ball location - car location). The near-side ball contact point is ball location minus this direction times the 92.75-unit ball radius.
+- Reuse the existing Party Cannon standoff calculation with the nose-approach direction, so the car reference point is positioned behind the ball by ball radius plus half hitbox length (front-centre/nose), including the rotated hitbox offset. The rest of the hitbox is not treated as the intended contact surface.
+- King's AimAt PD controller now aims along the locked 3D nose-approach direction during flight, rather than aiming the nose along the outgoing shot/dodge vector. The 3D vector automatically creates more pitch for higher ball intercepts and left/right yaw for lateral contact lines. King's shot/dodge direction remains separately calculated and still controls the dodge/outgoing direction.
+- The nose direction is refreshed during ground approach and locked on launch so it does not chase a moving car-to-ball vector during flight. Existing shot selection, outgoing shot vector, jump timing, dodge timing, and Arrive/ground approach logic are otherwise unchanged.
+- Static source verification only; no Python compile or in-game test has been run. The root `rlbot.toml` still references `src/bot.toml`, which launches Noob Black; verify the actual launcher/config used for Volt before testing.
