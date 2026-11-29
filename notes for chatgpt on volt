@@ -1205,3 +1205,11 @@ Important validation limits:
 - Only the shot-specific half-flip request is replaced. Navigation half-flips in `goto` are unchanged; the standalone `half_flip` implementation remains available.
 - Commits: `f71c669` (initial J-turn replacement), `b9ba71e` (staging handoff gate refinement).
 - Static source checks only; no Python compile, simulation, or in-game test has been run.
+
+
+## 17. Correction: revert mistaken shot J-turn (2026-11-29)
+
+- The user clarified that the requested approach change was not the shot half-flip. Reverted the `shot_reposition` J-turn class and restored `half_flip_manager.request_for_shot` to push the original `half_flip()` routine. Navigation half-flips and shot half-flips are both preserved.
+- The prior section 16 describing the J-turn is obsolete; do not treat that behaviour as current.
+- Investigation identified two existing approach mechanisms that may be relevant but are not yet confirmed as the user's described landing manoeuvre: `_shot_approach_target` in `routines of volt` creates a temporary lateral/flank approach when car-to-ball alignment with the shot vector is poor, shrinking the offset as intercept time approaches; `tools for volt` can select `side_shot` when a rolling ball's projected path would pass outside a goal post. `side_shot` is a lateral jump-shot setup, not confirmed to be the jump-then-land manoeuvre the user described.
+- No further approach behaviour changed. Revert commit: `f35aab7e66a30640f268ce74f1e0fe6e7a1bf2fc`.
