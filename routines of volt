@@ -5283,7 +5283,14 @@ class jump_shot:
                 else self.shot_vector
             )
             local_aim = agent.me.local(aim_vector)
-            local_up = agent.me.local(Vector(z=1))
+            # Party Cannon switches from world-up during the jump sequence
+            # to ball-relative up once the jump sequence has completed.
+            up_direction = (
+                Vector(z=1)
+                if self.counter < 3
+                else (self.ball_location - agent.me.location).normalize()
+            )
+            local_up = agent.me.local(up_direction)
             defaultPD(agent, local_aim, up=local_up)
 
         if (
