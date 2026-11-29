@@ -4756,10 +4756,11 @@ class jump_shot:
     """
     King/RedUtils JumpShot port for Volt's VirxERLU routine stack.
 
-    The target calculation, surface-aware jump timing, launch gate, jump hold,
-    release frames and directional dodge sequence follow King's JumpShot.
-    RedUtils Arrive/Drive is adapted to Volt's defaultDrive controller because
-    the two bots use different car/arena runtime APIs.
+    Shot target clamping, surface geometry, jump timing, Arrive, Drive,
+    AimAt, Throttle, drive subactions, airborne orientation and final Dodge
+    follow King's RedUtils implementation. Only the runtime object/packet
+    access is adapted to VirxERLU; this routine does not call Volt's
+    defaultDrive or defaultPD controllers.
     """
 
     def __init__(self, intercept_time, targets=None):
