@@ -4727,6 +4727,8 @@ class jump_shot:
         self.update_timer = 0.0
         self.arrive_eta = 999.0
         self.on_time = False
+        self.recovery_time = 0.0
+        self.drive_backwards = None
         self.started = False
 
     def update(self, shot):
@@ -5161,6 +5163,7 @@ class jump_shot:
             )
             target -= agent.gravity * (0.5 * jump_time * jump_time)
 
+        self.recovery_time = jump_time
         self.target_location = target
         self.arrive_target = self._surface_projection(
             target,
@@ -5431,29 +5434,107 @@ class jump_shot:
             + (distance - boost_distance) / final_speed
         )
 
+    @staticmethod
+    def _clamp_direction(direction, start, end, normal):
+        # Direct translation of RedUtils Vec3.Clamp(start, end, up).
+        vector = direction.normalize()
+        right = vector.dot(end.cross(-normal)) < 0
+        left = vector.dot(start.cross(-normal)) > 0
+        between = (
+            left and right
+            if end.dot(start.cross(-normal)) > 0
+            else left or right
+        )
+        if between:
+            return direction
+        boundary = end if start.dot(vector) < end.dot(vector) else start
+        return (
+            boundary.flatten(normal).normalize()
+            * direction.flatten(normal).magnitude()
+            + normal * direction.dot(normal)
+        )
+
+    def _limit_to_nearest_surface(self, point):
+        return self._nearest_surface(point)[1]
+
+    def _turn_radius_to_target(self, car, target):
+        distance = self._surface_distance(car.location, target)
+        sign_value = car.right.dot(target - car.location)
+        direction_sign = 1 if sign_value >= 0 else -1
+        denominator = (
+            car.right * direction_sign
+        ).dot(self._flat_norm(target - car.location, car.up))
+        if abs(denominator) < 0.001:
+            return 1e6
+        return (distance / 2) / denominator
+
     def _drive_to_arrive_target(self, agent, time_remaining):
-        # RedUtils Arrive.Run: use the requested arrival timestamp to calculate
-        # the target speed, and use the matching Drive ETA for OnTime.
+        # RedUtils Arrive.Run: shape the approach direction, calculate its
+        # intermediate target, then set Drive.TargetSpeed for the arrival time.
+        car = agent.me
         target = self.arrive_target
+        target_normal, _, _, _ = self._nearest_surface(target)
+        target_direction = self._flat_norm(self.shot_direction, target_normal)
+        to_target = self._flat_norm(target - car.location, target_normal)
+
+        speed = car.velocity.magnitude()
+        offset = min(
+            self._surface_distance(target, car.location) * 0.4,
+            cap(speed, 1410, 2300) * 0.8
+        )
+        turn_speed = cap(speed, 500, 2300)
+        turn_radius = self._turn_radius(turn_speed)
+        turn_time = (
+            turn_radius
+            * self._flat_angle(car.forward, target - car.location, car.up)
+            / max(turn_speed, 0.001)
+        )
+        radius_limited = self._turn_radius_to_target(car, target) - 100 < turn_radius
+
         eta_forward = self._drive_eta(agent, target, False, False)
         eta_backward = self._drive_eta(agent, target, True, False)
-        car = agent.me
-        backwards = (
-            eta_backward + 0.5 < eta_forward
-            and car.forward.dot(car.velocity) < 500
-            and self._flat_angle(
-                car.forward, target - car.location, car.up
-            ) > math.pi * 0.6
+        if self.drive_backwards is None:
+            self.drive_backwards = (
+                eta_backward + 0.5 < eta_forward
+                and car.forward.dot(car.velocity) < 500
+                and self._flat_angle(
+                    car.forward, target - car.location, car.up
+                ) > math.pi * 0.6
+            )
+        eta = self._drive_eta(agent, target, self.drive_backwards, False)
+        time_surplus = time_remaining - eta
+        if (
+            time_remaining > self.recovery_time + turn_time + 0.1
+            and ((not radius_limited and time_surplus > 0.1) or self.intercept_time < 0)
+        ):
+            offset *= cap(offset / (turn_radius * 1.5), 0, 1)
+        else:
+            offset = 0.0
+
+        start = to_target.cross(target_normal).normalize()
+        end = to_target.cross(-target_normal).normalize()
+        approach_direction = self._clamp_direction(
+            target_direction, start, end, target_normal
+        ).normalize()
+        drive_target = self._limit_to_nearest_surface(
+            target - approach_direction * offset
         )
-        self.arrive_eta = self._drive_eta(agent, target, backwards, False)
+        halfway_target = self._limit_to_nearest_surface(
+            target - approach_direction * offset * 0.5
+        )
+
+        self.arrive_eta = eta
         self.on_time = (
             max(time_remaining * 1.05, time_remaining + 0.1)
             > self.arrive_eta
         )
-        distance = self._drive_distance(agent, target, backwards)
-        target_speed = cap(distance / max(time_remaining, 0.001), 0, 2300)
-        local_target = car.local_location(target)
-        defaultDrive(agent, target_speed, local_target)
+        drive_distance = self._drive_distance(
+            agent, halfway_target, self.drive_backwards
+        )
+        target_speed = (
+            drive_distance + self._surface_distance(halfway_target, target)
+        ) / max(time_remaining, 0.001)
+        defaultDrive(agent, target_speed, car.local_location(drive_target))
 
     def _finish(self, agent, recover=False):
         self.finished = True
