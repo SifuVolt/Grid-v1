@@ -1195,3 +1195,13 @@ Important validation limits:
 - These changes affect only teamplay handoff/boost eligibility and the non-goalie's deep-attacking-half positioning. Shot geometry, shot routines, and the elected attacker's shot planner are unchanged.
 - Commits: agent 55d26cd9c6214194ea732448381344d2102bef2b; routines c791d9668e098f4e2a2c2c9007e3c501f1d35d88.
 - Static source verification completed. No compile or in-game test has been run. Root rlbot.toml still loads src/bot.toml / Noob Black rather than the separate Volt entrypoint; confirm the actual Volt launcher before testing.
+
+
+## 16. Shot reposition: replace shot half-flip with ground J-turn (2026-11-29)
+
+- `half_flip_manager.request_for_shot` previously launched `half_flip()` whenever the ball was behind the car and the car was not already moving quickly backward. That maneuver jumps, backflips, cancels, then hands to recovery; it does not plan a ground approach path to the ball.
+- Shot-only repositioning now uses `shot_reposition(shot)`: a ground-only two-phase J-turn. It first moves around the goal-side shoulder of the ball, then cuts to a staging point behind the ball (opposite the intended goal direction). Once the ball is ahead of the car and the staging point is reached, it hands the original shot routine back control so the normal ground/jump-shot planner makes the final approach and contact.
+- The shot reposition uses no jump, backflip, or boost. It aborts if airborne, if the shot is about to expire, or after 2.8 seconds. A debug line `[SHOT J-TURN]` reports phase and handoff.
+- Only the shot-specific half-flip request is replaced. Navigation half-flips in `goto` are unchanged; the standalone `half_flip` implementation remains available.
+- Commits: `f71c669` (initial J-turn replacement), `b9ba71e` (staging handoff gate refinement).
+- Static source checks only; no Python compile, simulation, or in-game test has been run.
