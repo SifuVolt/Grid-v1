@@ -1237,3 +1237,4 @@ Important validation limits:
 
 - Follow-up wall handoff correction: the jump-shot ground-approach phase now preserves the wall plan's full 3D target instead of flattening it to world XY. It measures distance in 3D on the wall, projects car velocity in the car's local surface frame, and uses Volt's surface-normal PD plus `defaultThrottle` for the final wall alignment. This prevents the handed-off wall jump from being treated as a floor shot.
 - Additional routines commit: `b65d1f9a366386d2dc3645d2467e7ecd41d5e9fb`.
+- Final wall-target safeguard: the wall jump-shot path now bypasses the ground-only `cap_in_field` clamp for both the calculated contact target and drive target, preserving the finite wall/backboard contact point. Additional routines commit: `9108c4ca89b0c08db097acd1d6934f95544f56a0`.
