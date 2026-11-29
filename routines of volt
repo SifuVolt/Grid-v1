@@ -5561,7 +5561,7 @@ class jump_shot:
     def _turn_radius_to_target(self, car, target):
         distance = self._surface_distance(car.location, target)
         sign_value = car.right.dot(target - car.location)
-        direction_sign = 1 if sign_value >= 0 else -1
+        direction_sign = self._king_sign(sign_value)
         denominator = (
             car.right * direction_sign
         ).dot(self._flat_norm(target - car.location, car.up))
@@ -6135,9 +6135,9 @@ class jump_shot:
                 )
 
         if state["finished"]:
-            self.drive_action_state = None
-            self.drive_backwards = False
-            self.drive_time_on_ground = 0.0
+            # RedUtils clears a finished subaction at the start of the next
+            # Drive.Run call, not in the frame in which it finishes.
+            self.drive_action_state = state
             return True
 
         if kind == "speedflip":
@@ -6156,9 +6156,20 @@ class jump_shot:
         self.drive_waste_boost = waste_boost
 
         if self.drive_action_state is not None:
-            self._king_run_drive_action(agent)
-            self.interruptible = False if self.drive_action_state is not None else True
-            return
+            if self.drive_action_state["finished"]:
+                self.drive_action_state = None
+                self.drive_backwards = False
+                self.drive_time_on_ground = 0.0
+                self.interruptible = True
+            else:
+                self._king_run_drive_action(agent)
+                self.interruptible = False
+                self.drive_finished = (
+                    self._limit_to_nearest_surface(car.location).dist(
+                        self._limit_to_nearest_surface(target)
+                    ) < 100
+                )
+                return
 
         if not car.airborne:
             self.drive_time_on_ground += dt
@@ -6369,9 +6380,6 @@ class jump_shot:
         # its reverse choice and active subaction survive frame-to-frame.
         car = agent.me
         target = self.arrive_target
-        distance = self._drive_distance(
-            agent, target, bool(self.drive_backwards)
-        ) if self.drive_backwards is not None else None
         speed = car.velocity.magnitude()
 
         if self.drive_backwards is None:
@@ -6441,9 +6449,7 @@ class jump_shot:
         flat_distance = car.location.flatten().dist(target.flatten())
         num8 = flat_distance / max(speed + 500, 1410)
         speed_flip_location = self._king_location_after_speed_flip(agent)
-        drive_direction = self._king_cross2(
-            self._flat_norm(self.shot_direction, self.surface_normal)
-        )
+        drive_direction = self._king_cross2(target_direction)
         predicted_side = self._flat_norm(
             target - speed_flip_location, Vector(z=1)
         ).dot(drive_direction)
