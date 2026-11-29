@@ -4895,8 +4895,9 @@ class _PCField:
         ceiling_time = _pc_quadratic(
             gravity.z / 2, car.velocity.z, car.location.z + 15 - 1950
         )[1]
-        surface = self.nearest(car.location, include_ceiling=True) if ceiling_time < 0 else next(
-            item for item in self.surfaces if item.key == "Ceiling"
+        surface = next(
+            item for item in self.surfaces
+            if item.key == ("Ground" if ceiling_time < 0 else "Ceiling")
         )
         landing_time = ground_time if ceiling_time < 0 else ceiling_time
         landing = car.location + car.velocity * landing_time + gravity * (0.5 * landing_time * landing_time)
@@ -5772,6 +5773,8 @@ class jump_shot:
         self.patience_applied = False
         if self.arrive_action is not None:
             self.arrive_action.arrival_time = self.intercept_time
+            if not self.jumping:
+                self._pc_update_timer = 0.21
     def needs_half_flip(self, agent):
         if self.targets is None:
             return False
