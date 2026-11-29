@@ -1261,3 +1261,5 @@ Important validation limits:
 - No Python compile, RLBot runtime, or in-game test has been performed. Do not describe this as validated.
 - Launcher caveat remains: root rlbot.toml points at src/bot.toml / Noob Black, not this Volt agent file. Confirm the Volt-specific launcher before testing this branch.
 - Next migration work: port King's exact shot-check ordering/target construction onto Volt's retained routines, then replace the provisional ground ETA with the full RedUtils surface-aware reachability model and compare boost routing against King's PathViable.
+
+- Added an optional king_first mode to Volt's targeted shot finder and enabled it only for King's save/clear/default-shot decisions. It selects the first slice that passes the current Volt feasibility filters instead of scoring the entire horizon for the prettiest later shot; ordinary legacy callers retain the existing full-horizon scoring behavior.
