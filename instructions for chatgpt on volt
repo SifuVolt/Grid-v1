@@ -654,7 +654,7 @@ class Bot(VirxERLU):
 
         # Outside that zone, retain the normal goal-directed shot planner.
         elif ball.y * side < 640:
-            shot = tools.find_shot(self, self.foe_goal_shot, king_first=True)
+            shot = tools.find_shot(self, self.foe_goal_shot)
 
             if shot is not None:
                 shot_type = "SHOT_FOUND"
