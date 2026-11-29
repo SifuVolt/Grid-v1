@@ -4747,10 +4747,10 @@ def _pc_flat_norm(value, normal=None):
 
 
 def _pc_flat_angle(a, b, normal):
-    # RedUtils Vec3.FlatAngle(up): normalize first, project, then acos.
+    # RedUtils Vec3.FlatAngle(up): normalize, project, round dot to 4 decimals.
     a_flat = _pc_flat(a.normalize(), normal)
     b_flat = _pc_flat(b.normalize(), normal)
-    return math.acos(_pc_cap(a_flat.dot(b_flat), -1, 1))
+    return math.acos(_pc_cap(round(a_flat.dot(b_flat), 4), -1, 1))
 
 
 def _pc_flat_distance(a, b, normal):
@@ -5245,8 +5245,11 @@ class _PCWavedash(_PCDriveAction):
             agent.controller.jump = True
         elif agent.me.airborne and agent.me.location.z < 40 and agent.me.velocity.z < -100:
             if self.input.magnitude() == 0:
-                direction = self.direction if self.direction.magnitude() else agent.me.local_velocity().normalize()
-                local = agent.me.local(direction)
+                local = (
+                    agent.me.local(self.direction)
+                    if self.direction.magnitude()
+                    else agent.me.local_velocity().normalize()
+                )
                 self.input = Vector(local.y, -local.x)
             agent.controller.yaw = self.input.x
             agent.controller.pitch = self.input.y
@@ -5468,7 +5471,7 @@ class _PCDrive:
             else:
                 landing_normal = _PC_FIELD.landing_surface(car, agent.gravity).normal
                 target_direction = lerp(
-                    car.velocity.flatten().normalize(),
+                    _pc_flat_norm(car.velocity, landing_normal),
                     -Vector(z=1),
                     _pc_cap(landing_time * 1.5 - 0.6, 0, 0.75)
                 )
@@ -5543,7 +5546,7 @@ class _PCDrive:
         elif self.action is not None:
             self.action.run(agent)
             if isinstance(self.action, _PCSpeedFlip):
-                _pc_throttle(agent, self.target_speed + 500)
+                _pc_throttle(agent, self.target_speed + 500, self.backwards)
 
         if _PC_FIELD.limit(agent.me.location).dist(_PC_FIELD.limit(self.target)) < 100:
             self.finished = True
@@ -5766,6 +5769,8 @@ class jump_shot:
         self._contact_aim.intercept_time = shot.intercept_time
         self._contact_aim.targets = shot.targets
         self.patience_applied = False
+        if self.arrive_action is not None:
+            self.arrive_action.arrival_time = self.intercept_time
     def needs_half_flip(self, agent):
         if self.targets is None:
             return False
