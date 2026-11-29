@@ -336,9 +336,48 @@ def find_wall_drive(agent, cap_=5.0):
         jump_time = plan["jump_time"]
         transformed_target = used_ball_transform(car_location, approach)
         required_distance = transformed_target.dist(car_surface)
+        drive_time = max(time_value - jump_time, 0.0)
+
+        # Use a turn/acceleration/boost ETA on the same surface. This is much
+        # closer to King's Arrive/Drive reachability than a distance-only test.
+        current_wall = car_wall_surface(car, agent.team)
+        target_normal = plan["surface_normal"]
+        target_axis = (
+            "x" if abs(target_normal.x) > abs(target_normal.y) else "y"
+        )
+        target_side = (
+            -1 if target_normal.x > 0 else 1
+        ) if target_axis == "x" else (
+            -1 if target_normal.y > 0 else 1
+        )
+
+        if current_wall is None and car.location.z <= 50:
+            drive_eta = _wall_drive_eta(
+                required_distance,
+                car,
+                transformed_target - car_surface,
+                on_wall=False
+            )
+            return drive_eta <= drive_time, jump_time
+
+        if current_wall == (target_axis, target_side):
+            tangent_to_target = approach - car.location
+            tangent_to_target -= (
+                target_normal * tangent_to_target.dot(target_normal)
+            )
+            drive_eta = _wall_drive_eta(
+                tangent_to_target.magnitude(),
+                car,
+                tangent_to_target,
+                on_wall=True
+            )
+            return drive_eta <= drive_time, jump_time
+
+        # Crossing from a different surface still uses Volt's unfolded
+        # distance profile; the ETA shortcut above is only valid on one plane.
         ticks_charging = max(0, min(600, round(time_value * 120)))
         ticks_driving = max(
-            0, min(600, round(min(max(time_value - jump_time, 0.0), 5.0) * 120))
+            0, min(600, round(min(drive_time, 5.0) * 120))
         )
         available_distance = (
             travel_d[ticks_driving]
