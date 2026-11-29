@@ -371,9 +371,8 @@ class wall_approach:
             return
 
         goal = agent.foe_goal.location
-        deviation = abs(ball.y - goal.y)
-        target_height = deviation * math.tan(
-            min(deviation / 5120.0, 1.0) * math.pi / 4.0
+        target_height = (
+            470.0 if ball.y * side(agent.team) <= 0 else 300.0
         )
         shot_target = Vector(goal.x, goal.y, target_height)
         if (
