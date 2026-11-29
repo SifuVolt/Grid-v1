@@ -5384,32 +5384,13 @@ class jump_shot:
             abs(first_angle) - math.acos(cap(radius / max(distance, 0.001), 0, 1)),
             0, 2 * math.pi
         )
+        self._last_drive_geometry = (distance, angle, radius)
         return math.sqrt(max(distance * distance - radius * radius, 0)) + radius * angle
 
     def _drive_eta(self, agent, target, backwards=False, allow_dodges=False):
         car = agent.me
-        distance = self._drive_distance(agent, target, backwards)
-        # The exact turn geometry is also used to separate arc distance from
-        # straight-line travel in RedUtils.GetEta.
-        target_normal, target_projection, _, _ = self._nearest_surface(target)
-        car_pos = self._landing_position(agent)
-        car_normal, _, _, _ = self._nearest_surface(car_pos)
-        car_forward = (
-            car.forward if not car.airborne else
-            (car.velocity.flatten().normalize()
-             if car.velocity.flatten().magnitude() > 500 else
-             self._flat_norm(target - car.location, car_normal))
-        )
-        angle = self._flat_angle(
-            -car_forward if backwards else car_forward,
-            target_projection - car_pos, car_normal
-        )
-        current_speed = car.velocity.dot(car_forward)
-        turn_speed = self._speed_after_turn(
-            -current_speed if backwards else current_speed,
-            angle, 0.8 if backwards else 0.5
-        )
-        radius = self._turn_radius(turn_speed)
+        self._drive_distance(agent, target, backwards)
+        distance, angle, radius = self._last_drive_geometry
         turn_distance = angle * radius
         distance = max(0.0, distance - turn_distance)
         landing_time = self._landing_time(agent)
