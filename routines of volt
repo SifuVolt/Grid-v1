@@ -5273,10 +5273,18 @@ class jump_shot:
         delta_x = self.offset_target - xf
 
         if self.counter < 4 and not self.dodging:
-            # King's AimAt owns pitch, yaw, roll and roof orientation from
-            # the first airborne frame. Remove Volt's separate pitch-back
-            # override so it cannot fight the 3D orientation controller.
-            self._king_aim_at(agent)
+            # Party Cannon AerialShot orientation port, matching Volt's
+            # existing Aerial controller: aim at the predicted contact error
+            # and keep the roof aligned to world-up during the jump sequence.
+            # Do not alter the ground approach or the jump-shot target.
+            aim_vector = (
+                delta_x
+                if delta_x.magnitude() > 50
+                else self.shot_vector
+            )
+            local_aim = agent.me.local(aim_vector)
+            local_up = agent.me.local(Vector(z=1))
+            defaultPD(agent, local_aim, up=local_up)
 
         if (
             self.counter < 3
