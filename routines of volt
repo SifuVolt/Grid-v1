@@ -4693,6 +4693,65 @@ class WallShot:
         return adjusted, normal, target_height
 
 
+class king_dodge:
+    """RedUtils Dodge action used by King's JumpShot final directional flip."""
+
+    def __init__(self, direction, jump_time=0.1, will_jump=True):
+        self.direction = direction
+        self.jump_time = jump_time
+        self.will_jump = will_jump
+        self.finished = False
+        self.interruptible = False
+        self.jumping = True
+        self.start_time = -1.0
+        self.input = Vector()
+        self.step = 0
+
+    def run(self, agent: VirxERLU):
+        car = agent.me
+        if self.start_time == -1:
+            self.start_time = agent.time
+            self.jumping = not car.airborne and self.will_jump
+        elapsed = agent.time - self.start_time
+
+        if not car.airborne and elapsed > (
+            (self.jump_time if self.jumping else 0) + 0.1
+        ):
+            self.finished = True
+        elif elapsed < self.jump_time and self.jumping:
+            agent.controller.jump = True
+        elif self.step < 3 and self.jumping:
+            agent.controller.jump = False
+            self.step += 1
+        elif elapsed < (self.jump_time if self.jumping else 0) + 0.6:
+            if self.input.magnitude() == 0:
+                forward = car.forward.flatten().normalize()
+                cross = Vector(forward.y, -forward.x, 0)
+                local_x = -cross.dot(self.direction)
+                local_y = -forward.dot(self.direction)
+                forward_velocity = car.forward.dot(car.velocity)
+                speed_fraction = abs(forward_velocity) / 2300
+                backwards_dodge = (
+                    local_x < 0 if abs(forward_velocity) < 100
+                    else ((local_x >= 0) != (forward_velocity > 0))
+                )
+                if backwards_dodge:
+                    local_x /= (16 / 15) * (1 + 1.5 * speed_fraction)
+                local_y /= 1 + 0.9 * speed_fraction
+                self.input = Vector(local_x, local_y, 0).normalize()
+
+            agent.controller.yaw = self.input.x
+            agent.controller.pitch = self.input.y
+            agent.controller.jump = True
+        else:
+            self.finished = True
+
+        if self.finished:
+            agent.pop()
+            return True
+        return False
+
+
 class jump_shot:
     """
     King/RedUtils JumpShot port for Volt's VirxERLU routine stack.
@@ -6557,7 +6616,7 @@ class jump_shot:
             self.left_ground = self.left_ground or agent.me.airborne
             self.update_timer += dt
 
-            if (
+            if self.interruptible and (
                 time_remaining < time_to_jump - 0.025
                 or (self.left_ground and not agent.me.airborne)
                 or not self._shot_valid(agent, time_remaining)
@@ -6698,9 +6757,8 @@ class jump_shot:
                 else:
                     dodge_direction = shot_flat
 
-                local_dodge = agent.me.local(dodge_direction)
                 self._finish(agent, recover=False)
-                agent.push(flip(local_dodge))
+                agent.push(king_dodge(dodge_direction, 0.1, True))
                 return
 
         self.last_boost_amount = agent.me.boost
