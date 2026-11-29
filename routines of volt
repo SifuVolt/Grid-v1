@@ -5390,13 +5390,13 @@ class jump_shot:
             0, 2 * math.pi
         )
         path_distance = math.sqrt(max(distance * distance - radius * radius, 0)) + radius * angle
-        self._last_drive_geometry = (path_distance, angle, radius)
+        self._last_drive_geometry = (path_distance, angle, radius, current_speed)
         return path_distance
 
     def _drive_eta(self, agent, target, backwards=False, allow_dodges=False):
         car = agent.me
         self._drive_distance(agent, target, backwards)
-        distance, angle, radius = self._last_drive_geometry
+        distance, angle, radius, current_speed = self._last_drive_geometry
         turn_distance = angle * radius
         distance = max(0.0, distance - turn_distance)
         landing_time = self._landing_time(agent)
@@ -5488,7 +5488,7 @@ class jump_shot:
         turn_radius = self._turn_radius(turn_speed)
         turn_time = (
             turn_radius
-            * self._flat_angle(car.forward, target - car.location, car.up)
+            * self._flat_angle(car.forward, target, car.up)
             / max(turn_speed, 0.001)
         )
         radius_limited = self._turn_radius_to_target(car, target) - 100 < turn_radius
@@ -5500,7 +5500,7 @@ class jump_shot:
                 eta_backward + 0.5 < eta_forward
                 and car.forward.dot(car.velocity) < 500
                 and self._flat_angle(
-                    car.forward, target - car.location, car.up
+                    car.forward, target, car.up
                 ) > math.pi * 0.6
             )
         eta = self._drive_eta(agent, target, self.drive_backwards, False)
