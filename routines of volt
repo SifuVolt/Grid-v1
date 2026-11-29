@@ -5536,6 +5536,15 @@ class jump_shot:
         if self.last_boost_amount is None:
             self.last_boost_amount = agent.me.boost
 
+        latest_touch = getattr(agent.ball, "latest_touch", None)
+        if latest_touch is None:
+            latest_touch = getattr(agent, "latest_touch", None)
+        if self.latest_touch_time is None and latest_touch is not None:
+            self.latest_touch_time = getattr(
+                latest_touch, "time",
+                getattr(latest_touch, "time_seconds", None)
+            )
+
         if self.shot_target is None:
             self.shot_target = _relative_goal_aim_point(agent, self.targets)
 
@@ -5660,9 +5669,29 @@ class jump_shot:
                         1 if offset.normalize().dot(agent.me.forward) > 0.5 else 0
                     )
 
+            touch_time = (
+                getattr(latest_touch, "time",
+                        getattr(latest_touch, "time_seconds", None))
+                if latest_touch is not None else None
+            )
+            touch_player = (
+                getattr(latest_touch, "player_index",
+                        getattr(latest_touch, "playerIndex", None))
+                if latest_touch is not None else None
+            )
+            opponent_touched = (
+                self.latest_touch_time is not None
+                and touch_time is not None
+                and touch_time != self.latest_touch_time
+                and touch_player is not None
+                and touch_player != agent.index
+                and agent.ball.location.dist(predicted_car) > 300
+            )
+
             if (
                 time_remaining < -0.1
                 or (time_remaining > 0.4 and not self._shot_valid(agent, time_remaining))
+                or opponent_touched
             ):
                 self._finish(agent, recover=True)
                 return
