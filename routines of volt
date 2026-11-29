@@ -4742,35 +4742,74 @@ class jump_shot:
         self.started = False
 
     @staticmethod
-    def _surface_candidates():
+    def _surface_definitions():
+        """
+        RedUtils Field.DrivableSurfaces, including the corner and goal surfaces.
+        Each entry is (name, location, normal, size_x, size_y, x_axis, y_axis).
+        The ceiling is intentionally excluded, matching NearestSurface().
+        """
+        q = math.sqrt(2) / 2
         return [
-            (Vector(z=1), Vector(z=0), "ground"),
-            (Vector(x=-1), Vector(x=4096), "right_wall"),
-            (Vector(x=1), Vector(x=-4096), "left_wall"),
-            (Vector(y=-1), Vector(y=5120), "far_wall"),
-            (Vector(y=1), Vector(y=-5120), "near_wall"),
+            ("Ground", Vector(), Vector(z=1), 8192, 10240,
+             Vector(x=1), Vector(y=1)),
+            ("Orange Backboard", Vector(0, 5120, 1295), Vector(y=-1),
+             1780, 1310, Vector(x=1), Vector(z=1)),
+            ("Orange Right Backwall", Vector(1986, 5120, 975), Vector(y=-1),
+             2054, 1950, Vector(x=1), Vector(z=1)),
+            ("Orange Left Backwall", Vector(-1986, 5120, 975), Vector(y=-1),
+             2054, 1950, Vector(x=1), Vector(z=1)),
+            ("Blue Backboard", Vector(0, -5120, 1295), Vector(y=1),
+             1780, 1310, Vector(x=1), Vector(z=1)),
+            ("Blue Right Backwall", Vector(-1986, -5120, 975), Vector(y=1),
+             2054, 1950, Vector(x=1), Vector(z=1)),
+            ("Blue Left Backwall", Vector(1986, -5120, 975), Vector(y=1),
+             2054, 1950, Vector(x=1), Vector(z=1)),
+            ("Right Orange Sidewall", Vector(4096, 0, 975), Vector(x=-1),
+             1950, 10240, Vector(z=1), Vector(y=1)),
+            ("Right Blue Sidewall", Vector(-4096, 0, 975), Vector(x=1),
+             1950, 10240, Vector(z=1), Vector(y=1)),
+            ("Right Orange Corner", Vector(3520, 4544, 975),
+             Vector(-q, -q, 0), 1629, 1950, Vector(-q, q, 0), Vector(z=1)),
+            ("Left Orange Corner", Vector(-3520, 4544, 975),
+             Vector(q, -q, 0), 1629, 1950, Vector(q, q, 0), Vector(z=1)),
+            ("Right Blue Corner", Vector(-3520, -4544, 975),
+             Vector(q, q, 0), 1629, 1950, Vector(q, -q, 0), Vector(z=1)),
+            ("Left Blue Corner", Vector(3520, -4544, 975),
+             Vector(-q, q, 0), 1629, 1950, Vector(-q, -q, 0), Vector(z=1)),
+            ("Orange Goal Ground", Vector(0, 5545, 0), Vector(z=1),
+             1780, 850, Vector(x=1), Vector(y=1)),
+            ("Blue Goal Ground", Vector(0, -5545, 0), Vector(z=1),
+             1780, 850, Vector(x=1), Vector(y=1)),
         ]
 
-    @staticmethod
-    def _surface_projection(point, normal, plane_point, name):
-        distance = (point - plane_point).dot(normal)
-        projected = point - normal * distance
-        if name == "ground":
-            projected.x = cap(projected.x, -4096, 4096)
-            projected.y = cap(projected.y, -5120, 5120)
-            projected.z = 0
-        elif "wall" in name:
-            projected.z = cap(projected.z, 0, 2044)
-            if name in ("right_wall", "left_wall"):
-                projected.y = cap(projected.y, -5120, 5120)
-            else:
-                projected.x = cap(projected.x, -4096, 4096)
-        return projected, abs(distance)
+    @classmethod
+    def _surface_candidates(cls):
+        return [
+            (normal, location, name)
+            for name, location, normal, sx, sy, x_axis, y_axis
+            in cls._surface_definitions()
+        ]
 
     @classmethod
-    def _nearest_surface(cls, point):
+    def _surface_projection(cls, point, normal, plane_point, name):
+        # Surface.Limit(): clamp the two in-plane coordinates to the finite
+        # rectangular surface, rather than projecting onto an infinite plane.
+        definition = next(
+            item for item in cls._surface_definitions() if item[0] == name
+        )
+        _, location, surface_normal, sx, sy, x_axis, y_axis = definition
+        relative = point - location
+        x = cap(x_axis.dot(relative), -sx / 2, sx / 2)
+        y = cap(y_axis.dot(relative), -sy / 2, sy / 2)
+        projected = location + x_axis * x + y_axis * y
+        return projected, abs(relative.dot(surface_normal))
+
+    @classmethod
+    def _nearest_surface(cls, point, excluded_name=None):
         best = None
         for normal, plane_point, name in cls._surface_candidates():
+            if name == excluded_name:
+                continue
             projected, distance = cls._surface_projection(
                 point, normal, plane_point, name
             )
@@ -4780,42 +4819,30 @@ class jump_shot:
 
     @classmethod
     def _best_jumping_surface(cls, car_location, target_location):
-        car_normal, _, _, _ = cls._nearest_surface(car_location)
-        car_plane_point = next(
-            plane for normal, plane, name in cls._surface_candidates()
-            if normal.dot(car_normal) > 0.999
+        car_normal, car_projection, _, car_name = cls._nearest_surface(
+            car_location
         )
-        car_surface_target, car_surface_distance = cls._surface_projection(
-            target_location,
-            car_normal,
-            car_plane_point,
-            next(
-                name for normal, plane, name in cls._surface_candidates()
-                if normal.dot(car_normal) > 0.999
-            )
+        car_target, car_distance = cls._surface_projection(
+            target_location, car_normal, car_projection, car_name
         )
-        if car_surface_distance < 300:
-            return car_normal, car_surface_target
-        target_normal, target_surface_target, _, _ = cls._nearest_surface(
+        if car_distance < 300:
+            return car_normal, car_target
+        target_normal, target_projection, _, target_name = cls._nearest_surface(
             target_location
         )
-        return target_normal, target_surface_target
+        return target_normal, target_projection
 
     @classmethod
     def _on_seam(cls, point, radius):
-        candidates = []
-        for normal, plane, name in cls._surface_candidates():
-            projected, distance = cls._surface_projection(
-                point, normal, plane, name
-            )
-            candidates.append((distance, projected, normal))
-        candidates.sort(key=lambda item: item[0])
-        if len(candidates) < 2:
-            return False
-        first, second = candidates[0], candidates[1]
+        first_normal, first_projection, _, first_name = cls._nearest_surface(
+            point
+        )
+        second_normal, second_projection, _, _ = cls._nearest_surface(
+            point, excluded_name=first_name
+        )
         return (
-            first[1].dist(second[1]) < radius
-            and first[2].dot(second[2]) < 0.95
+            first_projection.dist(second_projection) < radius
+            and first_normal.dot(second_normal) < 0.95
         )
 
     @staticmethod
