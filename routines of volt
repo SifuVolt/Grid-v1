@@ -5284,10 +5284,6 @@ class jump_shot:
         )
 
         delta_x = self.offset_target - xf
-        if delta_x.magnitude() > 50:
-            local_aim = agent.me.local(delta_x)
-        else:
-            local_aim = agent.me.local(self.shot_vector.flatten())
 
         if self.counter < 3 and not self.dodging:
             # King's AimAt owns pitch, yaw, roll and roof orientation from
