@@ -5855,6 +5855,15 @@ class _PCJumpShotDodgeRoutine:
                 agent.push(recovery())
 
 
+def _pc_target_team(agent, targets):
+    if targets is not None and len(targets) > 0:
+        first = targets[0]
+        target_y = first.y if hasattr(first, "y") else first[1]
+        if target_y != 0:
+            return 1 if target_y > 0 else 0
+    return 1 - agent.team
+
+
 class jump_shot:
     """RedUtils/Party Cannon JumpShot port. Shot geometry, Arrive and Dodge follow source."""
 
@@ -5903,6 +5912,25 @@ class jump_shot:
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
         self._contact_aim = Aerial(intercept_time, targets, fast_aerial=False)
+
+    @staticmethod
+    def default_shot_target(agent, ball_location, ball_velocity, time_remaining, targets=None):
+        """RedUtils DefaultShotCheck's initial car velocity and Target.Clamp calculation."""
+        if time_remaining <= 0:
+            return None
+        car_final_velocity = (
+            (ball_location - agent.me.location) / time_remaining
+        )
+        car_final_velocity = _pc_unit(car_final_velocity) * _pc_cap(
+            car_final_velocity.magnitude(), 0, _PC_MAX_SPEED
+        )
+        ball_after_velocity = (
+            car_final_velocity
+            + _pc_flat(ball_velocity, _pc_unit(car_final_velocity)) * 0.8
+        )
+        return _PCTarget(_pc_target_team(agent, targets)).clamp(
+            ball_location, ball_after_velocity, agent.gravity
+        )
 
     def update(self, shot):
         self.intercept_time = float(shot.intercept_time)
@@ -5988,18 +6016,37 @@ class jump_shot:
         time_remaining = self.intercept_time - agent.time
         if time_remaining <= 0:
             return False
-        state = self._prediction_state(agent, self.intercept_time)
-        if state is None:
-            return False
+        if self.slice_location is None or self.slice_velocity is None:
+            state = self._prediction_state(agent, self.intercept_time)
+            if state is None:
+                return False
+            self.slice_location = state[0].copy()
+            self.slice_velocity = state[1].copy()
 
-        slice_location, slice_velocity = state
-        self.slice_location = slice_location.copy()
-        self.slice_velocity = slice_velocity.copy()
+        # The selected BallSlice is immutable during this action. ShotValid
+        # compares it with the live prediction; target refreshes reuse this slice.
+        slice_location = self.slice_location.copy()
+        slice_velocity = self.slice_velocity.copy()
         self.ball_location = slice_location.copy()
         self.ball_velocity = slice_velocity.copy()
 
         if self._target is None:
-            self._target = _PCTarget(1 - agent.team)
+            self._target = _PCTarget(_pc_target_team(agent, self.targets))
+
+        if self.shot_target is None:
+            initial_car_velocity = (
+                (slice_location - agent.me.location) / time_remaining
+            )
+            initial_car_velocity = _pc_unit(initial_car_velocity) * _pc_cap(
+                initial_car_velocity.magnitude(), 0, _PC_MAX_SPEED
+            )
+            initial_ball_velocity = (
+                initial_car_velocity
+                + _pc_flat(slice_velocity, _pc_unit(initial_car_velocity)) * 0.8
+            )
+            self.shot_target = self._target.clamp(
+                slice_location, initial_ball_velocity, agent.gravity
+            )
 
         base_location = slice_location if init else self.target_location
         approach_direction = (
@@ -6015,7 +6062,7 @@ class jump_shot:
         )
 
         ball_after_velocity = (car_final_velocity * 6 + slice_velocity) / 7
-        shot_target = self._target.clamp(slice_location, ball_after_velocity, agent.gravity)
+        shot_target = self.shot_target
         direction_to_score = _pc_flat_norm(shot_target - slice_location)
         velocity_difference = (car_final_velocity - slice_velocity).magnitude()
         score_speed = _pc_cap(
