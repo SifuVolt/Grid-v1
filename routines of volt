@@ -4785,7 +4785,9 @@ class WallShot:
         if surface_name == "corner":
             return None
         target = ball - shot_direction * 165
-        _, _, target_surface = cls._king_wall_surface(target)
+        target_surface_name, target_surface_normal, target_surface = cls._king_wall_surface(target)
+        if target_surface_normal.dot(normal) < 0.75:
+            return None
         target_height = (target - target_surface).dot(normal)
         shot_angle = math.asin(cap(shot_direction.dot(normal), -1, 1))
         jump_time_for_angle = cls._king_time_to_jump(
@@ -4823,7 +4825,9 @@ class WallShot:
                 + normal * math.sin(angle + 0.25)
             ).normalize()
             target = ball - shot_direction * 165
-            _, _, target_surface = cls._king_wall_surface(target)
+            target_surface_name, target_surface_normal, target_surface = cls._king_wall_surface(target)
+            if target_surface_normal.dot(normal) < 0.75:
+                return None
             target_height = (target - target_surface).dot(normal)
 
         jump_time = cls._king_time_to_jump(
@@ -5067,6 +5071,7 @@ class jump_shot:
             ball_is_airborne
             and ball_is_above_car
             and not self.quick_shot
+            and self.wall_dodge_direction is None
         )
 
         if hold_s:
