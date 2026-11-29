@@ -372,24 +372,30 @@ class wall_approach:
             min(deviation / 5120.0, 1.0) * math.pi / 4.0
         )
         shot_target = Vector(goal.x, goal.y, target_height)
-        shot_direction = (shot_target - ball).normalize()
-        if shot_direction.magnitude() < 0.001:
+        wall_plan = WallShot.king_wall_plan(
+            agent, ball, ball_velocity, T, shot_target,
+            double_jump=self.selected_mode == "double"
+        )
+        if wall_plan is None:
             agent.pop()
             agent.shooting = False
+            print("[KING WALL SHOT] Abort: no valid wall surface plan", flush=True)
             return
-
-        contact_offset = (
-            92.75 if self.selected_mode in {"double", "aerial"}
-            else 134.85
+        expected_normal = (
+            Vector(-wall_side, 0, 0)
+            if axis == "x" else Vector(0, -wall_side, 0)
         )
-        target_og_pos = ball - shot_direction * contact_offset
-        jump_index = 1 if self.selected_mode == "double" else 0
-        jump_time, _ = self._jump_time_wall(
-            min(4096.0 - abs(target_og_pos.x),
-                5120.0 - abs(target_og_pos.y)),
-            jump_index
-        )
-        target_og_pos += Vector(z=325.0 * jump_time * jump_time)
+        if wall_plan["surface_normal"].dot(expected_normal) < 0.75:
+            agent.pop()
+            agent.shooting = False
+            print(
+                f"[KING WALL SHOT] Abort: surface mismatch {wall_plan['surface_name']}",
+                flush=True
+            )
+            return
+        shot_direction = wall_plan["shot_direction"]
+        target_og_pos = wall_plan["target_location"]
+        jump_time = wall_plan["jump_time"]
 
         # Noob Black unfolds the floor-to-wall and wall-to-corner geometry
         # before measuring distance. This is the key part of its wall-shot
@@ -482,6 +488,10 @@ class wall_approach:
                 next_routine = jump_shot(
                     self.intercept_time, self.targets
                 )
+                next_routine.wall_plan_enabled = True
+                next_routine.wall_plan_mode = self.selected_mode
+                next_routine.approach_stage = 1
+                next_routine.approach_initialized = True
             agent.push(next_routine)
             print(
                 f"[NOOB WALL SHOT] Handoff mode={self.selected_mode} "
@@ -490,9 +500,6 @@ class wall_approach:
                 flush=True
             )
             return
-
-        if not car.airborne and T <= jump_time and local_angle <= math.pi / 2:
-            agent.controller.jump = True
 
         if car.airborne:
             # Track the ball from the car's nose while the wall shot is
@@ -4641,6 +4648,199 @@ class WallShot:
     """
 
     @staticmethod
+    def _king_wall_surface(point):
+        root_half = math.sqrt(0.5)
+        candidates = []
+        for wall_side in (-1, 1):
+            normal = Vector(-wall_side, 0, 0)
+            projected = Vector(
+                wall_side * 4096,
+                cap(point.y, -5120, 5120),
+                cap(point.z, 0, 1950)
+            )
+            candidates.append((point.dist(projected), "side_wall", normal, projected))
+        for wall_side in (-1, 1):
+            normal = Vector(0, -wall_side, 0)
+            if abs(point.x) <= 890 and point.z >= 640:
+                projected = Vector(
+                    cap(point.x, -890, 890), wall_side * 5120,
+                    cap(point.z, 640, 1950)
+                )
+                candidates.append((point.dist(projected), "backboard", normal, projected))
+            else:
+                for x_side in (-1, 1):
+                    centre_x = x_side * 1986
+                    projected = Vector(
+                        cap(point.x, centre_x - 1027, centre_x + 1027),
+                        wall_side * 5120,
+                        cap(point.z, 0, 1950)
+                    )
+                    candidates.append((point.dist(projected), "back_wall", normal, projected))
+        # RedUtils' finite diagonal corner planes. The current wall-drive
+        # unfolding route cannot traverse a corner, so these are rejected.
+        corner_data = [
+            (1, 1, Vector(-root_half, -root_half, 0), Vector(-root_half, root_half, 0)),
+            (-1, 1, Vector(root_half, -root_half, 0), Vector(root_half, root_half, 0)),
+            (-1, -1, Vector(root_half, root_half, 0), Vector(root_half, -root_half, 0)),
+            (1, -1, Vector(-root_half, root_half, 0), Vector(-root_half, -root_half, 0))
+        ]
+        for xs, ys, normal, tangent in corner_data:
+            centre = Vector(xs * 3520, ys * 4544, 975)
+            relative = point - centre
+            projected = (
+                centre
+                + tangent * cap(tangent.dot(relative), -814.5, 814.5)
+                + Vector(0, 0, cap(relative.z, -975, 975))
+            )
+            candidates.append((point.dist(projected), "corner", normal, projected))
+        best = min(candidates, key=lambda item: item[0])
+        return best[1], best[2], best[3]
+
+    @staticmethod
+    def _king_shot_power(value):
+        value = cap(value, 0, 4600)
+        if value <= 500:
+            return 0.65
+        if value <= 2300:
+            return 0.65 + (0.55 - 0.65) * ((value - 500) / 1800)
+        return 0.55 + (0.3 - 0.55) * ((value - 2300) / 4600)
+
+    @staticmethod
+    def _king_time_to_jump(normal, height, gravity_world, double_jump=False):
+        gravity = normal.dot(gravity_world)
+        if abs(gravity) < 0.001:
+            gravity = -0.001
+        duration = 0.2
+        jump_velocity = 291.667
+        jump_acceleration = 1458.333
+        sticky_acceleration = 325.0
+        base_height = (
+            jump_velocity * duration
+            + jump_acceleration * duration * duration / 2
+            - sticky_acceleration * 0.05 * (duration - 0.025)
+            + gravity * duration * duration / 2
+        )
+        multiplier = 2 if double_jump else 1
+        velocity_after_jump = (
+            jump_velocity * multiplier - 16.25
+            + (gravity + jump_acceleration) * duration
+        )
+        final_velocity = math.sqrt(max(
+            velocity_after_jump * velocity_after_jump
+            + 2 * gravity * (height - base_height), 0
+        ))
+        if height < base_height:
+            low_velocity = math.sqrt(max(
+                (jump_velocity - 16.25) ** 2
+                + 2 * (gravity + jump_acceleration) * height, 0
+            ))
+            return (low_velocity - jump_velocity + 16.25) / (
+                gravity + jump_acceleration
+            )
+        return duration + (final_velocity - velocity_after_jump) / gravity
+
+    @staticmethod
+    def _king_predict_rotation(acceleration, time):
+        maximum = 5.5
+        if acceleration * time > maximum:
+            ramp = maximum / acceleration
+            return acceleration * 0.5 * ramp * ramp + maximum * (time - ramp)
+        return acceleration * 0.5 * time * time
+
+    @classmethod
+    def king_wall_plan(
+        cls, agent, ball, ball_velocity, time_remaining, shot_target,
+        double_jump=False
+    ):
+        """King/RedUtils JumpShot.SetTargetLocation for wall contacts."""
+        if time_remaining <= 0.05:
+            return None
+        car_to_ball = (ball - agent.me.location).flatten()
+        if car_to_ball.magnitude() < 1:
+            return None
+        car_final_velocity = (
+            (ball - agent.me.location) / time_remaining
+            + car_to_ball.normalize() * 500
+        ).cap(0, 2300)
+        velocity_for_power = (car_final_velocity * 6 + ball_velocity) / 7
+        goal_direction = (shot_target - ball).flatten().normalize()
+        velocity_difference = (car_final_velocity - ball_velocity).magnitude()
+        scoring_speed = cap(
+            velocity_difference * cls._king_shot_power(velocity_difference)
+            + velocity_for_power.dot(goal_direction), 500, 6000
+        )
+        time_to_score = ball.flatten().dist(shot_target.flatten()) / scoring_speed
+        predicted_ball_velocity = (car_final_velocity + ball_velocity * 2) / 3
+        predicted_after_hit = (
+            ball + predicted_ball_velocity * time_to_score
+            + agent.gravity * (0.5 * time_to_score * time_to_score)
+        )
+        shot_direction = (shot_target - predicted_after_hit).normalize()
+
+        surface_name, normal, ball_surface = cls._king_wall_surface(ball)
+        if surface_name == "corner":
+            return None
+        target = ball - shot_direction * 165
+        _, _, target_surface = cls._king_wall_surface(target)
+        target_height = (target - target_surface).dot(normal)
+        shot_angle = math.asin(cap(shot_direction.dot(normal), -1, 1))
+        jump_time_for_angle = cls._king_time_to_jump(
+            normal, max(target_height, 50) - 17, agent.gravity, double_jump
+        )
+        dodge_angle = min(
+            shot_angle + 0.25,
+            math.pi * 0.4,
+            max(cls._king_predict_rotation(12.46, jump_time_for_angle) + 0.2, 0.6)
+        )
+        flat_direction = shot_direction - normal * shot_direction.dot(normal)
+        if flat_direction.magnitude() < 0.001:
+            return None
+        flat_direction = flat_direction.normalize()
+        shot_direction = (
+            flat_direction * math.cos(dodge_angle - 0.25)
+            + normal * math.sin(dodge_angle - 0.25)
+        ).normalize()
+        dodge_direction = (
+            flat_direction * math.cos(dodge_angle)
+            + normal * math.sin(dodge_angle)
+        ).normalize()
+
+        target = ball - shot_direction * 165
+        _, _, target_surface = cls._king_wall_surface(target)
+        ball_height = (ball - ball_surface).dot(normal)
+        target_height = (target - target_surface).dot(normal)
+        if target_height < 40:
+            angle = math.asin(cap((ball_height - 40) / 165, -1, 1))
+            shot_direction = (
+                flat_direction * math.cos(angle) + normal * math.sin(angle)
+            ).normalize()
+            dodge_direction = (
+                flat_direction * math.cos(angle + 0.25)
+                + normal * math.sin(angle + 0.25)
+            ).normalize()
+            target = ball - shot_direction * 165
+            _, _, target_surface = cls._king_wall_surface(target)
+            target_height = (target - target_surface).dot(normal)
+
+        jump_time = cls._king_time_to_jump(
+            normal, max(target_height, 40) - 17, agent.gravity, double_jump
+        )
+        if normal.dot(Vector(z=1)) < 0.95:
+            target = target.flatten() + Vector(
+                z=ball.z + cap(target.z - ball.z, -120, 120)
+            )
+            target -= agent.gravity * (0.5 * jump_time * jump_time)
+
+        return {
+            "surface_name": surface_name,
+            "surface_normal": normal,
+            "shot_direction": shot_direction,
+            "dodge_direction": dodge_direction,
+            "target_location": target,
+            "jump_time": jump_time
+        }
+
+    @staticmethod
     def nearest_wall(point):
         candidates = [
             (abs(4096 - point.x), "x", 4096.0, Vector(-1, 0, 0)),
@@ -4742,6 +4942,13 @@ class jump_shot:
         self.patience_applied = False
         self.wall_shot_active = False
         self.wall_shot_normal = None
+        self.wall_plan_enabled = False
+        self.wall_plan_mode = "single"
+        self.wall_plan = None
+        self.wall_dodge_direction = None
+        self.approach_stage = 0
+        self.approach_initialized = False
+        self.approach_side = 0
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
 
@@ -4817,7 +5024,37 @@ class jump_shot:
                 self.ball_location - agent.me.location
             ).flatten()
 
-        defaultPD(agent, local_shot_direction.flatten())
+        if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
+            dodge_direction = self.wall_dodge_direction.normalize()
+            roof_direction = dodge_direction.cross(
+                dodge_direction.cross(-self.wall_shot_normal)
+            ).normalize()
+            local_target = agent.me.local(dodge_direction)
+            local_up = agent.me.local(roof_direction)
+            target_angles = (
+                math.atan2(local_target.z, local_target.x),
+                math.atan2(local_target.y, local_target.x),
+                math.atan2(local_up.y, local_up.z)
+            )
+            angular_velocity = agent.me.angular_velocity
+            agent.controller.steer = cap(
+                (35 * (target_angles[1] - angular_velocity.z * 0.01)) ** 3 / 10,
+                -1, 1
+            )
+            agent.controller.pitch = cap(
+                (35 * (target_angles[0] + angular_velocity.y * 0.2)) ** 3 / 10,
+                -1, 1
+            )
+            agent.controller.yaw = cap(
+                (35 * (target_angles[1] - angular_velocity.z * 0.15)) ** 3 / 10,
+                -1, 1
+            )
+            agent.controller.roll = cap(
+                (35 * (target_angles[2] + angular_velocity.x * 0.25)) ** 3 / 10,
+                -1, 1
+            )
+        else:
+            defaultPD(agent, local_shot_direction.flatten())
 
         ball_is_airborne = self.ball_location.z > 130
         ball_is_above_car = self.ball_location.z > agent.me.location.z + 65
@@ -4932,44 +5169,54 @@ class jump_shot:
                 agent.gravity.z
             )
 
-        # Party Cannon shot direction: blend the direct goal-centre vector
-        # with the predicted post-impact scoring direction, then apply the
-        # jump-specific wall correction.
-        goal_shot_direction = (
-            goal_aim - self.ball_location
-        ).flatten().normalize()
-        predicted_shot_direction = (
-            self._contact_aim._party_cannon_shot_direction(
-                agent,
-                self.ball_location,
-                self.ball_velocity,
-                T
+        wall_plan = self.wall_plan
+        if self.wall_plan_enabled and not self.jumping:
+            wall_plan = WallShot.king_wall_plan(
+                agent, self.ball_location, self.ball_velocity, T, goal_aim,
+                double_jump=self.wall_plan_mode == "double"
             )
-        ).flatten().normalize()
+            if wall_plan is None:
+                self.wall_plan_enabled = False
+                self.wall_plan = None
+            else:
+                self.wall_plan = wall_plan
 
-        if (
-            goal_shot_direction.magnitude() > 0.001
-            and predicted_shot_direction.magnitude() > 0.001
-        ):
-            self.shot_vector = (
-                goal_shot_direction * 0.65
-                + predicted_shot_direction * 0.35
-            ).normalize()
+        if wall_plan is not None and self.wall_plan_enabled:
+            self.shot_vector = wall_plan["shot_direction"]
+            self.offset_target = wall_plan["target_location"]
+            self.wall_shot_active = True
+            self.wall_shot_normal = wall_plan["surface_normal"]
+            self.wall_dodge_direction = wall_plan["dodge_direction"]
+            self.needed_jump_time = wall_plan["jump_time"]
         else:
-            self.shot_vector = goal_shot_direction
+            goal_shot_direction = (
+                goal_aim - self.ball_location
+            ).flatten().normalize()
+            predicted_shot_direction = (
+                self._contact_aim._party_cannon_shot_direction(
+                    agent, self.ball_location, self.ball_velocity, T
+                )
+            ).flatten().normalize()
+            if (
+                goal_shot_direction.magnitude() > 0.001
+                and predicted_shot_direction.magnitude() > 0.001
+            ):
+                self.shot_vector = (
+                    goal_shot_direction * 0.65
+                    + predicted_shot_direction * 0.35
+                ).normalize()
+            else:
+                self.shot_vector = goal_shot_direction
+            self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
+                self.ball_location, self.shot_vector
+            )
+            self.wall_shot_active = wall_normal is not None
+            self.wall_shot_normal = wall_normal
+            self.wall_dodge_direction = None
+            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
+                agent, self.ball_location, self.shot_vector
+            )
 
-        self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
-            self.ball_location, self.shot_vector
-        )
-        self.wall_shot_active = wall_normal is not None
-        self.wall_shot_normal = wall_normal
-
-        # Use the actual hitbox length and rotated local hitbox offset.
-        # The car reference point is placed behind the ball so the front of
-        # the hitbox reaches the 92.75-unit ball contact surface.
-        self.offset_target = self._contact_aim._party_cannon_hitbox_target(
-            agent, self.ball_location, self.shot_vector
-        )
         self.contact_approach_target = self.offset_target.copy()
         self.contact_point = self.ball_location - self.shot_vector * 92.75
 
@@ -4990,14 +5237,52 @@ class jump_shot:
             # geometry and every launch/reachability check remain tied to
             # final_target, not the temporary flank waypoint.
             drive_target = final_target
-            if t_j > 0 and self.targets is not None:
-                drive_target = _shot_approach_target(
-                    agent,
-                    self.ball_location,
-                    final_target,
-                    self.shot_vector,
-                    t_j
-                )
+            approach_ready = True
+            if (
+                t_j > 0.35
+                and self.targets is not None
+                and not self.wall_shot_active
+            ):
+                if not self.approach_initialized:
+                    car_to_ball = (
+                        self.ball_location - agent.me.location
+                    ).flatten().normalize()
+                    shot_forward = self.shot_vector.flatten().normalize()
+                    alignment = (
+                        car_to_ball.dot(shot_forward)
+                        if car_to_ball.magnitude() > 0.001
+                        and shot_forward.magnitude() > 0.001 else 1.0
+                    )
+                    if alignment < 0.88:
+                        lateral = shot_forward.cross(Vector(z=1)).flatten()
+                        if lateral.magnitude() > 0.001:
+                            lateral = lateral.normalize()
+                            self.approach_side = sign(
+                                (agent.me.location - self.ball_location).dot(lateral)
+                            ) or 1
+                            self.approach_stage = 0
+                    else:
+                        self.approach_stage = 1
+                    self.approach_initialized = True
+
+                if self.approach_stage == 0:
+                    drive_target = _shot_approach_target(
+                        agent, self.ball_location, final_target,
+                        self.shot_vector, t_j, self.approach_side
+                    )
+                    if agent.me.location.flat_dist(drive_target) <= 220:
+                        self.approach_stage = 1
+                        drive_target = final_target
+                        print(
+                            "[JUMP APPROACH] flank reached; committing to jump-shot contact",
+                            flush=True
+                        )
+                    else:
+                        approach_ready = False
+            else:
+                self.approach_stage = 1
+                self.approach_initialized = True
+
             drive_target = cap_in_field(agent, drive_target)
             local_final_target = agent.me.local_location(drive_target)
             angle_to_target = abs(
@@ -5058,14 +5343,17 @@ class jump_shot:
 
             # Keep the existing VirxERLU CLib jump-shot viability check as
             # the Python-side equivalent of Rust's runtime reachability gate.
-            runtime_reachable = virxrlcu.jump_shot_is_viable(
-                T,
-                agent.boost_accel,
-                tuple(agent.gravity),
-                agent.me.get_raw(agent),
-                self.offset_target.z,
-                tuple((final_target - agent.me.location).normalize()),
-                distance_remaining
+            runtime_reachable = (
+                wall_plan is not None
+                or virxrlcu.jump_shot_is_viable(
+                    T,
+                    agent.boost_accel,
+                    tuple(agent.gravity),
+                    agent.me.get_raw(agent),
+                    self.offset_target.z,
+                    tuple((final_target - agent.me.location).normalize()),
+                    distance_remaining
+                )
             )
 
             close_enough = (
@@ -5080,7 +5368,8 @@ class jump_shot:
                 and local_offset_target.x > 0
             )
             normal_ready = (
-                (close_enough or aligned)
+                approach_ready
+                and (close_enough or aligned)
                 and T <= self.needed_jump_time * 1.08
             )
 
@@ -5227,11 +5516,24 @@ class jump_shot:
             )
 
         if self.counter == 3:
-            shot_alignment = (
-                agent.me.forward.flatten().normalize().dot(
-                    self.shot_vector.flatten().normalize()
+            if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
+                shot_tangent = (
+                    self.shot_vector
+                    - self.wall_shot_normal
+                    * self.shot_vector.dot(self.wall_shot_normal)
+                ).normalize()
+                forward_tangent = (
+                    agent.me.forward
+                    - self.wall_shot_normal
+                    * agent.me.forward.dot(self.wall_shot_normal)
+                ).normalize()
+                shot_alignment = forward_tangent.dot(shot_tangent)
+            else:
+                shot_alignment = (
+                    agent.me.forward.flatten().normalize().dot(
+                        self.shot_vector.flatten().normalize()
+                    )
                 )
-            )
             close_contact = contact_distance < contact_limit
             aligned_contact = (
                 contact_distance < contact_limit + 65
@@ -5243,12 +5545,21 @@ class jump_shot:
                 (close_contact or aligned_contact)
                 and dodge_window_open
                 and local_target.x > 0
+                and (self.wall_dodge_direction is None or T <= 0.05)
             ):
-                dodge_direction = (
-                    local_ball.normalize()
-                    if local_ball.magnitude() > 1
-                    else Vector(x=1)
-                )
+                if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
+                    wall_tangent = (
+                        self.shot_vector
+                        - self.wall_shot_normal
+                        * self.shot_vector.dot(self.wall_shot_normal)
+                    ).normalize()
+                    dodge_direction = agent.me.local(wall_tangent)
+                else:
+                    dodge_direction = (
+                        local_ball.normalize()
+                        if local_ball.magnitude() > 1
+                        else Vector(x=1)
+                    )
                 self.dodge_direction = dodge_direction
                 self.counter = 4
                 agent.last_flip_time = agent.time
@@ -5290,7 +5601,13 @@ class jump_shot:
             return
 
         if self.counter < 3:
-            if (
+            if self.wall_dodge_direction is not None:
+                if T > 0.075 or jump_elapsed < 0.05:
+                    agent.controller.jump = True
+                else:
+                    agent.controller.jump = False
+                    self.counter += 1
+            elif (
                 jump_elapsed <= jump_max_duration
                 and (
                     jump_elapsed <= 0.10
