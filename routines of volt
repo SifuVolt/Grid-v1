@@ -5445,13 +5445,6 @@ class jump_shot:
         return time
 
     def _landing_position(self, agent):
-        time = self._landing_time(agent)
-        car = agent.me
-        return (
-            car.location + car.velocity * time
-            + agent.gravity * (0.5 * time * time)
-        )
-    def _landing_position(self, agent):
         t = self._landing_time(agent)
         car = agent.me
         return car.location + car.velocity * t + agent.gravity * (0.5 * t * t)
