@@ -5195,25 +5195,283 @@ class jump_shot:
             and reachable
         )
 
+    @staticmethod
+    def _flat_angle(first, second, normal):
+        a = first - normal * first.dot(normal)
+        b = second - normal * second.dot(normal)
+        if a.magnitude() < 0.001 or b.magnitude() < 0.001:
+            return 0.0
+        a = a.normalize()
+        b = b.normalize()
+        return math.acos(cap(a.dot(b), -1.0, 1.0))
+
+    @staticmethod
+    def _flat_angle_signed(first, second, normal):
+        a = first - normal * first.dot(normal)
+        b = second - normal * second.dot(normal)
+        if a.magnitude() < 0.001 or b.magnitude() < 0.001:
+            return 0.0
+        a = a.normalize()
+        b = b.normalize()
+        angle = math.atan2(normal.dot(a.cross(b)), a.dot(b))
+        return angle if angle >= 0 else angle + 2 * math.pi
+
+    @staticmethod
+    def _turn_radius(speed):
+        speed = cap(speed, 0.01, 2300.0)
+        if speed <= 500:
+            return 145 + (251 - 145) * speed / 500
+        if speed <= 1000:
+            return 251 + (425 - 251) * (speed - 500) / 500
+        if speed <= 1500:
+            return 425 + (727 - 425) * (speed - 1000) / 500
+        if speed <= 1750:
+            return 727 + (909 - 727) * (speed - 1500) / 250
+        return 909 + (1136 - 909) * (speed - 1750) / 550
+
+    @staticmethod
+    def _speed_from_turn_radius(radius):
+        radius = cap(radius, 145, 1136)
+        if radius <= 251:
+            return (radius - 145) / 106 * 500
+        if radius <= 425:
+            return 500 + (radius - 251) / 174 * 500
+        if radius <= 727:
+            return 1000 + (radius - 425) / 302 * 500
+        if radius <= 909:
+            return 1500 + (radius - 727) / 182 * 250
+        return 1750 + (radius - 909) / 227 * 550
+
+    @staticmethod
+    def _speed_after_turn(current_speed, angle, modifier=1.0):
+        turn = math.exp(angle * 0.49 * modifier) * angle * 0.49 * modifier
+        if current_speed > 1234:
+            turn *= 0.2
+        return cap((1234 * turn + current_speed) / (turn + 1), 0, 2300)
+
+    @classmethod
+    def _surface_distance(cls, first, second):
+        start_normal, start_projection, _, start_name = cls._nearest_surface(first)
+        end_normal, end_projection, _, end_name = cls._nearest_surface(second)
+        middle = (start_projection + end_projection) * 0.5
+        middle_normal, middle_projection, _, middle_name = cls._nearest_surface(middle)
+        start_def = next(x for x in cls._surface_definitions() if x[0] == start_name)
+        middle_def = next(x for x in cls._surface_definitions() if x[0] == middle_name)
+        end_def = next(x for x in cls._surface_definitions() if x[0] == end_name)
+        start_to_middle, _ = cls._surface_projection(
+            middle_projection, start_def[2], start_def[1], start_name
+        )
+        middle_to_end, _ = cls._surface_projection(
+            end_projection, middle_def[2], middle_def[1], middle_name
+        )
+        return (
+            start_projection.dist(start_to_middle)
+            + start_to_middle.dist(middle_to_end)
+            + middle_to_end.dist(end_projection)
+        )
+
+    @staticmethod
+    def _inside_field(point, radius):
+        x, y, z = abs(point.x), abs(point.y), abs(point.z)
+        if x > 4096 - radius:
+            return False
+        if y > 5120 + 850 - radius:
+            return False
+        if (x > 1780 / 2 - radius or z > 640 - radius) and y > 5120 - radius:
+            return False
+        return x + y <= 8064 - radius
+
+    def _landing_time(self, agent):
+        car = agent.me
+        if not car.airborne:
+            return 0.0
+        gravity = agent.gravity.z
+        a = gravity / 2
+        if abs(a) < 0.001:
+            return 0.0
+        discriminant = car.velocity.z * car.velocity.z - 4 * a * (car.location.z - 15)
+        ground_time = -1.0
+        if discriminant >= 0:
+            ground_time = (-car.velocity.z - math.sqrt(discriminant)) / (2 * a)
+        ceiling_c = car.location.z + 15 - 1950
+        ceiling_discriminant = car.velocity.z * car.velocity.z - 4 * a * ceiling_c
+        ceiling_time = -1.0
+        if ceiling_discriminant >= 0:
+            ceiling_time = (-car.velocity.z - math.sqrt(ceiling_discriminant)) / (2 * a)
+        landing_time = ground_time if ceiling_time < 0 else ceiling_time
+        if landing_time < 0:
+            return 0.0
+        landing_pos = (
+            car.location + car.velocity * landing_time
+            + agent.gravity * (0.5 * landing_time * landing_time)
+        )
+        if not self._inside_field(landing_pos, 150):
+            normal, projected, _, name = self._nearest_surface(car.location)
+            surface = next(x for x in self._surface_definitions() if x[0] == name)
+            denominator = car.velocity.dot(-normal)
+            if abs(denominator) > 0.001:
+                landing_time = max(
+                    0.0,
+                    (car.location - projected).dot(normal) / denominator
+                )
+        return landing_time
+
+    def _landing_position(self, agent):
+        t = self._landing_time(agent)
+        car = agent.me
+        return car.location + car.velocity * t + agent.gravity * (0.5 * t * t)
+
+    def _drive_distance(self, agent, target, backwards=False):
+        car = agent.me
+        target_normal, target_projection, _, target_name = self._nearest_surface(target)
+        target = target_projection
+        car_pos = self._landing_position(agent)
+        landing_normal, _, _, landing_name = self._nearest_surface(car_pos)
+        car_normal = landing_normal
+        car_forward = (
+            car.forward if not car.airborne else
+            (car.velocity.flatten().normalize()
+             if car.velocity.flatten().magnitude() > 500 else
+             self._flat_norm(target - car.location, car_normal))
+        )
+        car_right = car_forward.cross(-car.up if not car.airborne else -car_normal).normalize()
+        current_speed = car.velocity.dot(car_forward)
+        angle_to_target = self._flat_angle(
+            -car_forward if backwards else car_forward,
+            target - car_pos, car_normal
+        )
+        turn_speed = self._speed_after_turn(
+            -current_speed if backwards else current_speed,
+            angle_to_target, 0.4 if backwards else 0.5
+        )
+        radius = self._turn_radius(turn_speed)
+        turn_sign_value = car_right.dot(target - car_pos)
+        turn_sign = 1 if turn_sign_value >= 0 else -1
+        turn_center = car_pos + car_right * (turn_sign * radius)
+        car_surface = next(
+            x for x in self._surface_definitions() if x[0] == landing_name
+        )
+        limited_center, _ = self._surface_projection(
+            turn_center, car_surface[2], car_surface[1], landing_name
+        )
+        if turn_center.dist(limited_center) > 1:
+            _, nearest_projection, _, _ = self._nearest_surface(
+                turn_center + car_normal * 500
+            )
+            adjust = (nearest_projection - limited_center).normalize()
+            turn_center = limited_center + adjust * turn_center.dist(limited_center)
+
+        distance = self._surface_distance(turn_center, target)
+        if distance < radius:
+            right_sign = 1 if car.right.dot(target - car.location) >= 0 else -1
+            denominator = (
+                car.right * right_sign
+            ).dot(self._flat_norm(target - car.location, car.up))
+            radius = (
+                self._surface_distance(car.location, target) / 2
+            ) / (denominator if abs(denominator) > 0.001 else 0.001)
+            turn_center = car_pos + car_right * (
+                (1 if car_right.dot(target - car_pos) >= 0 else -1) * radius
+            )
+            distance = self._surface_distance(turn_center, target)
+
+        first_angle = self._flat_angle_signed(
+            car_pos - turn_center, target - turn_center, car_normal
+        )
+        if (target - car_pos).dot(-car_forward if backwards else car_forward) < 0:
+            first_angle -= 2 * math.pi
+        angle = cap(
+            abs(first_angle) - math.acos(cap(radius / max(distance, 0.001), 0, 1)),
+            0, 2 * math.pi
+        )
+        return math.sqrt(max(distance * distance - radius * radius, 0)) + radius * angle
+
+    def _drive_eta(self, agent, target, backwards=False, allow_dodges=False):
+        car = agent.me
+        distance = self._drive_distance(agent, target, backwards)
+        # The exact turn geometry is also used to separate arc distance from
+        # straight-line travel in RedUtils.GetEta.
+        target_normal, target_projection, _, _ = self._nearest_surface(target)
+        car_pos = self._landing_position(agent)
+        car_normal, _, _, _ = self._nearest_surface(car_pos)
+        car_forward = (
+            car.forward if not car.airborne else
+            (car.velocity.flatten().normalize()
+             if car.velocity.flatten().magnitude() > 500 else
+             self._flat_norm(target - car.location, car_normal))
+        )
+        angle = self._flat_angle(
+            -car_forward if backwards else car_forward,
+            target_projection - car_pos, car_normal
+        )
+        current_speed = car.velocity.dot(car_forward)
+        turn_speed = self._speed_after_turn(
+            -current_speed if backwards else current_speed,
+            angle, 0.8 if backwards else 0.5
+        )
+        radius = self._turn_radius(turn_speed)
+        turn_distance = angle * radius
+        distance = max(0.0, distance - turn_distance)
+        landing_time = self._landing_time(agent)
+
+        if backwards:
+            speed = max(self._speed_after_turn(-current_speed, angle, 0.8), 1400)
+            return (
+                landing_time
+                + turn_distance / max(self._speed_from_turn_radius(radius), 400)
+                + distance / speed
+            )
+
+        min_speed = max(self._speed_after_turn(current_speed, angle), 1400)
+        boost_accel = 991.667
+        boost_consumption = 33.3333333333
+        final_speed = cap(
+            min_speed + boost_accel * car.boost / boost_consumption,
+            1400, 2300
+        )
+        boost_distance = (final_speed * final_speed - min_speed * min_speed) / (2 * boost_accel)
+        turn_time = turn_distance / max(self._speed_from_turn_radius(radius), 400)
+        if distance < boost_distance:
+            final_speed = cap(
+                math.sqrt(max(min_speed * min_speed + 2 * boost_accel * distance, 0)),
+                1400, 2300
+            )
+            return landing_time + turn_time + distance / ((min_speed + final_speed) / 2)
+        if allow_dodges and distance / final_speed > 1.25:
+            return (
+                landing_time + turn_time
+                + boost_distance / ((min_speed + final_speed) / 2)
+                + (distance - boost_distance) / (final_speed + 500)
+            )
+        return (
+            landing_time + turn_time
+            + boost_distance / ((min_speed + final_speed) / 2)
+            + (distance - boost_distance) / final_speed
+        )
+
     def _drive_to_arrive_target(self, agent, time_remaining):
+        # RedUtils Arrive.Run: use the requested arrival timestamp to calculate
+        # the target speed, and use the matching Drive ETA for OnTime.
         target = self.arrive_target
-        local_target = agent.me.local_location(target)
-        distance = agent.me.location.dist(target)
-        target_speed = cap(distance / max(time_remaining, 0.001), 0, 2300)
-
-        _, velocity = defaultDrive(agent, target_speed, local_target)
-        if abs(velocity) < 1:
-            velocity = 1
-
-        forward = agent.me.forward.flatten().normalize()
-        travel = (target - agent.me.location).flatten().normalize()
-        angle = math.acos(cap(forward.dot(travel), -1, 1))
-        turn_time = angle / (2.0 if agent.me.velocity.magnitude() > 1400 else 3.0)
-        self.arrive_eta = distance / max(abs(velocity), 500) + turn_time
+        eta_forward = self._drive_eta(agent, target, False, False)
+        eta_backward = self._drive_eta(agent, target, True, False)
+        car = agent.me
+        backwards = (
+            eta_backward + 0.5 < eta_forward
+            and car.forward.dot(car.velocity) < 500
+            and self._flat_angle(
+                car.forward, target - car.location, car.up
+            ) > math.pi * 0.6
+        )
+        self.arrive_eta = self._drive_eta(agent, target, backwards, False)
         self.on_time = (
             max(time_remaining * 1.05, time_remaining + 0.1)
             > self.arrive_eta
         )
+        distance = self._drive_distance(agent, target, backwards)
+        target_speed = cap(distance / max(time_remaining, 0.001), 0, 2300)
+        local_target = car.local_location(target)
+        defaultDrive(agent, target_speed, local_target)
 
     def _finish(self, agent, recover=False):
         self.finished = True
