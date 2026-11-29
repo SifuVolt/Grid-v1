@@ -5918,10 +5918,10 @@ class jump_shot:
         )
         return corrected_left, corrected_right, corrected_top, corrected_bottom
 
-    def _king_goal_shot_target(self, agent, ball_location, ball_velocity, time_remaining):
-        # King.DefaultShotCheck -> Target.Clamp(Ball). Rebuild the same Target
-        # surface from the selected target pair; goal targets use Goal's special
-        # radius-offset plane, while arbitrary targets use Target(topLeft,bottomRight).
+    def _king_goal_shot_target(self, agent, ball_location):
+        # KingCompat.ClampTarget(target, slice.ToBall(),
+        #                        Me.Location.Direction(slice.Location)).
+        # It clamps the car-to-ball direction into the selected Target opening.
         if self.targets is not None and len(self.targets) >= 2:
             top_left = (
                 self.targets[0] if isinstance(self.targets[0], Vector)
@@ -5931,37 +5931,34 @@ class jump_shot:
                 self.targets[1] if isinstance(self.targets[1], Vector)
                 else Vector(*self.targets[1])
             )
-            goal_y = (top_left.y + bottom_right.y) * 0.5
-            goal_side = 1 if goal_y >= 0 else -1
+            target_y = (top_left.y + bottom_right.y) * 0.5
+            goal_side = 1 if target_y >= 0 else -1
             is_goal_target = (
-                abs(abs(goal_y) - 5120) < 400
+                abs(abs(target_y) - 5120) < 400
                 and abs(abs(top_left.x) - 890) < 300
                 and abs(abs(bottom_right.x) - 890) < 300
                 and abs(top_left.y - bottom_right.y) < 100
             )
             if is_goal_target:
-                # Goal(Team, shootAwayFromGoal) swaps the two corners but
-                # keeps the outward normal based on the goal's team side.
+                # Target(Goal) uses goal corners; the anti-goal constructor
+                # swaps those corners but keeps the goal-side surface normal.
                 if (top_left.x - bottom_right.x) * goal_side >= 0:
-                    top_left = Vector(890 * goal_side, goal_y, 640)
-                    bottom_right = Vector(-890 * goal_side, goal_y, 0)
+                    top_left = Vector(890 * goal_side, target_y, 640)
+                    bottom_right = Vector(-890 * goal_side, target_y, 0)
                 else:
-                    top_left = Vector(-890 * goal_side, goal_y, 0)
-                    bottom_right = Vector(890 * goal_side, goal_y, 640)
+                    top_left = Vector(-890 * goal_side, target_y, 0)
+                    bottom_right = Vector(890 * goal_side, target_y, 640)
                 surface = self._king_goal_surface(
                     top_left, bottom_right, goal_side
                 )
             else:
-                goal_line = (
-                    bottom_right - top_left
-                ).flatten().normalize()
                 target_delta = top_left - bottom_right
+                goal_line = (bottom_right - top_left).flatten().normalize()
                 normal = target_delta.cross(Vector(z=1)).normalize()
-                x_axis = target_delta.flatten().normalize()
                 surface = (
                     (top_left + bottom_right) * 0.5,
                     normal,
-                    x_axis,
+                    target_delta.flatten().normalize(),
                     Vector(z=1),
                     max(
                         top_left.flatten().dist(bottom_right.flatten()) - 186.3,
@@ -5978,74 +5975,41 @@ class jump_shot:
                 top_left, bottom_right, goal_side
             )
 
-        goal_line = surface[6]
-        car_final_velocity = (
-            (ball_location - agent.me.location) / max(time_remaining, 0.001)
-        ).cap(0, 2300)
-        ball_after_velocity = (
-            car_final_velocity
-            + self._flatten_about(
-                ball_velocity, car_final_velocity.normalize()
-            ) * 0.8
+        up = surface[6]
+        left, right, top, bottom = self._king_goal_corrected_limits(
+            ball_location, top_left, bottom_right
         )
-        corrected_left, corrected_right, corrected_top, corrected_bottom = (
-            self._king_goal_corrected_limits(
-                ball_location, top_left, bottom_right
-            )
+        clamped = self._clamp_direction(
+            (ball_location - agent.me.location).normalize(),
+            (left - ball_location).normalize(),
+            (right - ball_location).normalize(),
+            Vector(z=1)
         )
-        perpendicular = goal_line.cross(Vector(z=-1))
-        centre = (top_left + bottom_right) * 0.5
+        clamped = self._clamp_direction(
+            clamped,
+            (top - ball_location).normalize(),
+            (bottom - ball_location).normalize(),
+            up
+        )
 
-        if perpendicular.dot(ball_location - centre) > 0:
-            denominator = ball_after_velocity.dot(perpendicular)
+        perpendicular = up.cross(Vector(z=-1))
+        if perpendicular.dot(
+            ball_location - (top_left + bottom_right) * 0.5
+        ) > 0:
+            denominator = clamped.dot(perpendicular)
             if abs(denominator) < 0.001:
                 return self._king_goal_surface_limit(
-                    ball_location + (top_left - ball_location).normalize() * 1000,
+                    ball_location + clamped.normalize() * 1000,
                     surface
                 )
-            time = abs(
-                (ball_location - top_left).dot(perpendicular) / denominator
-            )
-            predicted = (
-                ball_location + ball_after_velocity * time
-                + agent.gravity * (0.5 * time * time)
-            )
-            target = self._king_goal_surface_limit(predicted, surface)
-            horizontal = self._clamp_direction(
-                (target - ball_location).normalize(),
-                (corrected_left - ball_location).normalize(),
-                (corrected_right - ball_location).normalize(),
-                Vector(z=1)
-            )
-            direction = self._clamp_direction(
-                horizontal,
-                (corrected_top - ball_location).normalize(),
-                (corrected_bottom - ball_location).normalize(),
-                goal_line
-            )
-            denominator = direction.dot(perpendicular)
-            if abs(denominator) < 0.001:
-                return target
             distance = abs(
                 (ball_location - top_left).dot(perpendicular) / denominator
             )
             return self._king_goal_surface_limit(
-                ball_location + direction * distance, surface
+                ball_location + clamped * distance, surface
             )
 
-        horizontal = self._clamp_direction(
-            ball_after_velocity.normalize(),
-            (corrected_left - ball_location).normalize(),
-            (corrected_right - ball_location).normalize(),
-            Vector(z=1)
-        )
-        direction = self._clamp_direction(
-            horizontal,
-            (corrected_top - ball_location).normalize(),
-            (corrected_bottom - ball_location).normalize(),
-            goal_line
-        )
-        return ball_location + direction.normalize() * 1000
+        return ball_location + clamped.normalize() * 1000
 
     @staticmethod
     def _king_angle(first, second):
@@ -6639,7 +6603,7 @@ class jump_shot:
 
         if self.shot_target is None:
             self.shot_target = self._king_goal_shot_target(
-                agent, self.slice_location, self.slice_velocity, time_remaining
+                agent, self.slice_location
             )
 
         if not self.started:
