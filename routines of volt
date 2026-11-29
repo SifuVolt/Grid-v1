@@ -4739,7 +4739,7 @@ def _pc_flat_angle(a, b, normal):
     a_flat = _pc_flat(a.normalize(), normal)
     b_flat = _pc_flat(b.normalize(), normal)
     dot = a_flat.dot(b_flat)
-    rounded_dot = float("nan") if math.isnan(dot) else round(dot, 4)
+    rounded_dot = dot if not math.isfinite(dot) else round(dot, 4)
     return math.acos(_pc_cap(rounded_dot, -1, 1))
 
 
@@ -5690,7 +5690,8 @@ def _pc_safe_div(numerator, denominator):
         return numerator / denominator
     if numerator == 0:
         return float("nan")
-    return math.copysign(float("inf"), numerator)
+    direction = math.copysign(1.0, numerator) * math.copysign(1.0, denominator)
+    return math.copysign(float("inf"), direction)
 
 
 def _pc_asin(value):
@@ -6135,9 +6136,6 @@ class jump_shot:
 
         self.shot_vector = self.shot_direction.copy()
         self.offset_target = self.target_location.copy()
-        self.contact_approach_target = self.target_location.copy()
-        self.contact_point = slice_location - self.shot_direction * 93.15
-
         if init:
             self.arrive_action = PartyCannonArrive(
                 agent, self.target_location,
