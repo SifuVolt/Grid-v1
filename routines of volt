@@ -4747,7 +4747,67 @@ class jump_shot:
         self._last_air_prediction_debug = -1.0
 
     def _predict_air_orientation(self, agent, horizon, controls):
-        return _predict_car_orientation(agent, horizon, controls)
+        """Integrate Rocket League's measured aerial-control model at 120 Hz."""
+        forward = agent.me.forward.normalize()
+        up = agent.me.up.normalize()
+        right = up.cross(forward).normalize()
+        up = forward.cross(right).normalize()
+
+        local_omega = agent.me.angular_velocity
+        omega = (
+            forward * local_omega.x
+            + right * local_omega.y
+            + up * local_omega.z
+        )
+        roll, pitch, yaw = controls
+        torque = (-36.07956616966136, -12.14599781908070, 8.91962804287785)
+        damping = (-4.47166302201591, -2.798194258050845, -1.886491900437232)
+        steps = max(0, int(math.ceil(max(0.0, horizon) / dt)))
+        step_dt = max(0.0, horizon) / steps if steps else 0.0
+
+        for _ in range(steps):
+            local = Vector(
+                omega.dot(forward),
+                omega.dot(right),
+                omega.dot(up)
+            )
+            local_acceleration = Vector(
+                torque[0] * roll + damping[0] * local.x,
+                torque[1] * pitch + damping[1] * (1 - abs(pitch)) * local.y,
+                torque[2] * yaw + damping[2] * (1 - abs(yaw)) * local.z
+            )
+            world_acceleration = (
+                forward * local_acceleration.x
+                + right * local_acceleration.y
+                + up * local_acceleration.z
+            )
+            next_omega = omega + world_acceleration * step_dt
+            next_speed = next_omega.magnitude()
+            if next_speed > 5.5:
+                next_omega *= 5.5 / next_speed
+
+            average_omega = (omega + next_omega) * 0.5
+            angle = average_omega.magnitude() * step_dt
+            if angle > 0.000001:
+                axis = average_omega.normalize()
+                cosine = math.cos(angle)
+                sine = math.sin(angle)
+                one_minus_cosine = 1 - cosine
+                forward = (
+                    forward * cosine
+                    + axis.cross(forward) * sine
+                    + axis * (axis.dot(forward) * one_minus_cosine)
+                ).normalize()
+                up = (
+                    up * cosine
+                    + axis.cross(up) * sine
+                    + axis * (axis.dot(up) * one_minus_cosine)
+                ).normalize()
+                right = up.cross(forward).normalize()
+                up = forward.cross(right).normalize()
+            omega = next_omega
+
+        return forward, right, up
 
     def _set_jump_shot_orientation(self, agent):
         local_shot_direction = agent.me.local(
@@ -5149,38 +5209,14 @@ class jump_shot:
             )
 
         if self.counter == 3:
-            predicted_forward, predicted_right, predicted_up = (
-                self._predict_air_orientation(
-                    agent,
-                    min(max(0.0, T), 0.15),
-                    (
-                        agent.controller.roll,
-                        agent.controller.pitch,
-                        agent.controller.yaw
-                    )
+            shot_alignment = (
+                agent.me.forward.flatten().normalize().dot(
+                    self.shot_vector.flatten().normalize()
                 )
             )
-            # Molten's hitbox-intersection approach, evaluated with the
-            # predicted orientation rather than car-centre distance alone.
-            contact_distance = _predicted_hitbox_ball_gap(
-                agent,
-                xf,
-                self.ball_location,
-                predicted_forward,
-                predicted_right,
-                predicted_up
-            )
-            shot_alignment = predicted_forward.flatten().normalize().dot(
-                self.shot_vector.flatten().normalize()
-            )
-            contact_limit = 92.75 + 18.0
-            close_contact = (
-                T <= 0.15
-                and contact_distance <= contact_limit
-            )
+            close_contact = contact_distance < contact_limit
             aligned_contact = (
-                T <= 0.15
-                and contact_distance <= contact_limit + 25.0
+                contact_distance < contact_limit + 65
                 and shot_alignment > 0.985
             )
             dodge_window_open = jump_elapsed <= 1.25
