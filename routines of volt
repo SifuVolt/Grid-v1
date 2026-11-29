@@ -2704,9 +2704,8 @@ class shot_reposition:
                 + lateral * (self.side_sign * 180)
             )
             if (
-                local_ball.x > 250
-                and abs(local_ball.y) < 180
-                and agent.me.location.flat_dist(target) < 420
+                local_ball.x > 150
+                and agent.me.location.flat_dist(target) < 520
             ):
                 agent.pop()
                 agent.push(self.shot)
