@@ -5823,9 +5823,17 @@ class jump_shot:
             self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
         goal_aim = self.goal_aim_point
 
-        # Refresh the selected prediction slice until the jump begins. Once
-        # airborne, keep the committed intercept fixed just like Volt-Rust.
-        if not self.jumping:
+        # Party Cannon keeps one predicted slice and refreshes its target
+        # every 0.2 seconds while there is still time to jump.
+        refresh_pc_target = (
+            self.arrive_action is None
+            or (
+                not self.jumping
+                and self._pc_update_timer > 0.2
+                and T > max(self.needed_jump_time, 0.15)
+            )
+        )
+        if refresh_pc_target and not self.jumping:
             prediction = getattr(agent, "ball_prediction_struct", None)
             slices = getattr(prediction, "slices", None) if prediction is not None else None
             if not slices:
@@ -5856,53 +5864,48 @@ class jump_shot:
                 agent.gravity.z
             )
 
-        # Party Cannon shot direction: blend the direct goal-centre vector
-        # with the predicted post-impact scoring direction, then apply the
-        # jump-specific wall correction.
-        goal_shot_direction = (
-            goal_aim - self.ball_location
-        ).flatten().normalize()
-        predicted_shot_direction = (
-            self._contact_aim._party_cannon_shot_direction(
-                agent,
-                self.ball_location,
-                self.ball_velocity,
-                T
+        if refresh_pc_target:
+            # Party Cannon shot direction: blend the direct goal-centre vector
+            # with the predicted post-impact scoring direction, then apply the
+            # jump-specific wall correction.
+            goal_shot_direction = (
+                goal_aim - self.ball_location
+            ).flatten().normalize()
+            predicted_shot_direction = (
+                self._contact_aim._party_cannon_shot_direction(
+                    agent,
+                    self.ball_location,
+                    self.ball_velocity,
+                    T
+                )
+            ).flatten().normalize()
+
+            if (
+                goal_shot_direction.magnitude() > 0.001
+                and predicted_shot_direction.magnitude() > 0.001
+            ):
+                self.shot_vector = (
+                    goal_shot_direction * 0.65
+                    + predicted_shot_direction * 0.35
+                ).normalize()
+            else:
+                self.shot_vector = goal_shot_direction
+
+            self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
+                self.ball_location, self.shot_vector
             )
-        ).flatten().normalize()
+            self.wall_shot_active = wall_normal is not None
+            self.wall_shot_normal = wall_normal
 
-        if (
-            goal_shot_direction.magnitude() > 0.001
-            and predicted_shot_direction.magnitude() > 0.001
-        ):
-            self.shot_vector = (
-                goal_shot_direction * 0.65
-                + predicted_shot_direction * 0.35
-            ).normalize()
-        else:
-            self.shot_vector = goal_shot_direction
+            # Use the actual hitbox length and rotated local hitbox offset.
+            # The car reference point is placed behind the ball so the front of
+            # the hitbox reaches the 92.75-unit ball contact surface.
+            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
+                agent, self.ball_location, self.shot_vector
+            )
+            self.contact_approach_target = self.offset_target.copy()
+            self.contact_point = self.ball_location - self.shot_vector * 92.75
 
-        self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
-            self.ball_location, self.shot_vector
-        )
-        self.wall_shot_active = wall_normal is not None
-        self.wall_shot_normal = wall_normal
-
-        # Use the actual hitbox length and rotated local hitbox offset.
-        # The car reference point is placed behind the ball so the front of
-        # the hitbox reaches the 92.75-unit ball contact surface.
-        self.offset_target = self._contact_aim._party_cannon_hitbox_target(
-            agent, self.ball_location, self.shot_vector
-        )
-        self.contact_approach_target = self.offset_target.copy()
-        self.contact_point = self.ball_location - self.shot_vector * 92.75
-
-        local_ball = agent.me.local_location(self.ball_location).flatten()
-        local_target = agent.me.local_location(self.offset_target).flatten()
-        contact_distance = agent.me.location.dist(self.offset_target)
-        contact_limit = (
-            92.75 + float(agent.me.hitbox.length)
-        ) * 1.02
 
         # ------------------------- PARTY CANNON ARRIVAL -------------------------
         if not self.jumping:
