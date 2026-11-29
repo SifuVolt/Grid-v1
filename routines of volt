@@ -5635,10 +5635,15 @@ class jump_shot:
         local_up = car.local(safe_up.normalize())
 
         angular_velocity = getattr(car, "local_angular_velocity", None)
+        if callable(angular_velocity):
+            angular_velocity = angular_velocity()
         if angular_velocity is None:
-            angular_velocity = car.local(
-                getattr(car, "angular_velocity", Vector())
+            world_angular_velocity = getattr(
+                car, "angular_velocity", Vector()
             )
+            if callable(world_angular_velocity):
+                world_angular_velocity = world_angular_velocity()
+            angular_velocity = car.local(world_angular_velocity)
 
         pitch_angle = math.atan2(local_target.z, local_target.x)
         yaw_angle = math.atan2(local_target.y, local_target.x)
