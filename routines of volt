@@ -4730,6 +4730,14 @@ class jump_shot:
         self.recovery_time = 0.0
         self.drive_backwards = None
         self.started = False
+        self.drive_time_on_ground = 0.0
+        self.drive_action = None
+        self.drive_target = None
+        self.drive_target_speed = 2300.0
+        self.drive_allow_dodges = False
+        self.drive_waste_boost = True
+        self.drive_finished = False
+        self.arrive_finished = False
 
     def update(self, shot):
         # King commits to the jump once launched; do not reset the locked
@@ -5276,113 +5284,275 @@ class jump_shot:
             return False
         return x + y <= 8064 - radius
 
-    def _landing_time(self, agent):
+    def _find_landing_surface(self, agent):
         car = agent.me
         if not car.airborne:
-            return 0.0
+            normal, projection, _, name = self._nearest_surface(car.location)
+            return normal, projection, name
+
         gravity = agent.gravity.z
         a = gravity / 2
-        if abs(a) < 0.001:
-            return 0.0
-        discriminant = car.velocity.z * car.velocity.z - 4 * a * (car.location.z - 15)
-        ground_time = -1.0
-        if discriminant >= 0:
-            ground_time = (-car.velocity.z - math.sqrt(discriminant)) / (2 * a)
-        ceiling_c = car.location.z + 15 - 1950
-        ceiling_discriminant = car.velocity.z * car.velocity.z - 4 * a * ceiling_c
-        ceiling_time = -1.0
-        if ceiling_discriminant >= 0:
-            ceiling_time = (-car.velocity.z - math.sqrt(ceiling_discriminant)) / (2 * a)
-        landing_time = ground_time if ceiling_time < 0 else ceiling_time
-        if landing_time < 0:
-            return 0.0
+
+        def later_root(c):
+            discriminant = car.velocity.z * car.velocity.z - 4 * a * c
+            if a == 0 or discriminant < 0:
+                return -1.0
+            return (-car.velocity.z - math.sqrt(discriminant)) / (2 * a)
+
+        ground_time = later_root(car.location.z - 15)
+        ceiling_time = later_root(car.location.z + 15 - 1950)
+        if ceiling_time < 0:
+            landing_time = ground_time
+            landing_name = "Ground"
+        else:
+            landing_time = ceiling_time
+            landing_name = "Ceiling"
+
         landing_pos = (
             car.location + car.velocity * landing_time
             + agent.gravity * (0.5 * landing_time * landing_time)
         )
         if not self._inside_field(landing_pos, 150):
-            normal, projected, _, name = self._nearest_surface(car.location)
-            surface = next(x for x in self._surface_definitions() if x[0] == name)
+            for normal, plane_point, name in self._surface_candidates():
+                if name == "Ground":
+                    continue
+                projection, _ = self._surface_projection(
+                    car.location, normal, plane_point, name
+                )
+                denominator = car.velocity.dot(-normal)
+                if abs(denominator) < 0.001:
+                    continue
+                surface_time = car.location.dist(projection) / denominator
+                if surface_time > 0 and surface_time < landing_time:
+                    landing_time = surface_time
+                    landing_name = name
+
+        definition = next(
+            item for item in self._surface_definitions()
+            if item[0] == landing_name
+        )
+        normal = definition[2]
+        projection, _ = self._surface_projection(
+            car.location, normal, definition[1], landing_name
+        )
+        return normal, projection, landing_name
+
+    def _landing_time(self, agent):
+        car = agent.me
+        if not car.airborne:
+            return 0.0
+
+        normal, projection, name = self._find_landing_surface(agent)
+        landing_pos = (
+            car.location + car.velocity * 0.0
+            + agent.gravity * 0.0
+        )
+        gravity = agent.gravity.z
+        a = gravity / 2
+        if abs(a) < 0.001:
+            return 0.0
+
+        def later_root(c):
+            discriminant = car.velocity.z * car.velocity.z - 4 * a * c
+            if discriminant < 0:
+                return -1.0
+            return (-car.velocity.z - math.sqrt(discriminant)) / (2 * a)
+
+        ground_time = later_root(car.location.z - 15)
+        ceiling_time = later_root(car.location.z + 15 - 1950)
+        time = ground_time if ceiling_time < 0 else ceiling_time
+        if time < 0:
+            return 0.0
+
+        predicted = (
+            car.location + car.velocity * time
+            + agent.gravity * (0.5 * time * time)
+        )
+        if not self._inside_field(predicted, 150):
             denominator = car.velocity.dot(-normal)
             if abs(denominator) > 0.001:
-                landing_time = max(
+                time = max(
                     0.0,
-                    (car.location - projected).dot(normal) / denominator
+                    (car.location - projection).dot(normal) / denominator
                 )
-        return landing_time
+        return time
 
+    def _landing_position(self, agent):
+        time = self._landing_time(agent)
+        car = agent.me
+        return (
+            car.location + car.velocity * time
+            + agent.gravity * (0.5 * time * time)
+        )
     def _landing_position(self, agent):
         t = self._landing_time(agent)
         car = agent.me
         return car.location + car.velocity * t + agent.gravity * (0.5 * t * t)
 
     def _drive_distance(self, agent, target, backwards=False):
+        # Direct port of RedUtils Drive.GetDistance(car, target, backwards).
         car = agent.me
         target_normal, target_projection, _, target_name = self._nearest_surface(target)
         target = target_projection
         car_pos = self._landing_position(agent)
-        landing_normal, _, _, landing_name = self._nearest_surface(car_pos)
-        car_normal = landing_normal
+        surface_normal, _, surface_name = self._find_landing_surface(agent)
         car_forward = (
             car.forward if not car.airborne else
             (car.velocity.flatten().normalize()
-             if car.velocity.flatten().magnitude() > 500 else
-             self._flat_norm(target - car.location, car_normal))
+             if car.velocity.flatten().magnitude() > 500
+             else self._flat_norm(target - car.location, surface_normal))
         )
-        car_right = car_forward.cross(-car.up if not car.airborne else -car_normal).normalize()
+        car_right = car_forward.cross(
+            -car.up if not car.airborne else -surface_normal
+        ).normalize()
+
         current_speed = car.velocity.dot(car_forward)
-        angle_to_target = self._flat_angle(
+        angle = self._flat_angle(
             -car_forward if backwards else car_forward,
-            target - car_pos, car_normal
+            target - car_pos,
+            surface_normal
         )
         turn_speed = self._speed_after_turn(
             -current_speed if backwards else current_speed,
-            angle_to_target, 0.4 if backwards else 0.5
+            angle,
+            0.4 if backwards else 0.5
         )
         radius = self._turn_radius(turn_speed)
-        turn_sign_value = car_right.dot(target - car_pos)
-        turn_sign = 1 if turn_sign_value >= 0 else -1
-        turn_center = car_pos + car_right * (turn_sign * radius)
-        car_surface = next(
-            x for x in self._surface_definitions() if x[0] == landing_name
+        sign_value = car_right.dot(target - car_pos)
+        turn_center = car_pos + car_right * (
+            (1 if sign_value >= 0 else -1) * radius
+        )
+
+        surface_def = next(
+            item for item in self._surface_definitions()
+            if item[0] == surface_name
         )
         limited_center, _ = self._surface_projection(
-            turn_center, car_surface[2], car_surface[1], landing_name
+            turn_center,
+            surface_normal,
+            surface_def[1],
+            surface_name
         )
         if turn_center.dist(limited_center) > 1:
             _, nearest_projection, _, _ = self._nearest_surface(
-                turn_center + car_normal * 500
+                turn_center + surface_normal * 500
             )
-            adjust = (nearest_projection - limited_center).normalize()
-            turn_center = limited_center + adjust * turn_center.dist(limited_center)
+            normal_to_center = (
+                nearest_projection - limited_center
+            ).normalize()
+            turn_center = (
+                limited_center
+                + normal_to_center * turn_center.dist(limited_center)
+            )
 
         distance = self._surface_distance(turn_center, target)
         if distance < radius:
-            right_sign = 1 if car.right.dot(target - car.location) >= 0 else -1
-            denominator = (
-                car.right * right_sign
-            ).dot(self._flat_norm(target - car.location, car.up))
-            radius = (
-                self._surface_distance(car.location, target) / 2
-            ) / (denominator if abs(denominator) > 0.001 else 0.001)
+            radius = self._turn_radius_to_target(car, target)
+            sign_value = car_right.dot(target - car_pos)
             turn_center = car_pos + car_right * (
-                (1 if car_right.dot(target - car_pos) >= 0 else -1) * radius
+                (1 if sign_value >= 0 else -1) * radius
             )
             distance = self._surface_distance(turn_center, target)
 
-        first_angle = self._flat_angle(
-            car_pos - turn_center, target - turn_center, car_normal
+        turn_angle = abs(
+            self._flat_angle(
+                car_pos - turn_center,
+                target - turn_center,
+                surface_normal
+            )
+            - (
+                2 * math.pi
+                if (target - car_pos).dot(
+                    -car_forward if backwards else car_forward
+                ) < 0 else 0
+            )
         )
-        if (target - car_pos).dot(-car_forward if backwards else car_forward) < 0:
-            first_angle -= 2 * math.pi
-        angle = cap(
-            abs(first_angle) - math.acos(cap(radius / max(distance, 0.001), 0, 1)),
-            0, 2 * math.pi
+        turn_angle -= math.acos(cap(
+            radius / distance if distance > 0.001 else 1.0,
+            0,
+            1
+        ))
+        turn_angle = cap(turn_angle, 0, 2 * math.pi)
+
+        path_distance = (
+            math.sqrt(max(distance * distance - radius * radius, 0))
+            + radius * turn_angle
         )
-        path_distance = math.sqrt(max(distance * distance - radius * radius, 0)) + radius * angle
-        self._last_drive_geometry = (path_distance, angle, radius, current_speed)
+        self._last_drive_geometry = (
+            path_distance, turn_angle, radius, current_speed
+        )
         return path_distance
 
+    def _drive_eta(self, agent, target, backwards=False, allow_dodges=False):
+        # Direct port of RedUtils Drive.GetEta(...).
+        car = agent.me
+        self._drive_distance(agent, target, backwards)
+        distance, angle, radius, current_speed = self._last_drive_geometry
+        turn_distance = angle * radius
+        distance -= turn_distance
+        surface_normal, _, _ = self._find_landing_surface(agent)
+        car_forward = (
+            car.forward if not car.airborne else
+            (car.velocity.flatten().normalize()
+             if car.velocity.flatten().magnitude() > 500
+             else self._flat_norm(target - car.location, surface_normal))
+        )
+        speed_before_turn = car_forward.dot(car.velocity)
+        landing_time = self._landing_time(agent)
+
+        if backwards:
+            speed = max(
+                self._speed_after_turn(-speed_before_turn, angle, 0.8),
+                1400
+            )
+            return (
+                landing_time
+                + turn_distance / max(self._speed_from_turn_radius(radius), 400)
+                + distance / speed
+            )
+
+        min_speed = max(
+            self._speed_after_turn(speed_before_turn, angle),
+            1400
+        )
+        final_speed = cap(
+            min_speed + 991.667 * car.boost / 33.3,
+            1400,
+            2300
+        )
+        distance_while_boosting = (
+            final_speed * final_speed - min_speed * min_speed
+        ) / (2 * 991.667)
+        turn_time = turn_distance / max(
+            self._speed_from_turn_radius(radius), 400
+        )
+
+        if distance < distance_while_boosting:
+            final_speed = cap(
+                math.sqrt(max(
+                    min_speed * min_speed + 2 * 991.667 * distance,
+                    0
+                )),
+                1400,
+                2300
+            )
+            return (
+                landing_time + turn_time
+                + distance / ((min_speed + final_speed) / 2)
+            )
+
+        if allow_dodges and distance / final_speed > 1.25:
+            return (
+                landing_time + turn_time
+                + distance_while_boosting / ((min_speed + final_speed) / 2)
+                + (distance - distance_while_boosting) / (final_speed + 500)
+            )
+
+        return (
+            landing_time + turn_time
+            + distance_while_boosting / ((min_speed + final_speed) / 2)
+            + (distance - distance_while_boosting) / final_speed
+        )
     def _drive_eta(self, agent, target, backwards=False, allow_dodges=False):
         car = agent.me
         self._drive_distance(agent, target, backwards)
@@ -5460,6 +5630,378 @@ class jump_shot:
         if abs(denominator) < 0.001:
             return 1e6
         return (distance / 2) / denominator
+
+    @staticmethod
+    def _king_steer_pd(angle, rate):
+        return cap((35 * (angle + rate)) ** 3 / 10, -1, 1)
+
+    def _king_aim_at(self, agent, target_location, up=None, backwards=False):
+        # RedUtils RUBot.AimAt: exact local-angle and angular-rate PD equations.
+        car = agent.me
+        local_target = car.local(target_location - car.location)
+        if backwards:
+            local_target *= -1
+        safe_up = up if up is not None and up.magnitude() > 0 else Vector(z=1)
+        local_up = car.local(safe_up.normalize())
+
+        angular_velocity = getattr(car, "local_angular_velocity", None)
+        if angular_velocity is None:
+            angular_velocity = car.local(
+                getattr(car, "angular_velocity", Vector())
+            )
+
+        pitch_angle = math.atan2(local_target.z, local_target.x)
+        yaw_angle = math.atan2(local_target.y, local_target.x)
+        roll_angle = math.atan2(local_up.y, local_up.z)
+
+        agent.controller.steer = (
+            self._king_steer_pd(
+                yaw_angle, -angular_velocity.z * 0.01
+            ) * (-1 if backwards else 1)
+        )
+        agent.controller.pitch = self._king_steer_pd(
+            pitch_angle, angular_velocity.y * 0.2
+        )
+        agent.controller.yaw = self._king_steer_pd(
+            yaw_angle, -angular_velocity.z * 0.15
+        )
+        agent.controller.roll = self._king_steer_pd(
+            roll_angle, angular_velocity.x * 0.25
+        )
+        return pitch_angle, yaw_angle, roll_angle
+
+    def _king_throttle(self, agent, target_speed, backwards=False):
+        # RedUtils RUBot.Throttle, including its boost gate.
+        car_speed = agent.me.local(agent.me.velocity).x
+        speed_diff = target_speed * (-1 if backwards else 1) - car_speed
+        throttle = cap(
+            speed_diff * speed_diff * (
+                1 if speed_diff > 0 else -1 if speed_diff < 0 else 0
+            ) / 1000,
+            -1,
+            1
+        )
+        agent.controller.throttle = throttle
+        agent.controller.boost = (
+            target_speed > 1400
+            and speed_diff > 50
+            and car_speed < 2250
+            and throttle == 1
+            and not backwards
+        )
+        return car_speed
+
+    def _find_next_surface(self, start, target):
+        middle = self._limit_to_nearest_surface((start + target) * 0.5)
+        start_normal, _, _, start_name = self._nearest_surface(start)
+        for step in range(8):
+            f = step * 0.25
+            point = (
+                start
+                + (middle - start) * cap(f, 0, 1)
+                + (target - middle) * cap(f - 1, 0, 1)
+            )
+            point = self._limit_to_nearest_surface(point)
+            normal, _, _, name = self._nearest_surface(point)
+            if normal.dot(start_normal) < 0.95:
+                return normal, name
+        return self._nearest_surface(target)[0], self._nearest_surface(target)[3]
+
+    @staticmethod
+    def _goal_points(goal_side):
+        return (
+            Vector(890 * goal_side, 5120 * goal_side, 640),
+            Vector(-890 * goal_side, 5120 * goal_side, 0),
+            Vector(890 * goal_side, 5120 * goal_side, 0),
+            Vector(-890 * goal_side, 5120 * goal_side, 640)
+        )
+
+    def _find_target_around_corner(self, agent, final_target, next_surface_name):
+        car = agent.me
+        my_normal, _, _, my_name = self._nearest_surface(car.location)
+        team_side = 2 * int(agent.team) - 1
+
+        def direction(point):
+            return (point - car.location).normalize()
+
+        def clamp_and_rescale(start, end, distance):
+            vector = self._clamp_direction(
+                direction(final_target), start, end, my_normal
+            )
+            return car.location + vector.normalize() * distance
+
+        if my_name == "Ground":
+            goal_side = 1 if final_target.y >= 0 else -1
+            # Choose our goal when the final target is on our own-goal side.
+            if goal_side == team_side:
+                goal_side = team_side
+            else:
+                goal_side = -team_side
+            top_left, bottom_right, bottom_left, top_right = self._goal_points(goal_side)
+            left_post = Vector(890 * goal_side, 5120 * goal_side, 320)
+            right_post = Vector(-890 * goal_side, 5120 * goal_side, 320)
+            enter_left = direction(
+                left_post - Vector(
+                    (1 if left_post.x >= 0 else -1) * 100,
+                    (1 if left_post.y >= 0 else -1) * 50,
+                    0
+                )
+            )
+            enter_right = direction(
+                right_post - Vector(
+                    (1 if right_post.x >= 0 else -1) * 100,
+                    (1 if right_post.y >= 0 else -1) * 50,
+                    0
+                )
+            )
+            exit_left = direction(
+                left_post + Vector(
+                    (1 if left_post.x >= 0 else -1) * 60,
+                    -(1 if left_post.y >= 0 else -1) * 50,
+                    0
+                )
+            )
+            exit_right = direction(
+                right_post + Vector(
+                    (1 if right_post.x >= 0 else -1) * 60,
+                    -(1 if right_post.y >= 0 else -1) * 50,
+                    0
+                )
+            )
+            if "Goal Ground" in next_surface_name:
+                target_direction = self._clamp_direction(
+                    direction(final_target), enter_left, enter_right, my_normal
+                )
+            else:
+                target_direction = self._clamp_direction(
+                    direction(final_target), exit_right, exit_left, my_normal
+                )
+            return car.location + target_direction.normalize() * car.location.dist(final_target)
+
+        if "Goal Ground" in my_name:
+            goal_side = team_side if (car.location.y >= 0) == (team_side > 0) else -team_side
+            left_post = Vector(890 * goal_side, 5120 * goal_side, 320)
+            right_post = Vector(-890 * goal_side, 5120 * goal_side, 320)
+            left_direction = direction(
+                left_post - Vector(
+                    (1 if left_post.x >= 0 else -1) * 100,
+                    (1 if left_post.y >= 0 else -1) * 50,
+                    0
+                )
+            )
+            right_direction = direction(
+                right_post - Vector(
+                    (1 if right_post.x >= 0 else -1) * 100,
+                    (1 if right_post.y >= 0 else -1) * 50,
+                    0
+                )
+            )
+            target_direction = self._clamp_direction(
+                direction(final_target), right_direction, left_direction, my_normal
+            )
+            return car.location + target_direction.normalize() * car.location.dist(final_target)
+
+        if "Backboard" in my_name or "Backwall" in my_name:
+            goal_side = team_side if (car.location.y >= 0) == (team_side > 0) else -team_side
+            top_left, bottom_right, bottom_left, top_right = self._goal_points(goal_side)
+            if "Left Backwall" in my_name:
+                left_point = top_right + Vector(
+                    (1 if top_right.x >= 0 else -1) * 50, 0, 50
+                )
+                right_point = bottom_right + Vector(
+                    (1 if bottom_right.x >= 0 else -1) * 50, 0, -50
+                )
+            elif "Right Backwall" in my_name:
+                left_point = bottom_left + Vector(
+                    (1 if bottom_left.x >= 0 else -1) * 50, 0, -50
+                )
+                right_point = top_left + Vector(
+                    (1 if top_left.x >= 0 else -1) * 50, 0, 50
+                )
+            else:
+                left_point = top_left + Vector(
+                    (1 if top_left.x >= 0 else -1) * 50, 0, 50
+                )
+                right_point = top_right + Vector(
+                    (1 if top_right.x >= 0 else -1) * 50, 0, 50
+                )
+            target_direction = self._clamp_direction(
+                direction(final_target),
+                direction(left_point),
+                direction(right_point),
+                my_normal
+            )
+            return car.location + target_direction.normalize() * car.location.dist(final_target)
+
+        return final_target
+
+    @staticmethod
+    def _rotate_about_axis(vector, angle, axis):
+        axis = axis.normalize()
+        flat = vector - axis * vector.dot(axis)
+        return (
+            flat * math.cos(angle)
+            + flat.cross(axis).normalize() * flat.magnitude() * math.sin(angle)
+            + axis * vector.dot(axis)
+        )
+
+    @staticmethod
+    def _flatten_about(vector, axis):
+        axis = axis.normalize()
+        return vector - axis * vector.dot(axis)
+
+    def _king_goal_surface(self, top_left, bottom_right, goal_side):
+        goal_line = (bottom_right - top_left).flatten().normalize()
+        centre = (top_left + bottom_right) * 0.5
+        location = centre + Vector(y=goal_side * 93.15)
+        normal = Vector(y=-goal_side)
+        x_axis = (top_left - bottom_right).flatten().normalize()
+        y_axis = Vector(z=1)
+        size_x = max(top_left.flatten().dist(bottom_right.flatten()) - 186.3, 1)
+        size_y = max(abs(top_left.z - bottom_right.z) - 186.3, 1)
+        return location, normal, x_axis, y_axis, size_x, size_y, goal_line
+
+    def _king_goal_surface_limit(self, point, surface):
+        location, normal, x_axis, y_axis, size_x, size_y, goal_line = surface
+        relative = point - location
+        x = cap(x_axis.dot(relative), -size_x / 2, size_x / 2)
+        y = cap(y_axis.dot(relative), -size_y / 2, size_y / 2)
+        return location + x_axis * x + y_axis * y
+
+    def _king_goal_corrected_limits(self, ball, top_left, bottom_right):
+        goal_line = (bottom_right - top_left).flatten().normalize()
+        radius = 93.15
+        left_flat = (top_left - ball).normalize()
+        right_flat = (bottom_right - ball).normalize()
+        left_angle = math.asin(cap(radius / max(top_left.flatten().dist(ball.flatten()), radius), -1, 1))
+        right_angle = math.asin(cap(radius / max(bottom_right.flatten().dist(ball.flatten()), radius), -1, 1))
+        left_adjusted = top_left + self._rotate_about_axis(
+            left_flat, -left_angle, Vector(z=1)
+        ).cross(Vector(z=-1)).normalize() * radius
+        right_adjusted = bottom_right + self._rotate_about_axis(
+            right_flat, right_angle, Vector(z=1)
+        ).cross(Vector(z=1)).normalize() * radius
+
+        top = (top_left + bottom_right).flatten() * 0.5 + Vector(z=top_left.z)
+        bottom = (top_left + bottom_right).flatten() * 0.5 + Vector(z=bottom_right.z)
+        top_angle = math.asin(cap(
+            radius / max(top_left.flatten().dist(ball.flatten(),) if False else (top_left - ball).magnitude(), radius),
+            -1, 1
+        ))
+        top_vector = (top_left - ball).normalize()
+        top_adjusted = top + self._rotate_about_axis(
+            top_vector, -top_angle, goal_line
+        ).cross(-goal_line).normalize() * radius
+        bottom_vector = (bottom_right - ball).normalize()
+        bottom_angle = math.asin(cap(
+            radius / max((bottom_right - ball).magnitude(), radius), -1, 1
+        ))
+        bottom_adjusted = bottom + self._rotate_about_axis(
+            bottom_vector, bottom_angle, goal_line
+        ).cross(goal_line).normalize() * radius
+
+        corrected_left = (
+            top_left if self._flatten_about(top_left - ball, Vector(z=1)).dot(
+                self._flatten_about(top_left - bottom_right, Vector(z=1))
+            ) > 0 else left_adjusted
+        )
+        corrected_right = (
+            bottom_right if self._flatten_about(bottom_right - ball, Vector(z=1)).dot(
+                self._flatten_about(bottom_right - top_left, Vector(z=1))
+            ) > 0 else right_adjusted
+        )
+        corrected_top = (
+            top if self._flatten_about(top_left - ball, goal_line).dot(Vector(z=1)) > 0
+            else top_adjusted
+        )
+        corrected_bottom = (
+            bottom if self._flatten_about(bottom_right - ball, goal_line).dot(Vector(z=-1)) > 0
+            else bottom_adjusted
+        )
+        return corrected_left, corrected_right, corrected_top, corrected_bottom
+
+    def _king_goal_shot_target(self, agent, ball_location, ball_velocity, time_remaining):
+        # King.DefaultShotCheck -> Target.Clamp(Ball), including the predicted
+        # post-hit velocity and ball-radius-corrected goal opening.
+        if self.targets is not None and len(self.targets) >= 2:
+            a = self.targets[0]
+            b = self.targets[1]
+            a = a if isinstance(a, Vector) else Vector(*a)
+            b = b if isinstance(b, Vector) else Vector(*b)
+            goal_y = (a.y + b.y) * 0.5
+        else:
+            goal_y = 5120 * (1 if int(agent.team) == 0 else -1)
+        goal_side = 1 if goal_y >= 0 else -1
+        top_left = Vector(890 * goal_side, goal_y, 640)
+        bottom_right = Vector(-890 * goal_side, goal_y, 0)
+        surface = self._king_goal_surface(top_left, bottom_right, goal_side)
+        goal_line = surface[6]
+
+        car_final_velocity = (
+            (ball_location - agent.me.location) / max(time_remaining, 0.001)
+        ).cap(0, 2300)
+        ball_after_velocity = (
+            car_final_velocity
+            + self._flatten_about(ball_velocity, car_final_velocity.normalize()) * 0.8
+        )
+        corrected_left, corrected_right, corrected_top, corrected_bottom = (
+            self._king_goal_corrected_limits(
+                ball_location, top_left, bottom_right
+            )
+        )
+        perpendicular = goal_line.cross(Vector(z=-1))
+        centre = (top_left + bottom_right) * 0.5
+
+        if perpendicular.dot(ball_location - centre) > 0:
+            denominator = ball_after_velocity.dot(perpendicular)
+            if abs(denominator) < 0.001:
+                return self._king_goal_surface_limit(
+                    ball_location + (top_left - ball_location).normalize() * 1000,
+                    surface
+                )
+            time = abs(
+                (ball_location - top_left).dot(perpendicular) / denominator
+            )
+            predicted = (
+                ball_location + ball_after_velocity * time
+                + agent.gravity * (0.5 * time * time)
+            )
+            target = self._king_goal_surface_limit(predicted, surface)
+            horizontal = self._clamp_direction(
+                (target - ball_location).normalize(),
+                (corrected_left - ball_location).normalize(),
+                (corrected_right - ball_location).normalize(),
+                Vector(z=1)
+            )
+            direction = self._clamp_direction(
+                horizontal,
+                (corrected_top - ball_location).normalize(),
+                (corrected_bottom - ball_location).normalize(),
+                goal_line
+            )
+            denominator = direction.dot(perpendicular)
+            if abs(denominator) < 0.001:
+                return target
+            distance = abs(
+                (ball_location - top_left).dot(perpendicular) / denominator
+            )
+            return self._king_goal_surface_limit(
+                ball_location + direction * distance, surface
+            )
+
+        horizontal = self._clamp_direction(
+            ball_after_velocity.normalize(),
+            (corrected_left - ball_location).normalize(),
+            (corrected_right - ball_location).normalize(),
+            Vector(z=1)
+        )
+        direction = self._clamp_direction(
+            horizontal,
+            (corrected_top - ball_location).normalize(),
+            (corrected_bottom - ball_location).normalize(),
+            goal_line
+        )
+        return ball_location + direction.normalize() * 1000
 
     def _drive_to_arrive_target(self, agent, time_remaining):
         # RedUtils Arrive.Run: shape the approach direction, calculate its
@@ -5559,12 +6101,14 @@ class jump_shot:
                 getattr(latest_touch, "time_seconds", None)
             )
 
-        if self.shot_target is None:
-            self.shot_target = _relative_goal_aim_point(agent, self.targets)
-
         if not self.jumped and not self._read_intercept(agent, time_remaining):
             self._finish(agent, recover=agent.me.airborne)
             return
+
+        if self.shot_target is None:
+            self.shot_target = self._king_goal_shot_target(
+                agent, self.slice_location, self.slice_velocity, time_remaining
+            )
 
         if not self.started:
             self._set_target_location(
@@ -5667,10 +6211,11 @@ class jump_shot:
                 dodge_up = self.dodge_direction.cross(
                     self.dodge_direction.cross(-self.jump_surface_normal)
                 ).normalize()
-                defaultPD(
+                self._king_aim_at(
                     agent,
-                    agent.me.local(self.dodge_direction),
-                    up=agent.me.local(dodge_up)
+                    agent.me.location + self.dodge_direction,
+                    dodge_up,
+                    backwards=False
                 )
                 offset = self.target_location - predicted_car
                 if time_remaining > 0:
