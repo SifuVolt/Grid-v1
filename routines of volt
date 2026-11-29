@@ -4804,16 +4804,12 @@ class jump_shot:
         self.arrive_finished = False
 
     def update(self, shot):
-        # King commits to the jump once launched; do not reset the locked
-        # prediction slice or target after takeoff.
-        if self.jumped:
-            return
-        self.intercept_time = shot.intercept_time
-        self.targets = shot.targets
-        self.slice_location = None
-        self.slice_velocity = Vector()
-        self.shot_target = None
-        self.started = False
+        # RedUtils JumpShot owns the BallSlice it was constructed with. It
+        # does not replace that slice every frame when the shot finder offers
+        # another candidate of the same type. Keep the intercept locked;
+        # ShotValid and the 0.2s SetTargetLocation refresh decide whether it
+        # remains usable.
+        return
 
     @staticmethod
     def _surface_definitions():
