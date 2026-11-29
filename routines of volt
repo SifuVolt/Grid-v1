@@ -5213,7 +5213,7 @@ class jump_shot:
             self.jump_time = agent.time
         jump_elapsed = max(0.0, agent.time - self.jump_time)
 
-        if T <= -0.8 or (not agent.me.airborne and self.counter >= 3):
+        if T <= -0.1 or (not agent.me.airborne and self.counter >= 3):
             print(
                 f"[RUST JUMP SHOT] abort flight T={T:.3f} "
                 f"airborne={agent.me.airborne} counter={self.counter} "
@@ -5277,50 +5277,22 @@ class jump_shot:
                 1
             )
 
-        if self.counter == 3:
-            predicted_forward, predicted_right, predicted_up = (
-                self._predict_air_orientation(
-                    agent,
-                    min(max(0.0, T), 0.15),
-                    (
-                        agent.controller.roll,
-                        agent.controller.pitch,
-                        agent.controller.yaw
-                    )
-                )
-            )
-            # Molten's hitbox-intersection approach, evaluated with the
-            # predicted orientation rather than car-centre distance alone.
-            contact_distance = _predicted_hitbox_ball_gap(
-                agent,
-                xf,
-                self.ball_location,
-                predicted_forward,
-                predicted_right,
-                predicted_up
-            )
-            shot_alignment = predicted_forward.flatten().normalize().dot(
-                self.king_shot_direction.flatten().normalize()
-                if self.king_shot_direction is not None
-                else self.shot_vector.flatten().normalize()
-            )
-            contact_limit = 92.75 + 18.0
-            close_contact = (
-                T <= 0.15
-                and contact_distance <= contact_limit
-            )
-            aligned_contact = (
-                T <= 0.15
-                and contact_distance <= contact_limit + 25.0
-                and shot_alignment > 0.985
-            )
-            dodge_window_open = jump_elapsed <= 1.25
+        # RedUtils JumpShot timing: hold jump until 0.075 s remains
+        # (but at least 0.05 s after takeoff), release for three frames,
+        # then dodge at 0.05 s. Do not gate the flip on a stale ground
+        # approach target or a predicted hitbox-alignment threshold.
+        if self.counter < 3:
+            if T > 0.075 or jump_elapsed < 0.05:
+                agent.controller.jump = True
+            else:
+                agent.controller.jump = False
+                self.counter += 1
 
-            if (
-                (close_contact or aligned_contact)
-                and dodge_window_open
-                and local_target.x > 0
-            ):
+        elif self.counter == 3:
+            # Keep jump released after the required three frames while
+            # waiting for King's exact dodge timing.
+            agent.controller.jump = False
+            if T <= 0.05:
                 dodge_direction = (
                     self.king_shot_direction.flatten().normalize()
                     if self.king_shot_direction is not None
@@ -5335,8 +5307,7 @@ class jump_shot:
                 agent.last_flip_time = agent.time
                 print(
                     f"[KING JUMP SHOT] dodge "
-                    f"elapsed={jump_elapsed:.3f} "
-                    f"distance={contact_distance:.1f} T={T:.3f} "
+                    f"elapsed={jump_elapsed:.3f} T={T:.3f} "
                     f"pitch={self.king_dodge_input[0]:.3f} "
                     f"yaw={self.king_dodge_input[1]:.3f}",
                     flush=True
@@ -5345,26 +5316,10 @@ class jump_shot:
                 agent.controller.pitch = self.king_dodge_input[0]
                 agent.controller.yaw = self.king_dodge_input[1]
                 agent.controller.roll = 0.0
-            elif (
-                jump_elapsed > 1.25
-                or local_target.x <= 0
-                or (
-                    contact_distance > contact_limit + 150
-                    and T < 0.12
-                )
-            ):
-                print(
-                    f"[RUST JUMP SHOT] no dodge "
-                    f"local_x={local_target.x:.1f} "
-                    f"distance={contact_distance:.1f} "
-                    f"limit={contact_limit:.1f} T={T:.3f}",
-                    flush=True
-                )
-                self.counter = 5
 
         elif self.counter == 4:
             self.dodging = True
-            # RedUtils Dodge keeps the directional input active for 0.6 s
+            # RedUtils Dodge keeps directional input active for 0.6 s
             # when JumpShot hands off while already airborne.
             dodge_elapsed = max(
                 0.0, agent.time - self.king_dodge_start_time
@@ -5376,27 +5331,8 @@ class jump_shot:
                 agent.controller.jump = True
             else:
                 self.counter = 5
+
         elif self.counter == 5:
-            agent.pop()
-            agent.shooting = False
-            agent.shot_weight = -1
-            agent.shot_time = -1
-            agent.push(recovery())
-            return
-
-        if self.counter < 3:
-            if (
-                jump_elapsed <= jump_max_duration
-                and (
-                    jump_elapsed <= 0.10
-                    or hf <= self.offset_target.z
-                )
-            ):
-                agent.controller.jump = True
-            else:
-                self.counter += 1
-
-        if self.counter == 5:
             agent.pop()
             agent.shooting = False
             agent.shot_weight = -1
