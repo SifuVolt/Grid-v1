@@ -6093,14 +6093,12 @@ class Arrive:
                 self.target - self.direction * shift
             ).flatten()
 
-        shift_time = shift / max(usable_speed, 500.0) * 1.2
-        drive_time = max(
-            1.0 / 120.0,
-            self.time_remaining - shift_time
-        )
         drive_distance = car.location.flat_dist(shifted_target)
+        # RedUtils Arrive target speed: include both the drive to the
+        # shifted waypoint and the remaining waypoint-to-contact distance,
+        # divided by the actual time remaining until the intercept.
         target_speed = cap(
-            (drive_distance + shift) / drive_time,
+            (drive_distance + shift) / self.time_remaining,
             0.0,
             max_speed
         )
