@@ -1781,26 +1781,6 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             best_targets
         )
 
-    if type(routine) is jump_shot:
-        intercept_slice = min(
-            slices,
-            key=lambda s: abs(s.game_seconds - best_intercept_time)
-        )
-        routine.slice_location = best_ball_location.copy()
-        routine.slice_velocity = Vector(
-            intercept_slice.physics.velocity.x,
-            intercept_slice.physics.velocity.y,
-            intercept_slice.physics.velocity.z
-        )
-        routine.shot_target = jump_shot.default_shot_target(
-            agent,
-            routine.slice_location,
-            routine.slice_velocity,
-            time_to_intercept,
-            best_targets
-        )
-        routine._start_boost_amount = float(agent.me.boost)
-
     routine.contact_label = contact["label"]
     routine.contact_point = contact["contact_point"]
     routine.contact_normal = contact["normal"]
