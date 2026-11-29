@@ -4702,9 +4702,8 @@ class jump_shot:
         self.offset_target = None
         self.intercept_time = intercept_time
         self.targets = targets
-        # Reuse Aerial's predicted post-contact shot direction, but keep this
-        # as aim planning only; jump_shot retains its existing launch and
-        # nose-first dodge controller.
+        # Reuse Aerial's predicted post-contact shot direction for planning;
+        # King's AimAt and Dodge controllers own the airborne orientation.
         self._contact_aim = Aerial(
             intercept_time, targets, fast_aerial=False
         )
@@ -4927,40 +4926,6 @@ class jump_shot:
             local_pitch /= magnitude
         return local_pitch, local_yaw
 
-
-    def _set_jump_shot_orientation(self, agent):
-        local_shot_direction = agent.me.local(
-            self.shot_vector.flatten().normalize()
-        )
-        if local_shot_direction.flatten().magnitude() < 0.001:
-            local_shot_direction = agent.me.local(
-                self.ball_location - agent.me.location
-            ).flatten()
-
-        defaultPD(agent, local_shot_direction.flatten())
-
-        ball_is_airborne = self.ball_location.z > 130
-        ball_is_above_car = self.ball_location.z > agent.me.location.z + 65
-        hold_s = (
-            ball_is_airborne
-            and ball_is_above_car
-            and not self.quick_shot
-        )
-
-        if hold_s:
-            agent.controller.pitch = 1
-            yaw_command = agent.controller.yaw
-            if abs(yaw_command) > 0.08:
-                agent.controller.roll = -0.20 * sign(yaw_command)
-            else:
-                agent.controller.roll = 0
-
-        controls = (
-            agent.controller.roll,
-            agent.controller.pitch,
-            agent.controller.yaw
-        )
-        return local_shot_direction, hold_s, controls
 
     def update(self, shot):
         self.intercept_time = shot.intercept_time
