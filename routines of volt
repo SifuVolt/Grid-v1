@@ -4709,6 +4709,7 @@ class jump_shot:
         self.shot_target = None
         self.shot_direction = Vector()
         self.dodge_direction = Vector()
+        self.arrive_direction = Vector()
         self.target_location = None
         self.arrive_target = None
         self.surface_normal = Vector(z=1)
@@ -5084,6 +5085,10 @@ class jump_shot:
             car.location, ball_location
         )
         self.surface_normal = normal
+        if init:
+            # Arrive stores Direction in its constructor; refreshes only update
+            # its Target and RecoveryTime.
+            self.arrive_direction = self._flat_norm(self.shot_direction, normal)
         surface_name = self._jump_surface_name
         surface_definition = next(
             item for item in self._surface_definitions()
@@ -5818,7 +5823,10 @@ class jump_shot:
         top = (top_left + bottom_right).flatten() * 0.5 + Vector(z=top_left.z)
         bottom = (top_left + bottom_right).flatten() * 0.5 + Vector(z=bottom_right.z)
         top_angle = math.asin(cap(
-            radius / max(top_left.flatten().dist(ball.flatten(),) if False else (top_left - ball).magnitude(), radius),
+            radius / max(
+                self._flatten_about(top_left - ball, goal_line).magnitude(),
+                radius
+            ),
             -1, 1
         ))
         top_vector = (top_left - ball).normalize()
@@ -5827,7 +5835,11 @@ class jump_shot:
         ).cross(-goal_line).normalize() * radius
         bottom_vector = (bottom_right - ball).normalize()
         bottom_angle = math.asin(cap(
-            radius / max((bottom_right - ball).magnitude(), radius), -1, 1
+            radius / max(
+                self._flatten_about(bottom_right - ball, goal_line).magnitude(),
+                radius
+            ),
+            -1, 1
         ))
         bottom_adjusted = bottom + self._rotate_about_axis(
             bottom_vector, bottom_angle, goal_line
@@ -5985,10 +5997,13 @@ class jump_shot:
 
         car = agent.me
         kind = state["kind"]
-        if state["start_time"] is None:
+        if kind != "speedflip" and state["start_time"] is None:
             state["start_time"] = agent.time
             state["jumping"] = not car.airborne
-        elapsed = agent.time - state["start_time"]
+        elapsed = (
+            0.0 if kind == "speedflip"
+            else agent.time - state["start_time"]
+        )
 
         if kind == "dodge":
             jump_time = 0.1
@@ -6024,14 +6039,21 @@ class jump_shot:
 
         elif kind == "speedflip":
             agent.controller.throttle = 1
-            if state["flip_time"] if "flip_time" in state else False:
-                pass
-            if state["start_time"] == agent.time:
+            flip_time = state.get("flip_time")
+            if flip_time is None:
+                # Keep correcting the approach angle until velocity is aligned.
                 forward_speed = car.velocity.dot(car.forward)
-                angle = 0.06 * forward_speed / max(self._turn_radius(forward_speed), 0.01)
+                angle = (
+                    0.06 * forward_speed
+                    / max(self._turn_radius(forward_speed), 0.01)
+                )
                 direction = state["direction"]
-                left = self._rotate_about_axis(direction, angle, Vector(z=1)).flatten().normalize()
-                right = self._rotate_about_axis(direction, -angle, Vector(z=1)).flatten().normalize()
+                left = self._rotate_about_axis(
+                    direction, angle, Vector(z=1)
+                ).flatten().normalize()
+                right = self._rotate_about_axis(
+                    direction, -angle, Vector(z=1)
+                ).flatten().normalize()
                 if self._king_angle(car.velocity, left) < self._king_angle(car.velocity, right):
                     self._king_aim_at(agent, car.location + left)
                     if self._flat_angle(car.velocity, left, Vector(z=1)) < 0.05:
@@ -6043,25 +6065,23 @@ class jump_shot:
                         state["flip_time"] = agent.time
                         state["side"] = -1
             else:
-                flip_time = state.get("flip_time")
-                if flip_time is not None:
-                    phase = agent.time - flip_time
-                    if 0 < phase < 0.1:
-                        agent.controller.jump = True
-                    elif 0.12 < phase < 0.15:
-                        agent.controller.jump = True
-                        agent.controller.pitch = -1
-                        agent.controller.roll = state["side"] * 0.5
-                    elif 0.15 < phase < 0.75:
-                        agent.controller.pitch = 1
-                        agent.controller.roll = state["side"]
-                    elif 0.75 < phase < 0.9:
-                        agent.controller.pitch = 1
-                        agent.controller.handbrake = True
-                        agent.controller.roll = state["side"]
-                        agent.controller.yaw = state["side"]
-                    elif phase > 0.9:
-                        state["finished"] = True
+                phase = agent.time - flip_time
+                if 0 < phase < 0.1:
+                    agent.controller.jump = True
+                elif 0.12 < phase < 0.15:
+                    agent.controller.jump = True
+                    agent.controller.pitch = -1
+                    agent.controller.roll = state["side"] * 0.5
+                elif 0.15 < phase < 0.75:
+                    agent.controller.pitch = 1
+                    agent.controller.roll = state["side"]
+                elif 0.75 < phase < 0.9:
+                    agent.controller.pitch = 1
+                    agent.controller.handbrake = True
+                    agent.controller.roll = state["side"]
+                    agent.controller.yaw = state["side"]
+                elif phase > 0.9:
+                    state["finished"] = True
             if not self._inside_field(car.location, 150) or (
                 state.get("flip_time") is None and car.airborne
             ):
@@ -6300,7 +6320,7 @@ class jump_shot:
                     and waste_boost
                 ):
                     self._king_start_drive_action(
-                        "speedflip", car.location.flatten().direction(target.flatten())
+                        "speedflip", (target - car.location).flatten().normalize()
                     )
                 elif time_left > 1.25:
                     self._king_start_drive_action(
@@ -6390,10 +6410,9 @@ class jump_shot:
         radius_limited = (
             self._turn_radius_to_target(car, target) - 100 < turn_radius
         )
+        target_direction = self.arrive_direction
         angle_to_shot_direction = self._king_angle(
-            direction_to_target, self._flat_norm(
-                self.shot_direction, self.surface_normal
-            )
+            direction_to_target, target_direction
         )
 
         if (
@@ -6410,8 +6429,7 @@ class jump_shot:
         start = direction_to_target.cross(target_normal).normalize()
         end = direction_to_target.cross(-target_normal).normalize()
         approach_direction = self._clamp_direction(
-            self._flat_norm(self.shot_direction, self.surface_normal),
-            start, end, target_normal
+            target_direction, start, end, target_normal
         ).normalize()
         drive_target = self._limit_to_nearest_surface(
             target - approach_direction * offset
