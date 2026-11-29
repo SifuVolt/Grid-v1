@@ -136,7 +136,7 @@ def _shot_approach_target(agent, ball_location, offset_target, shot_vector, time
 
     # Once the staging point is reached, immediately commit to the ball.
     staging_distance = agent.me.location.flat_dist(staging_target)
-    if staging_distance <= max(180, staging_radius * 0.35):
+    if side_hint is None and staging_distance <= max(180, staging_radius * 0.35):
         return final_target
 
     return staging_target
@@ -5272,19 +5272,32 @@ class jump_shot:
                     self.approach_initialized = True
 
                 if self.approach_stage == 0:
-                    drive_target = _shot_approach_target(
-                        agent, self.ball_location, final_target,
-                        self.shot_vector, t_j, self.approach_side
+                    car_to_ball = (
+                        self.ball_location - agent.me.location
+                    ).flatten().normalize()
+                    shot_forward = self.shot_vector.flatten().normalize()
+                    current_alignment = (
+                        car_to_ball.dot(shot_forward)
+                        if car_to_ball.magnitude() > 0.001
+                        and shot_forward.magnitude() > 0.001 else 1.0
                     )
-                    if agent.me.location.flat_dist(drive_target) <= 220:
+                    if current_alignment >= 0.88:
                         self.approach_stage = 1
                         drive_target = final_target
-                        print(
-                            "[JUMP APPROACH] flank reached; committing to jump-shot contact",
-                            flush=True
-                        )
                     else:
-                        approach_ready = False
+                        drive_target = _shot_approach_target(
+                            agent, self.ball_location, final_target,
+                            self.shot_vector, t_j, self.approach_side
+                        )
+                        if agent.me.location.flat_dist(drive_target) <= 220:
+                            self.approach_stage = 1
+                            drive_target = final_target
+                            print(
+                                "[JUMP APPROACH] flank reached; committing to jump-shot contact",
+                                flush=True
+                            )
+                        else:
+                            approach_ready = False
             else:
                 self.approach_stage = 1
                 self.approach_initialized = True
@@ -5483,21 +5496,51 @@ class jump_shot:
             local_aim = agent.me.local(self.shot_vector.flatten())
 
         if self.counter < 3 and not self.dodging:
-            defaultPD(agent, local_aim, upside_down=False)
-            agent.controller.pitch = max(
-                agent.controller.pitch, -0.35
-            )
-            if (
-                self.ball_location.z > 130
-                and self.ball_location.z > agent.me.location.z + 65
-                and not self.quick_shot
-            ):
-                agent.controller.pitch = 1.0
-                agent.controller.roll = (
-                    -0.20 * sign(agent.controller.yaw)
-                    if abs(agent.controller.yaw) > 0.08
-                    else 0.0
+            if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
+                dodge_aim = self.wall_dodge_direction.normalize()
+                roof_aim = dodge_aim.cross(
+                    dodge_aim.cross(-self.wall_shot_normal)
+                ).normalize()
+                local_dodge_aim = agent.me.local(dodge_aim)
+                local_roof_aim = agent.me.local(roof_aim)
+                aim_angles = (
+                    math.atan2(local_dodge_aim.z, local_dodge_aim.x),
+                    math.atan2(local_dodge_aim.y, local_dodge_aim.x),
+                    math.atan2(local_roof_aim.y, local_roof_aim.z)
                 )
+                angular_velocity = agent.me.angular_velocity
+                agent.controller.steer = cap(
+                    (35 * (aim_angles[1] - angular_velocity.z * 0.01)) ** 3 / 10,
+                    -1, 1
+                )
+                agent.controller.pitch = cap(
+                    (35 * (aim_angles[0] + angular_velocity.y * 0.2)) ** 3 / 10,
+                    -1, 1
+                )
+                agent.controller.yaw = cap(
+                    (35 * (aim_angles[1] - angular_velocity.z * 0.15)) ** 3 / 10,
+                    -1, 1
+                )
+                agent.controller.roll = cap(
+                    (35 * (aim_angles[2] + angular_velocity.x * 0.25)) ** 3 / 10,
+                    -1, 1
+                )
+            else:
+                defaultPD(agent, local_aim, upside_down=False)
+                agent.controller.pitch = max(
+                    agent.controller.pitch, -0.35
+                )
+                if (
+                    self.ball_location.z > 130
+                    and self.ball_location.z > agent.me.location.z + 65
+                    and not self.quick_shot
+                ):
+                    agent.controller.pitch = 1.0
+                    agent.controller.roll = (
+                        -0.20 * sign(agent.controller.yaw)
+                        if abs(agent.controller.yaw) > 0.08
+                        else 0.0
+                    )
 
         if (
             self.counter < 3
