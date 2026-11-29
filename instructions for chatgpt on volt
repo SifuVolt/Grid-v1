@@ -1537,7 +1537,9 @@ class Bot(VirxERLU):
         # grounded Volt car on the floor, this is its exact flat-surface
         # tangent-circle calculation. Airborne cars use a conservative
         # straight-line fallback until landing-surface prediction is ported.
-        if position is None and car.airborne:
+        if position is None and (
+            car.airborne or abs(car.up.z) < 0.95
+        ):
             speed = max(0.0, motion.dot(facing))
             angle = math.acos(utils.cap(facing.dot(direction), -1.0, 1.0))
             after_turn = max(self._king_speed_after_turn(speed, angle), 1400.0)
@@ -1551,7 +1553,9 @@ class Bot(VirxERLU):
             rest = max(0.0, distance - boost_distance)
             return 0.25 + boost_leg + rest / max(max_speed, 1.0), boost_amount
 
-        up = Vector(z=1) if position is not None else car.up.normalize()
+        up = Vector(z=1)
+        if position is None and abs(car.up.z) < 0.95:
+            up = car.up.normalize()
         if up.magnitude() < 0.001:
             up = Vector(z=1)
         right = facing.cross(-up).normalize()
