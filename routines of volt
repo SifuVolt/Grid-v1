@@ -5192,13 +5192,13 @@ class jump_shot:
 
     @staticmethod
     def _flat_angle(first, second, normal):
-        a = first - normal * first.dot(normal)
-        b = second - normal * second.dot(normal)
-        if a.magnitude() < 0.001 or b.magnitude() < 0.001:
-            return 0.0
-        a = a.normalize()
-        b = b.normalize()
-        return math.acos(cap(a.dot(b), -1.0, 1.0))
+        # Vec3.FlatAngle(v, up): normalize in 3D first, then flatten;
+        # it does not renormalize the flattened vectors.
+        a = first.normalize()
+        b = second.normalize()
+        a = a - normal * a.dot(normal)
+        b = b - normal * b.dot(normal)
+        return math.acos(round(cap(a.dot(b), -1.0, 1.0), 4))
 
     @staticmethod
     def _flat_angle_signed(first, second, normal):
@@ -5723,7 +5723,11 @@ class jump_shot:
                 # flattening here, not the jump surface normal.
                 shot_flat = self.shot_direction.flatten().normalize()
                 car_flat = car_to_ball.flatten().normalize()
-                angle = math.acos(cap(car_flat.dot(shot_flat), -1, 1))
+                angle = math.acos(round(cap(
+                    self.shot_direction.normalize().flatten().dot(
+                        car_to_ball.normalize().flatten()
+                    ), -1, 1
+                ), 4))
 
                 if angle > 0.8:
                     if angle > 2:
