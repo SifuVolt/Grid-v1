@@ -4714,7 +4714,8 @@ _PC_CORNER_WIDTH = 1152.0
 
 
 def _pc_cap(value, low, high):
-    return max(low, min(high, value))
+    # Match RedUtils Utils.Cap's comparison semantics, including NaN pass-through.
+    return low if value < low else high if value > high else value
 
 
 def _pc_unit(value):
@@ -4737,7 +4738,9 @@ def _pc_flat_angle(a, b, normal):
     # RedUtils Vec3.FlatAngle(up): normalize, project, round dot to 4 decimals.
     a_flat = _pc_flat(a.normalize(), normal)
     b_flat = _pc_flat(b.normalize(), normal)
-    return math.acos(_pc_cap(round(a_flat.dot(b_flat), 4), -1, 1))
+    dot = a_flat.dot(b_flat)
+    rounded_dot = float("nan") if math.isnan(dot) else round(dot, 4)
+    return math.acos(_pc_cap(rounded_dot, -1, 1))
 
 
 def _pc_flat_distance(a, b, normal):
@@ -4764,9 +4767,11 @@ def _pc_clamp_direction(value, start, end, up):
 
 def _pc_quadratic(a, b, c):
     inside = b * b - 4 * a * c
-    if a == 0 or inside < 0:
+    if a == 0 or math.isnan(inside) or inside < 0:
         return (-1.0, -1.0)
     root = math.sqrt(inside)
+    if math.isnan(root):
+        return (-1.0, -1.0)
     return ((-b + root) / (2 * a), (-b - root) / (2 * a))
 
 
