@@ -88,7 +88,7 @@ def _contact_approach_from_label(ball_location, shot_vector, label, distance):
 
     return ball_location + normal * max(120, distance)
 
-def _shot_approach_target(agent, ball_location, offset_target, shot_vector, time_left):
+def _shot_approach_target(agent, ball_location, offset_target, shot_vector, time_left, side_hint=None):
     """
     Two-stage ground approach for a poorly aligned shot.
 
@@ -123,7 +123,10 @@ def _shot_approach_target(agent, ball_location, offset_target, shot_vector, time
 
     # Stay on the side the car currently occupies. This prevents the
     # staging point from jumping across the ball as the prediction updates.
-    car_side = sign((agent.me.location - ball_location).dot(lateral))
+    car_side = (
+        side_hint if side_hint is not None
+        else sign((agent.me.location - ball_location).dot(lateral))
+    )
     if car_side == 0:
         car_side = 1
 
@@ -490,6 +493,7 @@ class wall_approach:
                 )
                 next_routine.wall_plan_enabled = True
                 next_routine.wall_plan_mode = self.selected_mode
+                next_routine.wall_plan_target = shot_target
                 next_routine.approach_stage = 1
                 next_routine.approach_initialized = True
             agent.push(next_routine)
@@ -4945,6 +4949,7 @@ class jump_shot:
         self.wall_plan_enabled = False
         self.wall_plan_mode = "single"
         self.wall_plan = None
+        self.wall_plan_target = None
         self.wall_dodge_direction = None
         self.approach_stage = 0
         self.approach_initialized = False
@@ -5172,7 +5177,8 @@ class jump_shot:
         wall_plan = self.wall_plan
         if self.wall_plan_enabled and not self.jumping:
             wall_plan = WallShot.king_wall_plan(
-                agent, self.ball_location, self.ball_velocity, T, goal_aim,
+                agent, self.ball_location, self.ball_velocity, T,
+                self.wall_plan_target or goal_aim,
                 double_jump=self.wall_plan_mode == "double"
             )
             if wall_plan is None:
