@@ -654,7 +654,7 @@ class Bot(VirxERLU):
 
         # Outside that zone, retain the normal goal-directed shot planner.
         elif ball.y * side < 640:
-            shot = tools.find_shot(self, self.foe_goal_shot)
+            shot = tools.find_shot(self, self.foe_goal_shot, king_first=True)
 
             if shot is not None:
                 shot_type = "SHOT_FOUND"
@@ -1907,7 +1907,7 @@ class Bot(VirxERLU):
             action_kind = "save"
             shot = tools.find_shot(
                 self, self._king_save_targets(location),
-                can_ground=False
+                can_ground=False, king_first=True
             )
             action_target = getattr(shot, "offset_target", location) if shot is not None else location
         elif (
@@ -1922,7 +1922,7 @@ class Bot(VirxERLU):
                 Vector(-1200, -side * 5200, 1800),
                 Vector(1200, -side * 5200, 800)
             )
-            shot = tools.find_shot(self, clear_targets)
+            shot = tools.find_shot(self, clear_targets, king_first=True)
             action_target = getattr(shot, "offset_target", location) if shot is not None else self.foe_goal.location
         else:
             shot = tools.find_shot(self, self.foe_goal_shot)
