@@ -4936,7 +4936,7 @@ class _PCCar:
         self.right = agent.me.right.copy()
         self.up = agent.me.up.copy()
         self.angular_velocity = agent.me.angular_velocity.copy()
-        self.local_angular_velocity = agent.me.local(agent.me.angular_velocity)
+        self.local_angular_velocity = agent.me.angular_velocity.copy()
         self.boost = float(agent.me.boost)
         self.airborne = bool(agent.me.airborne)
         self.double_jumped = bool(getattr(agent.me, "doublejumped", False))
@@ -5075,7 +5075,7 @@ def _pc_get_eta(car, target, backwards=None, allow_dodges=True):
         backwards = _pc_best_backwards(car, target)
     distance, angle, radius = _pc_get_distance(car, target, backwards)
     turn_distance = angle * radius
-    distance = max(0.0, distance - turn_distance)
+    distance -= turn_distance
     surface_normal = (
         _PC_FIELD.nearest(car.location).normal
         if not car.airborne else _PC_FIELD.landing_surface(car, car.agent.gravity).normal
@@ -5129,7 +5129,8 @@ def _pc_aim_at(agent, target, backwards=False, up=None):
         math.atan2(local_target.y, local_target.x),
         math.atan2(local_up.y, local_up.z)
     )
-    local_angular = car.local(car.angular_velocity)
+    # Volt already stores angular_velocity in car-local coordinates.
+    local_angular = car.angular_velocity
     pd = lambda angle, rate: _pc_cap((35 * (angle + rate)) ** 3 / 10, -1, 1)
     agent.controller.steer = pd(angles[1], -local_angular.z * 0.01) * (-1 if backwards else 1)
     agent.controller.pitch = pd(angles[0], local_angular.y * 0.2)
@@ -5406,7 +5407,7 @@ class _PCDrive:
 
     def run(self, agent):
         car = _PCCar(agent)
-        self.time_remaining = self.distance(agent) / max(self.target_speed, 1)
+        self.time_remaining = _pc_safe_div(self.distance(agent), self.target_speed)
         target_surface = _PC_FIELD.nearest(self.target)
         if self.action is None:
             if not car.airborne:
@@ -5617,12 +5618,11 @@ class PartyCannonArrive:
             self.recovery_time = recovery_time
 
     def distance(self, agent):
-        return self.drive.distance(agent, self.target)
+        car = _PCCar(agent)
+        return _pc_get_distance(car, self.target, _pc_best_backwards(car, self.target))[0]
 
     def eta(self, agent):
-        # RedUtils Arrive.Eta delegates to its Drive instance, preserving the
-        # constructor's backwards decision and the live AllowDodges state.
-        return self.drive.eta(agent, self.target)
+        return _pc_get_eta(_PCCar(agent), self.target, None, True)
 
     def run(self, agent):
         car = _PCCar(agent)
