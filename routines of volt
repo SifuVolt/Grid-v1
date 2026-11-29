@@ -5284,7 +5284,7 @@ class jump_shot:
 
         delta_x = self.offset_target - xf
 
-        if self.counter < 3 and not self.dodging:
+        if self.counter < 4 and not self.dodging:
             # King's AimAt owns pitch, yaw, roll and roof orientation from
             # the first airborne frame. Remove Volt's separate pitch-back
             # override so it cannot fight the 3D orientation controller.
