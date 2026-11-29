@@ -5246,7 +5246,8 @@ class jump_shot:
                 if self.wall_shot_active
                 else self.offset_target.copy().flatten()
             )
-            final_target = cap_in_field(agent, final_target)
+            if not self.wall_shot_active:
+                final_target = cap_in_field(agent, final_target)
 
             # Use a separate staging target for the ground drive. Contact
             # geometry and every launch/reachability check remain tied to
@@ -5311,7 +5312,8 @@ class jump_shot:
                 self.approach_stage = 1
                 self.approach_initialized = True
 
-            drive_target = cap_in_field(agent, drive_target)
+            if not self.wall_shot_active:
+                drive_target = cap_in_field(agent, drive_target)
             local_final_target = agent.me.local_location(drive_target)
             angle_to_target = abs(
                 math.atan2(local_final_target.y, local_final_target.x)
