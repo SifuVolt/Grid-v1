@@ -5384,8 +5384,9 @@ class jump_shot:
             abs(first_angle) - math.acos(cap(radius / max(distance, 0.001), 0, 1)),
             0, 2 * math.pi
         )
-        self._last_drive_geometry = (distance, angle, radius)
-        return math.sqrt(max(distance * distance - radius * radius, 0)) + radius * angle
+        path_distance = math.sqrt(max(distance * distance - radius * radius, 0)) + radius * angle
+        self._last_drive_geometry = (path_distance, angle, radius)
+        return path_distance
 
     def _drive_eta(self, agent, target, backwards=False, allow_dodges=False):
         car = agent.me
