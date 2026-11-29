@@ -4725,9 +4725,208 @@ class jump_shot:
         self.wall_shot_normal = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
+        self.king_shot_direction = None
+        self.king_dodge_direction = None
+        self.king_dodge_input = None
+        self.king_dodge_start_time = -1.0
 
     def _predict_air_orientation(self, agent, horizon, controls):
         return _predict_car_orientation(agent, horizon, controls)
+
+    @staticmethod
+    def _king_nearest_surface(location):
+        # RedUtils Field.NearestSurface equivalent for Rocket League's six
+        # principal arena planes. Return the inward normal and a point on plane.
+        x_side = 1.0 if location.x >= 0 else -1.0
+        y_side = 1.0 if location.y >= 0 else -1.0
+        candidates = [
+            (abs(location.z), Vector(z=1), Vector()),
+            (abs(2044.0 - location.z), Vector(z=-1), Vector(z=2044.0)),
+            (
+                abs(4096.0 - abs(location.x)),
+                Vector(x=-x_side),
+                Vector(x=x_side * 4096.0)
+            ),
+            (
+                abs(5120.0 - abs(location.y)),
+                Vector(y=-y_side),
+                Vector(y=y_side * 5120.0)
+            )
+        ]
+        _, normal, plane_point = min(candidates, key=lambda item: item[0])
+        return normal, plane_point
+
+    @staticmethod
+    def _king_time_to_jump(normal, height, gravity):
+        # RedUtils Utils.TimeToJump, using the source Car constants.
+        jump_duration = 0.2
+        jump_velocity = 291.667
+        jump_acceleration = 1458.333
+        sticky_acceleration = 325.0
+        gravity_axis = normal.dot(gravity)
+        if gravity_axis == 0:
+            gravity_axis = -0.001
+
+        height_after_jump = (
+            jump_velocity * jump_duration
+            + jump_acceleration * jump_duration * jump_duration / 2
+            - sticky_acceleration * 0.05 * (jump_duration - 0.025)
+            + gravity_axis * jump_duration * jump_duration / 2
+        )
+        initial_velocity = (
+            jump_velocity - 16.25
+            + (gravity_axis + jump_acceleration) * jump_duration
+        )
+        final_velocity = math.sqrt(max(
+            initial_velocity * initial_velocity
+            + 2 * gravity_axis * (height - height_after_jump),
+            0.0
+        ))
+
+        if height < height_after_jump:
+            final_velocity = math.sqrt(max(
+                (jump_velocity - 16.25) ** 2
+                + 2 * (gravity_axis + jump_acceleration) * height,
+                0.0
+            ))
+            return (
+                (final_velocity - jump_velocity + 16.25)
+                / (gravity_axis + jump_acceleration)
+            )
+
+        return jump_duration + (
+            (final_velocity - initial_velocity) / gravity_axis
+        )
+
+    @staticmethod
+    def _king_predict_rotation(acceleration, time):
+        # RedUtils Utils.PredictRotation.
+        max_angular_velocity = 5.5
+        if acceleration * time > max_angular_velocity:
+            time_to_max = max_angular_velocity / acceleration
+            return (
+                (acceleration / 2) * time_to_max * time_to_max
+                + max_angular_velocity * (time - time_to_max)
+            )
+        return (acceleration / 2) * time * time
+
+    def _king_set_orientation_targets(self, agent):
+        # RedUtils JumpShot.SetTargetLocation's surface-relative ShotDirection
+        # and DodgeDirection calculation. The existing Volt contact target and
+        # shot-selection geometry remain untouched.
+        normal, plane_point = self._king_nearest_surface(self.ball_location)
+        height = (self.offset_target - plane_point).dot(normal)
+        shot_direction = self.shot_vector.normalize()
+        if shot_direction.magnitude() < 0.001:
+            shot_direction = (self.ball_location - agent.me.location).normalize()
+        if shot_direction.magnitude() < 0.001:
+            shot_direction = agent.me.forward.normalize()
+
+        angle = math.asin(cap(shot_direction.dot(normal), -1.0, 1.0))
+        jump_time = self._king_time_to_jump(
+            normal, max(height, 50.0) - 17.0, agent.gravity
+        )
+        dodge_angle = min(
+            min(angle + 0.25, math.pi * 0.4),
+            max(
+                self._king_predict_rotation(12.46, jump_time) + 0.2,
+                0.6
+            )
+        )
+        shot_angle = dodge_angle - 0.25
+
+        flat_shot = (
+            shot_direction - normal * shot_direction.dot(normal)
+        ).normalize()
+        if flat_shot.magnitude() < 0.001:
+            flat_shot = (
+                agent.me.forward
+                - normal * agent.me.forward.dot(normal)
+            ).normalize()
+        if flat_shot.magnitude() < 0.001:
+            flat_shot = Vector(x=1)
+
+        self.king_shot_direction = (
+            flat_shot * math.cos(shot_angle)
+            + normal * math.sin(shot_angle)
+        ).normalize()
+        self.king_dodge_direction = (
+            flat_shot * math.cos(dodge_angle)
+            + normal * math.sin(dodge_angle)
+        ).normalize()
+
+    @staticmethod
+    def _king_steer_pd(angle, rate):
+        return cap(((35.0 * (angle + rate)) ** 3) / 10.0, -1.0, 1.0)
+
+    def _king_aim_at(self, agent):
+        # Direct port of RedUtils RUBot.AimAt, including its roof/up target
+        # and local-angular-velocity feedback.
+        dodge_direction = self.king_dodge_direction
+        if dodge_direction is None or dodge_direction.magnitude() < 0.001:
+            dodge_direction = self.shot_vector.normalize()
+
+        surface_normal, _ = self._king_nearest_surface(agent.me.location)
+        target_up = dodge_direction.cross(
+            dodge_direction.cross(-surface_normal)
+        ).normalize()
+        if target_up.magnitude() < 0.001:
+            target_up = surface_normal
+
+        local_target = agent.me.local(dodge_direction)
+        local_up = agent.me.local(target_up)
+        target_pitch = math.atan2(local_target.z, local_target.x)
+        target_yaw = math.atan2(local_target.y, local_target.x)
+        target_roll = math.atan2(local_up.y, local_up.z)
+
+        # VirxERLU's angular_velocity wrapper is already car-local.
+        angular_velocity = agent.me.angular_velocity
+        agent.controller.steer = self._king_steer_pd(
+            target_yaw, -angular_velocity.z * 0.01
+        )
+        agent.controller.pitch = self._king_steer_pd(
+            target_pitch, angular_velocity.y * 0.2
+        )
+        agent.controller.yaw = self._king_steer_pd(
+            target_yaw, -angular_velocity.z * 0.15
+        )
+        agent.controller.roll = self._king_steer_pd(
+            target_roll, angular_velocity.x * 0.25
+        )
+
+    @staticmethod
+    def _king_dodge_controls(agent, world_direction):
+        # Direct port of RedUtils Dodge.Run's world-to-local conversion.
+        direction = world_direction.flatten().normalize()
+        forward = agent.me.forward.flatten().normalize()
+        if direction.magnitude() < 0.001 or forward.magnitude() < 0.001:
+            return 0.0, 0.0
+
+        # Vec3.Cross() in RedUtils is (y, -x, 0).
+        forward_cross = Vector(forward.y, -forward.x, 0)
+        local_yaw = -forward_cross.dot(direction)
+        local_pitch = -forward.dot(direction)
+
+        forward_velocity = agent.me.forward.dot(agent.me.velocity)
+        speed_fraction = abs(forward_velocity) / max_speed
+        backwards_dodge = (
+            local_yaw < 0
+            if abs(forward_velocity) < 100
+            else ((local_yaw >= 0) != (forward_velocity > 0))
+        )
+
+        if backwards_dodge:
+            local_yaw /= (16.0 / 15.0) * (1.0 + 1.5 * speed_fraction)
+        local_pitch /= 1.0 + 0.9 * speed_fraction
+
+        magnitude = math.sqrt(
+            local_yaw * local_yaw + local_pitch * local_pitch
+        )
+        if magnitude > 0:
+            local_yaw /= magnitude
+            local_pitch /= magnitude
+        return local_pitch, local_yaw
+
 
     def _set_jump_shot_orientation(self, agent):
         local_shot_direction = agent.me.local(
@@ -4891,6 +5090,7 @@ class jump_shot:
         self.offset_target = self._contact_aim._party_cannon_hitbox_target(
             agent, self.ball_location, self.shot_vector
         )
+        self._king_set_orientation_targets(agent)
         self.contact_approach_target = self.offset_target.copy()
         self.contact_point = self.ball_location - self.shot_vector * 92.75
 
@@ -5090,21 +5290,10 @@ class jump_shot:
             local_aim = agent.me.local(self.shot_vector.flatten())
 
         if self.counter < 3 and not self.dodging:
-            defaultPD(agent, local_aim, upside_down=False)
-            agent.controller.pitch = max(
-                agent.controller.pitch, -0.35
-            )
-            if (
-                self.ball_location.z > 130
-                and self.ball_location.z > agent.me.location.z + 65
-                and not self.quick_shot
-            ):
-                agent.controller.pitch = 1.0
-                agent.controller.roll = (
-                    -0.20 * sign(agent.controller.yaw)
-                    if abs(agent.controller.yaw) > 0.08
-                    else 0.0
-                )
+            # King's AimAt owns pitch, yaw, roll and roof orientation from
+            # the first airborne frame. Remove Volt's separate pitch-back
+            # override so it cannot fight the 3D orientation controller.
+            self._king_aim_at(agent)
 
         if (
             self.counter < 3
@@ -5171,22 +5360,28 @@ class jump_shot:
                 and local_target.x > 0
             ):
                 dodge_direction = (
-                    local_ball.normalize()
-                    if local_ball.magnitude() > 1
-                    else Vector(x=1)
+                    self.king_shot_direction.flatten().normalize()
+                    if self.king_shot_direction is not None
+                    else self.shot_vector.flatten().normalize()
                 )
-                self.dodge_direction = dodge_direction
+                self.king_dodge_input = self._king_dodge_controls(
+                    agent, dodge_direction
+                )
+                self.king_dodge_start_time = agent.time
                 self.counter = 4
+                self.dodging = True
                 agent.last_flip_time = agent.time
                 print(
-                    f"[RUST JUMP SHOT] forward dodge "
+                    f"[KING JUMP SHOT] dodge "
                     f"elapsed={jump_elapsed:.3f} "
-                    f"distance={contact_distance:.1f} T={T:.3f}",
+                    f"distance={contact_distance:.1f} T={T:.3f} "
+                    f"pitch={self.king_dodge_input[0]:.3f} "
+                    f"yaw={self.king_dodge_input[1]:.3f}",
                     flush=True
                 )
                 agent.controller.jump = True
-                agent.controller.pitch = -dodge_direction.x
-                agent.controller.yaw = dodge_direction.y
+                agent.controller.pitch = self.king_dodge_input[0]
+                agent.controller.yaw = self.king_dodge_input[1]
                 agent.controller.roll = 0.0
             elif (
                 jump_elapsed > 1.25
@@ -5207,6 +5402,18 @@ class jump_shot:
 
         elif self.counter == 4:
             self.dodging = True
+            # RedUtils Dodge keeps the directional input active for 0.6 s
+            # when JumpShot hands off while already airborne.
+            dodge_elapsed = max(
+                0.0, agent.time - self.king_dodge_start_time
+            )
+            if dodge_elapsed < 0.6 and self.king_dodge_input is not None:
+                agent.controller.pitch = self.king_dodge_input[0]
+                agent.controller.yaw = self.king_dodge_input[1]
+                agent.controller.roll = 0.0
+                agent.controller.jump = True
+            else:
+                self.counter = 5
         elif self.counter == 5:
             agent.pop()
             agent.shooting = False
