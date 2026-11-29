@@ -1603,11 +1603,12 @@ class Bot(VirxERLU):
         enemy_eta = 6.0
         enemy_intercept = None
         enemy_power = 0.0
+        enemy_indices = {foe.index for foe in self.foes}
         for car in cars:
             intercept, eta = self._king_first_intercept(car)
             if eta < fastest_eta:
                 fastest_eta = eta
-            if car.team != self.team and eta < enemy_eta:
+            if car.index in enemy_indices and eta < enemy_eta:
                 location = self._king_slice_location(intercept)
                 if (self.foe_goal.location - car.location).normalize().dot(
                     (car.location - location).normalize()
@@ -1617,6 +1618,8 @@ class Bot(VirxERLU):
                     enemy_power = self._king_calculate_power(car, intercept, eta)
 
         own_intercept, own_eta = self._king_first_intercept(self.me)
+        if own_intercept is None:
+            own_eta = 6.0
         own_location = self._king_slice_location(own_intercept)
         own_has_possession = (
             fastest_eta > own_eta - 0.2
