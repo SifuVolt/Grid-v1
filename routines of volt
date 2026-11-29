@@ -5938,6 +5938,20 @@ class jump_shot:
                 and abs(abs(top_left.x) - 890) < 300
                 and abs(abs(bottom_right.x) - 890) < 300
                 and abs(top_left.y - bottom_right.y) < 100
+                and (
+                    (
+                        abs(top_left.z - 320) < 150
+                        and abs(bottom_right.z - 320) < 150
+                    )
+                    or (
+                        abs(top_left.z - 640) < 100
+                        and abs(bottom_right.z) < 100
+                    )
+                    or (
+                        abs(bottom_right.z - 640) < 100
+                        and abs(top_left.z) < 100
+                    )
+                )
             )
             if is_goal_target:
                 # Target(Goal) uses goal corners; the anti-goal constructor
