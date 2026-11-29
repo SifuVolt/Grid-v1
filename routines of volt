@@ -4821,19 +4821,20 @@ class jump_shot:
                 best = (distance, normal, projected, name)
         return best[1], best[2], best[0], best[3]
 
-    @classmethod
-    def _best_jumping_surface(cls, car_location, target_location):
-        car_normal, car_projection, _, car_name = cls._nearest_surface(
+    def _best_jumping_surface(self, car_location, target_location):
+        car_normal, car_projection, _, car_name = self._nearest_surface(
             car_location
         )
-        car_target, car_distance = cls._surface_projection(
+        car_target, car_distance = self._surface_projection(
             target_location, car_normal, car_projection, car_name
         )
         if car_distance < 300:
+            self._jump_surface_name = car_name
             return car_normal, car_target
-        target_normal, target_projection, _, target_name = cls._nearest_surface(
+        target_normal, target_projection, _, target_name = self._nearest_surface(
             target_location
         )
+        self._jump_surface_name = target_name
         return target_normal, target_projection
 
     @classmethod
@@ -5061,18 +5062,17 @@ class jump_shot:
             car.location, ball_location
         )
         self.surface_normal = normal
+        surface_name = self._jump_surface_name
+        surface_definition = next(
+            item for item in self._surface_definitions()
+            if item[0] == surface_name
+        )
         target = ball_location - self.shot_direction * 165
         projected_target, _ = self._surface_projection(
             target,
             normal,
-            next(
-                plane for candidate, plane, name in self._surface_candidates()
-                if candidate.dot(normal) > 0.999
-            ),
-            next(
-                name for candidate, plane, name in self._surface_candidates()
-                if candidate.dot(normal) > 0.999
-            )
+            surface_definition[1],
+            surface_name
         )
         target_height = (target - projected_target).dot(normal)
         shot_angle = math.asin(cap(self.shot_direction.dot(normal), -1, 1))
@@ -5102,26 +5102,14 @@ class jump_shot:
         ball_surface_target, _ = self._surface_projection(
             ball_location,
             normal,
-            next(
-                plane for candidate, plane, name in self._surface_candidates()
-                if candidate.dot(normal) > 0.999
-            ),
-            next(
-                name for candidate, plane, name in self._surface_candidates()
-                if candidate.dot(normal) > 0.999
-            )
+            surface_definition[1],
+            surface_name
         )
         target_surface_target, _ = self._surface_projection(
             target,
             normal,
-            next(
-                plane for candidate, plane, name in self._surface_candidates()
-                if candidate.dot(normal) > 0.999
-            ),
-            next(
-                name for candidate, plane, name in self._surface_candidates()
-                if candidate.dot(normal) > 0.999
-            )
+            surface_definition[1],
+            surface_name
         )
         ball_height = (ball_location - ball_surface_target).dot(normal)
         target_height = (target - target_surface_target).dot(normal)
@@ -5170,14 +5158,8 @@ class jump_shot:
         self.arrive_target = self._surface_projection(
             target,
             normal,
-            next(
-                plane for candidate, plane, name in self._surface_candidates()
-                if candidate.dot(normal) > 0.999
-            ),
-            next(
-                name for candidate, plane, name in self._surface_candidates()
-                if candidate.dot(normal) > 0.999
-            )
+            surface_definition[1],
+            surface_name
         )[0]
 
     def _ready_to_jump(self, agent, time_remaining, time_to_jump):
