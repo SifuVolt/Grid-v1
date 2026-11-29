@@ -5450,9 +5450,10 @@ class jump_shot:
         if between:
             return direction
         boundary = end if start.dot(vector) < end.dot(vector) else start
+        boundary_flat = boundary - normal * boundary.dot(normal)
+        direction_flat = direction - normal * direction.dot(normal)
         return (
-            boundary.flatten(normal).normalize()
-            * direction.flatten(normal).magnitude()
+            boundary_flat.normalize() * direction_flat.magnitude()
             + normal * direction.dot(normal)
         )
 
@@ -5699,12 +5700,10 @@ class jump_shot:
                 car_to_ball = (
                     self.slice_location - contact_car
                 ).normalize()
-                shot_flat = self._flat_norm(
-                    self.shot_direction, self.jump_surface_normal
-                )
-                car_flat = self._flat_norm(
-                    car_to_ball, self.jump_surface_normal
-                )
+                # King uses Vec3.FlatAngle/FlatNorm with their default world-Z
+                # flattening here, not the jump surface normal.
+                shot_flat = self.shot_direction.flatten().normalize()
+                car_flat = car_to_ball.flatten().normalize()
                 angle = math.acos(cap(car_flat.dot(shot_flat), -1, 1))
 
                 if angle > 0.8:
