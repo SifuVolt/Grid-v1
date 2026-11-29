@@ -1301,9 +1301,19 @@ class Aerial:
         )
         safe_time = max(time_remaining, dt)
         if car_final_velocity is None:
+            # Preserve the signed world-space approach vector. Vector.cap()
+            # clamps each component independently, so cap(0, max_speed)
+            # erased every negative component and skewed the predicted
+            # post-impact direction for leftward / negative-Y approaches.
+            estimated_velocity = (
+                ball - agent.me.location
+            ) / safe_time
+            estimated_speed = estimated_velocity.magnitude()
             car_final_velocity = (
-                (ball - agent.me.location) / safe_time
-            ).cap(0, max_speed)
+                estimated_velocity
+                if estimated_speed <= max_speed
+                else estimated_velocity.normalize() * max_speed
+            )
 
         velocity_for_power = (
             car_final_velocity * 6 + ball_velocity
@@ -4984,7 +4994,9 @@ class jump_shot:
             )
             normal_ready = (
                 (close_enough or aligned)
-                and T <= self.needed_jump_time * 1.08
+                # Launch on the prejump window used by Arrive, not after
+                # waiting until the jump trajectory is almost out of time.
+                and T <= self.needed_jump_time * 1.15
             )
 
             if normal_ready and runtime_reachable:
@@ -6077,18 +6089,28 @@ class Arrive:
             turn_angle = math.pi
         turn_time = turn_radius * turn_angle / max(usable_speed, 500.0)
 
-        # King's RedUtils Arrive direction offset: min(distance * .4,
-        # speed * .8). The offset is suppressed when the turn cannot fit
-        # before arrival, preventing a late, unnecessary detour.
+        # The contact target is already a hitbox-aware standoff point.
+        # Add only a small RedUtils-style setup offset on the attacking
+        # side; stacking the original 0.4*distance / 0.8*speed offset here
+        # moved the car far behind an already-offset contact target.
+        ball_depth = agent.ball.location.y * side(agent.team)
+        attacking_room = cap((-ball_depth + 250.0) / 1500.0, 0.0, 1.0)
+        time_to_set_up = cap(
+            (self.time_remaining - turn_time - 0.10) / 0.75,
+            0.0,
+            1.0
+        )
         if (
             self.direction.magnitude() > 0.001
             and distance > turn_radius * 1.1
-            and self.time_remaining > turn_time + 0.10
+            and attacking_room > 0.0
+            and time_to_set_up > 0.0
         ):
             shift = min(
-                distance * 0.40,
-                cap(speed, 1410.0, max_speed) * 0.80
-            )
+                320.0,
+                distance * 0.12,
+                cap(speed, 900.0, max_speed) * 0.16
+            ) * attacking_room * time_to_set_up
             shifted_target = (
                 self.target - self.direction * shift
             ).flatten()
