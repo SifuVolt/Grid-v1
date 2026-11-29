@@ -5528,7 +5528,9 @@ class _PCDrive:
                         elif car.location.z > 100 and not car.double_jumped and (
                             car.airborne or car.velocity.dot(Vector(z=1)) < 200
                         ):
-                            wavedash = _PCWavedash(self.target.flatten() - car.location.flatten())
+                            wavedash = _PCWavedash(
+                                _pc_flat_norm(self.target - car.location)
+                            )
                             if time_left > wavedash.duration:
                                 self.action = wavedash
                 elif (
