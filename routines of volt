@@ -6460,6 +6460,7 @@ class jump_shot:
         # its reverse choice and active subaction survive frame-to-frame.
         car = agent.me
         target = self.arrive_target
+        time_remaining = max(time_remaining, 0.001)
         speed = car.velocity.magnitude()
 
         if self.drive_backwards is None:
@@ -6575,7 +6576,7 @@ class jump_shot:
             agent.shooting = True
 
         time_remaining = self.intercept_time - agent.time
-        if time_remaining <= 0.001 or time_remaining > 6:
+        if time_remaining > 6:
             self._finish(agent, recover=agent.me.airborne)
             return
 
