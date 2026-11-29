@@ -1,4 +1,4 @@
-from util.routines import Aerial, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
+from util.routines import Aerial, WallShot, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
 from util.utils import Vector, math, side, cap
 from util.grid_double_jump import find_double_jump as grid_find_double_jump
 
@@ -320,16 +320,20 @@ def find_wall_drive(agent, cap_=5.0):
         )
         return Vector(goal.x, goal_y, height)
 
-    def reachable_ground(ball_pos, time_value, contact_offset, double):
-        shot_target = target_point(ball_pos)
-        offset = (shot_target - ball_pos).normalize()
-        if offset.magnitude() < 0.001:
-            return False, 0.0
-        approach = ball_pos - offset * contact_offset
-        jump_time, _ = _noob_wall_jump_time(
-            _noob_wall_get_dist(approach), double
+    def reachable_ground(ball_pos, ball_velocity, time_value, double):
+        plan = WallShot.king_wall_plan(
+            agent,
+            ball_pos,
+            ball_velocity,
+            time_value,
+            target_point(ball_pos),
+            double_jump=bool(double)
         )
-        approach.z += 325.0 * jump_time * jump_time
+        if plan is None:
+            return False, 0.0
+
+        approach = plan["target_location"]
+        jump_time = plan["jump_time"]
         transformed_target = used_ball_transform(car_location, approach)
         required_distance = transformed_target.dist(car_surface)
         ticks_charging = max(0, min(600, round(time_value * 120)))
@@ -366,6 +370,11 @@ def find_wall_drive(agent, cap_=5.0):
             break
         raw = ball_slice.physics.location
         ball_pos = Vector(raw.x, raw.y, raw.z)
+        ball_velocity = Vector(
+            ball_slice.physics.velocity.x,
+            ball_slice.physics.velocity.y,
+            ball_slice.physics.velocity.z
+        )
 
         # Only wall families accepted by Volt's existing policy: side walls
         # and the opponent back wall, never the own back wall or goal mouth.
@@ -399,7 +408,7 @@ def find_wall_drive(agent, cap_=5.0):
 
         if target_t[0] == max_t:
             can_hit, jump_time = reachable_ground(
-                ball_pos, time_value, 134.85, 0
+                ball_pos, ball_velocity, time_value, 0
             )
             if can_hit:
                 if jump_time > 1.45:
@@ -411,7 +420,7 @@ def find_wall_drive(agent, cap_=5.0):
 
         if target_t[1] == max_t:
             can_hit, jump_time = reachable_ground(
-                ball_pos, time_value, 92.75, 1
+                ball_pos, ball_velocity, time_value, 1
             )
             if can_hit:
                 if jump_time > 1.45:
