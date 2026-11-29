@@ -5645,7 +5645,7 @@ class PartyCannonArrive:
             )
             turn_radius = _pc_turn_radius(_pc_cap(car_speed, 500, _PC_MAX_SPEED)) * 1.2
             if target_speed < 2200 or self.arrival_time < 0:
-                shift *= _pc_cap((shift - additional_shift) / max(turn_radius, 1), 0, 1)
+                shift *= _pc_cap((shift - additional_shift) / turn_radius, 0, 1)
             else:
                 shift = 0
             left_direction = _pc_unit(direction_to_target.cross(surface_normal))
@@ -5688,6 +5688,13 @@ def _pc_safe_div(numerator, denominator):
     return math.copysign(float("inf"), numerator)
 
 
+def _pc_asin(value):
+    # MathF.Asin returns NaN outside [-1, 1]; Python math.asin raises.
+    if value < -1 or value > 1:
+        return float("nan")
+    return math.asin(value)
+
+
 def _pc_rotate(value, angle, axis):
     axis = _pc_unit(axis)
     flat = _pc_flat(value, axis)
@@ -5726,14 +5733,12 @@ class _PCTarget:
         up = Vector(z=1)
         radius = 93.15
 
-        left_angle = math.asin(_pc_cap(
-            _pc_safe_div(radius, _pc_flat_distance(top_left, ball_location, up)),
-            -1, 1
-        ))
-        right_angle = math.asin(_pc_cap(
-            _pc_safe_div(radius, _pc_flat_distance(bottom_right, ball_location, up)),
-            -1, 1
-        ))
+        left_angle = _pc_asin(
+            _pc_safe_div(radius, _pc_flat_distance(top_left, ball_location, up))
+        )
+        right_angle = _pc_asin(
+            _pc_safe_div(radius, _pc_flat_distance(bottom_right, ball_location, up))
+        )
         left_adjusted = top_left + _pc_unit(
             _pc_rotate(_pc_unit(top_left - ball_location), -left_angle, up).cross(-up)
         ) * radius
@@ -5743,14 +5748,12 @@ class _PCTarget:
 
         top = (top_left + bottom_right).flatten() / 2 + up * top_left.z
         bottom = (top_left + bottom_right).flatten() / 2 + up * bottom_right.z
-        top_angle = math.asin(_pc_cap(
-            _pc_safe_div(radius, _pc_flat_distance(top_left, ball_location, goal_line)),
-            -1, 1
-        ))
-        bottom_angle = math.asin(_pc_cap(
-            _pc_safe_div(radius, _pc_flat_distance(bottom_right, ball_location, goal_line)),
-            -1, 1
-        ))
+        top_angle = _pc_asin(
+            _pc_safe_div(radius, _pc_flat_distance(top_left, ball_location, goal_line))
+        )
+        bottom_angle = _pc_asin(
+            _pc_safe_div(radius, _pc_flat_distance(bottom_right, ball_location, goal_line))
+        )
         top_adjusted = top + _pc_unit(
             _pc_rotate(_pc_unit(top_left - ball_location), -top_angle, goal_line).cross(-goal_line)
         ) * radius
@@ -5851,8 +5854,6 @@ class _PCJumpShotDodgeRoutine:
             agent.shooting = False
             agent.shot_weight = -1
             agent.shot_time = -1
-            if agent.me.airborne:
-                agent.push(recovery())
 
 
 def _pc_target_team(agent, targets):
@@ -6087,7 +6088,7 @@ class jump_shot:
         surface = _PC_FIELD.nearest(slice_location)
         normal = surface.normal
         height = (self.target_location - surface.limit(self.target_location)).dot(normal)
-        angle = math.asin(_pc_cap(self.shot_direction.dot(normal), -1, 1))
+        angle = _pc_asin(self.shot_direction.dot(normal))
         jump_rotation_time = _pc_time_to_jump(agent, normal, max(height, 50) - 17, False)
         dodge_angle = min(
             min(angle + 0.25, math.pi * 0.4),
@@ -6168,13 +6169,10 @@ class jump_shot:
         )
 
     def _finish(self, agent, recover=True):
-        if agent.stack and agent.stack[-1] is self:
-            agent.pop()
+        agent.pop()
         agent.shooting = False
         agent.shot_weight = -1
         agent.shot_time = -1
-        if recover and agent.me.airborne:
-            agent.push(recovery())
 
     def run(self, agent: VirxERLU):
         if not agent.shooting:
