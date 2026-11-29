@@ -379,7 +379,10 @@ class wall_approach:
         if (
             self.wall_plan is None
             or self.wall_plan_update_time < 0
-            or agent.time - self.wall_plan_update_time >= 0.2
+            or (
+                agent.time - self.wall_plan_update_time >= 0.2
+                and T > self.wall_plan["jump_time"] + 0.2
+            )
         ):
             self.wall_plan = WallShot.king_wall_plan(
                 agent, ball, ball_velocity, T, shot_target,
@@ -5193,7 +5196,10 @@ class jump_shot:
             if (
                 self.wall_plan is None
                 or self.wall_plan_last_update < 0
-                or agent.time - self.wall_plan_last_update >= 0.2
+                or (
+                    agent.time - self.wall_plan_last_update >= 0.2
+                    and T > self.wall_plan["jump_time"] + 0.2
+                )
             ):
                 wall_plan = WallShot.king_wall_plan(
                     agent, self.ball_location, self.ball_velocity, T,
