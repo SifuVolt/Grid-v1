@@ -5241,7 +5241,11 @@ class jump_shot:
         # ------------------------- GROUND APPROACH -------------------------
         if not self.jumping:
             t_j = T - self.needed_jump_time * 1.15
-            final_target = self.offset_target.copy().flatten()
+            final_target = (
+                self.offset_target.copy()
+                if self.wall_shot_active
+                else self.offset_target.copy().flatten()
+            )
             final_target = cap_in_field(agent, final_target)
 
             # Use a separate staging target for the ground drive. Contact
@@ -5314,14 +5318,18 @@ class jump_shot:
             )
 
             vf = agent.me.velocity + agent.gravity * T
-            if agent.me.airborne:
+            if self.wall_shot_active:
+                distance_remaining = agent.me.location.dist(final_target)
+                drive_distance_remaining = agent.me.location.dist(drive_target)
+            elif agent.me.airborne:
                 distance_remaining = agent.me.local_location(
                     self.offset_target.flatten()
                 ).x
+                drive_distance_remaining = agent.me.location.flat_dist(drive_target)
             else:
                 distance_remaining = agent.me.location.flat_dist(final_target)
+                drive_distance_remaining = agent.me.location.flat_dist(drive_target)
             distance_remaining -= agent.me.hitbox.length / 3
-            drive_distance_remaining = agent.me.location.flat_dist(drive_target)
             speed_distance_remaining = max(
                 distance_remaining, drive_distance_remaining
             )
@@ -5351,16 +5359,31 @@ class jump_shot:
                     min(current_forward_speed, 1200)
                 )
 
-            _, velocity = defaultDrive(
-                agent, drive_speed, local_final_target
-            )
+            if self.wall_shot_active and self.wall_shot_normal is not None:
+                wall_angles = defaultPD(
+                    agent,
+                    local_final_target,
+                    up=agent.me.local(self.wall_shot_normal)
+                )
+                defaultThrottle(
+                    agent, drive_speed, wall_angles, local_final_target
+                )
+                velocity = agent.me.local(agent.me.velocity).x
+            else:
+                _, velocity = defaultDrive(
+                    agent, drive_speed, local_final_target
+                )
             if abs(velocity) < 0.001:
                 velocity = 1.0
 
             local_offset_target = agent.me.local_location(
-                self.offset_target.flatten()
+                self.offset_target
+                if self.wall_shot_active
+                else self.offset_target.flatten()
             )
-            local_vf = agent.me.local(vf.flatten())
+            local_vf = agent.me.local(
+                vf if self.wall_shot_active else vf.flatten()
+            )
             time_to_contact = speed_distance_remaining / (
                 velocity + dodge_impulse(agent)
             )
