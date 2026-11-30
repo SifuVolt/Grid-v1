@@ -148,6 +148,17 @@ class Bot(VirxERLU):
         ball = self.ball.location
         car = self.me
 
+        # Noob Black's role election decides whether the deepest player
+        # is also the active challenger. A goalie may aerial only when the
+        # team-role calculation has selected that same car to challenge.
+        if self.friends:
+            attacker_index, goalie_index, _ = self.get_grid_team_roles()
+            if (
+                self.me.index == goalie_index
+                and self.me.index != attacker_index
+            ):
+                return False
+
         # Ball must be high and in our half.
         ball_depth = ball.y * side
         if ball.z < 350 or ball_depth < 0:
@@ -222,82 +233,229 @@ class Bot(VirxERLU):
         fast = self.ball.velocity.magnitude() > 350
         return moved or fast
     def should_prioritize_ball(self, ignore_teammate=False):
-        my_distance = self.me.location.dist(self.ball.location)
+        """
+        Mode-specific ball prioritization.
 
-        # Never double-commit when a teammate is clearly closer.
-        if self.friends and not ignore_teammate:
-            teammate_distance = min(
-                friend.location.dist(self.ball.location)
-                for friend in self.friends
-            )
+        1v1: Aggressive, but avoid bad challenges.
+        2v2: Balanced challenges with teammate awareness.
+        3v3: Aggressive pressure, especially in the attacking half.
+        """
 
-            if teammate_distance + 300 < my_distance:
-                return False
+        # Enemy reach is checked before a shot routine is committed. Once an
+        # ordinary shot is running, do not re-run that enemy gate and retreat
+        # midway through the action; teammate ownership is handled separately
+        # by should_commit_to_shot below.
+        active_shot_names = {
+            "ground_shot",
+            "jump_shot",
+            "elevated_shot",
+            "double_jump",
+            "Aerial",
+            "Redirect",
+            "side_shot"
+        }
+        if not self.is_clear() and any(
+            routine.__class__.__name__ in active_shot_names
+            for routine in self.stack
+        ):
+            return True
 
-        # A genuine defensive emergency overrides normal challenge logic.
+        car = self.me
+        ball = self.ball.location
+        side = utils.side(self.team)
+
+        distance = car.location.dist(ball)
+        local_ball = car.local_location(ball)
+        angle = abs(Vector(x=1).angle2D(local_ball))
+
+        ball_depth = ball.y * side
+
+        ball_toward_our_goal = (
+            self.ball.velocity.y * side > 400
+        )
+
+        ball_in_enemy_half = ball_depth < -500
+        ball_near_enemy_goal = ball_depth < -3000
+
+        mode = len(self.friends) + 1
+
+        # Genuine defensive emergencies always take priority.
         if self.defensive_emergency():
             return True
+                # --------------------------------------------------
+        # EMERGENCY GOAL-LINE DEFENCE
+        # Never yield a dangerous goal-line ball to teammate logic.
+        # --------------------------------------------------
 
-        local_ball = self.me.local_location(self.ball.location)
-        local_velocity = self.me.local_velocity()
+        # Ball is very close to our goal.
+        if ball_depth > 4000 and distance < 3200:
+            return True
 
-        # How far off-centre the ball is from our forward direction.
-        angle_to_ball = abs(Vector(x=1).angle2D(local_ball))
-
-        if self.foes:
-            enemy_distance = min(
-                foe.location.dist(self.ball.location)
-                for foe in self.foes
-            )
-        else:
-            enemy_distance = float("inf")
-
-        # An immediate, reachable contact can be worth challenging
-        # even when our overall position isn't ideal.
+        # Ball is approaching our goal from the deeper defensive half.
         if (
-            my_distance < 550
-            and local_ball.x > -100
+            ball_depth > 3400
+            and ball_toward_our_goal
+            and distance < 2800
         ):
             return True
 
-        # Don't chase a ball behind us from a long distance.
-        if local_ball.x < 0 and my_distance > 650:
-            return False
+        # --------------------------------------------------
+        # 1V1
+        # --------------------------------------------------
 
-        # Don't spend boost driving in a huge arc towards a poor approach.
-        if angle_to_ball > 1.15 and my_distance > 800:
-            return False
+        if mode == 1:
 
-        # If the ball is on our side and moving towards our own goal,
-        # require a reasonably direct approach unless contact is imminent.
-        ball_on_our_side = (
-            self.ball.location.y * utils.side(self.team) > 640
-        )
-        ball_toward_our_goal = (
-            self.ball.velocity.y * utils.side(self.team) > 400
-        )
+            if distance < 650 and local_ball.x > -250:
+                return True
 
-        if (
-            ball_on_our_side
-            and ball_toward_our_goal
-            and my_distance > 500
-            and (local_ball.x < 0 or angle_to_ball > 0.75)
-        ):
-            return False
+            if local_ball.x < -200 and distance > 1100:
+                return False
 
-        # If we're clearly closer than the opponent, challenge when
-        # the approach is sensible rather than chasing at any angle.
-        if my_distance + 300 < enemy_distance:
-            return angle_to_ball < 1.15 or my_distance < 800
+            if distance < 1500:
+                return angle < 1.65
 
-        # If the opponent is closer, only challenge when we can make
-        # a quick, reasonably straight interception.
-        return (
-            my_distance < 700
-            and local_ball.x > 0
-            and angle_to_ball < 0.65
-        )
+            return angle < 1.15
 
+        # --------------------------------------------------
+        # TEAMMATE AWARENESS
+        # --------------------------------------------------
+
+        
+        teammate_has_ball = False
+        teammate_distance = 99999
+        teammate_angle = 3.14
+
+        if not ignore_teammate:
+
+            if mode == 3:
+                # Grid-style role election already selects one challenger.
+                teammate_has_ball = False
+
+            else:
+                # Preserve the existing 2v2 teammate-awareness behaviour.
+                for friend in self.friends:
+                    friend_distance = friend.location.dist(ball)
+
+                    friend_local = friend.local_location(ball)
+                    friend_angle = abs(
+                        Vector(x=1).angle2D(friend_local)
+                    )
+
+                    if friend_distance < teammate_distance:
+                        teammate_distance = friend_distance
+                        teammate_angle = friend_angle
+
+                    if (
+                        friend_distance + 500 < distance
+                        and friend_angle < 0.85
+                        and friend_local.x > 0
+                    ):
+                        teammate_has_ball = True
+
+
+        # --------------------------------------------------
+        # 2V2
+        # --------------------------------------------------
+
+        if mode == 2:
+
+            # Don't double commit when teammate has a clear advantage.
+            if teammate_has_ball:
+                return False
+
+            # Defensive situations deserve more urgency.
+            if ball_depth > 640 and ball_toward_our_goal:
+                if distance < 2000:
+                    return True
+
+            # Take immediate opportunities.
+            if distance < 550 and local_ball.x > -150:
+                return True
+
+            # Don't chase balls significantly behind us.
+            if local_ball.x < -250 and distance > 1000:
+                return False
+
+            # Opponent has a major advantage.
+            if self.foes and not self.in_post_kickoff_contest_window():
+                enemy_distance = min(
+                    foe.location.dist(ball)
+                    for foe in self.foes
+                )
+
+                # Avoid challenging when completely beaten.
+                if enemy_distance + 350 < distance:
+                    return distance < 650 and angle < 0.7
+
+            # Normal challenge thresholds.
+            if distance < 1400:
+                return angle < 1.5
+
+            return angle < 1.2
+
+        # --------------------------------------------------
+        # 3V3
+        # --------------------------------------------------
+
+                
+        # --------------------------------------------------
+        # 3V3
+        # --------------------------------------------------
+
+        if mode == 3:
+            attacker_index, cover_index, support_index = self.get_grid_team_roles()
+            active_challenger = self.get_grid_active_challenger()
+
+            # Only the elected player challenges. Cover takes over only when
+            # the ball enters the defensive area behind the moving line.
+            if active_challenger is None or self.me.index != active_challenger:
+                return False
+
+            if teammate_has_ball:
+                return False
+
+            # First man: retain Grid's aggressive forward pressure.
+            if ball_depth > 640 and ball_toward_our_goal and distance < 2300:
+                return True
+
+            if distance < 700 and local_ball.x > -250:
+                return True
+
+            if ball_in_enemy_half:
+                if ball_near_enemy_goal and distance < 2600:
+                    return angle < 2.0
+
+                if distance < 1900:
+                    return angle < 1.75
+
+                if self.foes and not self.in_post_kickoff_contest_window():
+                    enemy_distance = min(
+                        foe.location.dist(ball)
+                        for foe in self.foes
+                    )
+                    if enemy_distance + 750 < distance:
+                        return False
+
+                return angle < 1.45
+
+            if distance < 1500:
+                return angle < 1.5
+
+            if self.foes and not self.in_post_kickoff_contest_window():
+                enemy_distance = min(
+                    foe.location.dist(ball)
+                    for foe in self.foes
+                )
+                if enemy_distance + 450 < distance:
+                    return distance < 650 and angle < 0.7
+
+            if distance < 2400 and angle < 2.35:
+                return True
+
+            if distance < 3100 and angle < 1.65 and self.me.boost >= 16:
+                return True
+
+            return angle < 1.25
 
     def boost_on_route_to_ball(self):
         """Collect useful route boost, with wider options in our own corner."""
@@ -397,23 +555,45 @@ class Bot(VirxERLU):
         ball = self.ball
         car = self.me
 
+        # The goalie must hold its net instead of reacting to the generic
+        # rolling-ball clear. Keep this restriction for five seconds after
+        # the role changes away from goalie so it cannot immediately peel out.
+        goalie_role = False
+        if self.friends:
+            _, goalie_index, _ = self.get_grid_team_roles()
+            goalie_role = goalie_index == self.me.index
+
+        # Refresh this timestamp every tick while assigned goalie. Once the
+        # role is lost, keep the rolling-ball clear disabled for five seconds.
+        if goalie_role:
+            self._last_goalie_role_time = self.time
+            return False
+
+        last_goalie_role_time = getattr(
+            self, "_last_goalie_role_time", None
+        )
+        if (
+            last_goalie_role_time is not None
+            and self.time - last_goalie_role_time < 5.0
+        ):
+            return False
+
         # Ball should be near the ground.
         if ball.location.z > 120:
             return False
 
-        # Direction from the ball towards our car.
-        ball_to_car = (car.location - ball.location).flatten().normalize()
+        # Reject if the ball is too far away (e.g. more than 2500 units).
+        if car.location.flat_dist(ball.location) > 2500:
+            return False
 
-        # Ball velocity must point generally towards our car.
+        ball_to_car = (car.location - ball.location).flatten().normalize()
         ball_velocity = ball.velocity.flatten()
 
         if ball_velocity.magnitude() < 250:
             return False
 
         return ball_velocity.normalize().dot(ball_to_car) > 0.65
-
-
-    
+        
     def defensive_emergency(self):
         side = utils.side(self.team)
         ball = self.ball.location
@@ -455,21 +635,25 @@ class Bot(VirxERLU):
         side = utils.side(self.team)
         ball = self.ball.location
 
+        if self.friends and not self.defensive_emergency():
+            active_challenger = self.get_grid_active_challenger()
+            if (
+                active_challenger is not None
+                and active_challenger != self.me.index
+            ):
+                return None, 0.0, 10.0, "NO_SHOT"
+
         # In the first quarter of our half, favour the earliest
         # reachable touch over a cleaner, later attacking contact.
         fast_intercept_zone = 0 < ball.y * side <= 1280
 
-        if fast_intercept_zone and self.should_prioritize_ball(ignore_teammate=True):
+        if fast_intercept_zone:
             shot = routines.fast_intercept_finder().find(self)
             if shot is not None:
                 shot_type = "ANY_SHOT_FOUND"
 
         # Outside that zone, retain the normal goal-directed shot planner.
-        elif (
-            not fast_intercept_zone
-            and ball.y * side < 640
-            and self.should_prioritize_ball(ignore_teammate=True)
-        ):
+        elif ball.y * side < 640:
             shot = tools.find_shot(self, self.foe_goal_shot)
 
             if shot is not None:
@@ -678,46 +862,468 @@ class Bot(VirxERLU):
                 return True
 
         return False
+    def _car_ball_facing_angle(self, car):
+        """3D angle between a teammate's nose and the ball."""
+        to_ball = self.ball.location - car.location
+        forward = car.forward
+        if to_ball.magnitude() < 1 or forward.magnitude() < 0.001:
+            return math.pi
+        dot = forward.normalize().dot(to_ball.normalize())
+        return math.acos(max(-1.0, min(1.0, dot)))
+
+    def get_grid_team_roles(self):
+        """
+        Noob Black's rotating 3s role selection.
+
+        The best challenger is selected from all living teammates using
+        ball-side dependency and a penalty for cars facing/positioned badly.
+        The goalie is independently the deepest player, measured by distance
+        to our goal with lateral distance capped at 900 units. If that goalie
+        has the best horizontal facing angle to the ball, it takes the challenge.
+        """
+        cached_time = getattr(self, "_noob_black_roles_time", None)
+        if cached_time == self.time:
+            return self._noob_black_roles_cache
+
+        cars = [
+            car for car in [self.me] + list(self.friends)
+            if not getattr(car, "demolished", False)
+        ]
+        cars.sort(key=lambda car: car.index)
+
+        if not cars:
+            result = (None, None, None)
+            self._noob_black_roles_time = self.time
+            self._noob_black_roles_cache = result
+            return result
+        if len(cars) == 1:
+            result = (cars[0].index, None, None)
+            self._noob_black_roles_time = self.time
+            self._noob_black_roles_cache = result
+            return result
+
+        ball = self.ball.location
+        ball_velocity = self.ball.velocity
+        side = utils.side(self.team)
+        own_goal = self.friend_goal.location
+        prediction = self.ball_prediction_struct
+        slices = (
+            getattr(prediction, "slices", None)
+            if prediction is not None else None
+        ) or ()
+
+        # Noob Black limits its urgent-save window to five seconds and treats
+        # a predicted crossing of the goal plane as a save deadline.
+        save_deadline = -1.0
+        for ball_slice in slices:
+            time_to_goal = ball_slice.game_seconds - self.time
+            if time_to_goal <= 0:
+                continue
+            if time_to_goal > 5.0:
+                break
+            if abs(ball_slice.physics.location.y) >= 5235:
+                save_deadline = time_to_goal
+                break
+
+        sidewall_clear = (
+            abs(ball.y - own_goal.y) <= 1000
+            and abs(ball.x) >= 900
+            and save_deadline < 0
+        )
+
+        foe_goal = self.foe_goal.location
+
+        # Port Noob Black's next_bounce / air_pos prediction. It considers
+        # floor, side-wall, back-wall and ceiling contact before assigning
+        # a player to a rebound lane.
+        def next_bounce(position, velocity, height):
+            def bounce_root(target, root_sign):
+                a = -325.0
+                b = velocity.z
+                c = position.z
+                discriminant = (
+                    (target - c) / a
+                    + b * b / (4 * a * a)
+                )
+                if discriminant < 0:
+                    return None
+                return (
+                    -b / (2 * a)
+                    + math.sqrt(discriminant) * root_sign
+                )
+
+            if abs(velocity.x) > 0.001:
+                sx = 1 if velocity.x > 0 else -1
+                wall_x_time = (
+                    (4096 - height - position.x * sx)
+                    * sx / velocity.x
+                )
+            else:
+                wall_x_time = float("inf")
+
+            if abs(velocity.y) > 0.001:
+                sy = 1 if velocity.y > 0 else -1
+                wall_y_time = (
+                    (5120 - height - position.y * sy)
+                    * sy / velocity.y
+                )
+            else:
+                wall_y_time = float("inf")
+
+            floor_time = bounce_root(height, 1)
+            ceiling_time = bounce_root(2044 - height, -1)
+            if floor_time is None:
+                floor_time = 0.0
+            if ceiling_time is None:
+                ceiling_time = float("inf")
+
+            return min(
+                floor_time,
+                wall_x_time,
+                wall_y_time,
+                ceiling_time
+            )
+
+        def air_pos(position, velocity, time_value):
+            return (
+                position
+                + velocity * time_value
+                + Vector(0, 0, -325) * time_value ** 2
+            )
+
+        normal_bounce_time = next_bounce(
+            ball, ball_velocity, 92.75
+        )
+        reverse_bounce_time = next_bounce(
+            ball, -ball_velocity, 92.75
+        )
+        normal_bounce = air_pos(
+            ball, ball_velocity, normal_bounce_time
+        )
+        reverse_bounce = air_pos(
+            ball, -ball_velocity, reverse_bounce_time
+        )
+
+        backwall_point = None
+        if not sidewall_clear and save_deadline < 0:
+            normal_hits_backwall = (
+                abs(normal_bounce.y - own_goal.y) <= 100
+                and normal_bounce.z > 0
+            )
+            reverse_hits_backwall = (
+                abs(reverse_bounce.y - own_goal.y) <= 100
+                and reverse_bounce.z > 0
+            )
+            if normal_hits_backwall or reverse_hits_backwall:
+                backwall_point = (
+                    normal_bounce
+                    if abs(normal_bounce.y - foe_goal.y)
+                    < abs(reverse_bounce.y - foe_goal.y)
+                    else reverse_bounce
+                )
+
+        ball_dependency = abs(ball.y - foe_goal.y)
+        if backwall_point is not None:
+            ball_dependency = abs(backwall_point.y - foe_goal.y)
+        else:
+            # Noob Black also adjusts dependency for a low double-jump-height
+            # bounce that is moving away from our goal and has no wall hit.
+            double_jump_height_time = (
+                -(564.9931640625 + 292)
+                / (-325.0556640625 * 2)
+            )
+            double_jump_height = (
+                -325.0556640625 * double_jump_height_time ** 2
+                + (564.9931640625 + 292) * double_jump_height_time
+                - 11.6591796875
+                - 292 * 25 / 120
+            )
+            bounce_time = next_bounce(
+                ball, ball_velocity, double_jump_height
+            )
+            vertical_bounce_time = next_bounce(
+                ball,
+                Vector(0, 0, ball_velocity.z),
+                double_jump_height
+            )
+            if abs(bounce_time - vertical_bounce_time) < 1e-6:
+                low_bounce = air_pos(
+                    ball, ball_velocity, bounce_time
+                )
+                if (
+                    low_bounce.y * foe_goal.y
+                    > ball.y * foe_goal.y
+                    and low_bounce.z < 600
+                ):
+                    ball_dependency = abs(
+                        low_bounce.y - foe_goal.y
+                    )
+
+        best_challenger = None
+        best_challenger_score = float("inf")
+        best_dependency = False
+        deepest_player = None
+        deepest_score = float("inf")
+
+        ball_flat_velocity = ball_velocity.flatten()
+        ball_flat_speed = ball_flat_velocity.magnitude()
+        ball_side = 1 if ball.x >= 0 else -1
+
+        for car in cars:
+            location = car.location
+            velocity = car.velocity
+            forward = car.forward
+
+            furthest_score = (
+                min(location.dist(own_goal), 900.0)
+                + abs(location.y - own_goal.y)
+            )
+            if furthest_score < deepest_score:
+                deepest_score = furthest_score
+                deepest_player = car
+
+            post_x = 900 if location.x >= 0 else -900
+            own_goal_post = Vector(
+                x=post_x, y=side * 5050, z=0
+            )
+            facing_badly = forward.y * side > 0
+            falling_without_jump = (
+                location.z <= 200
+                and getattr(car, "doublejumped", False)
+                and velocity.z < 10
+                and velocity.y * side > 0
+            )
+            on_goal_post = (
+                location.flatten().dist(own_goal_post) <= 100
+            )
+            facing_own_goal_from_line = (
+                location.y * side >= 5050
+                and abs(location.x) <= 900
+                and forward.y * side > 0
+            )
+            closest_score = (
+                location.dist(ball)
+                + 5000.0 * (
+                    facing_badly
+                    or falling_without_jump
+                    or on_goal_post
+                    or facing_own_goal_from_line
+                )
+            )
+
+            if sidewall_clear:
+                dependency = (
+                    ball.x * ball_side >= location.x * ball_side
+                )
+            elif backwall_point is not None:
+                dependency = (
+                    abs(location.y - foe_goal.y)
+                    + abs(location.x - backwall_point.x) / 5
+                    > abs(backwall_point.y - foe_goal.y)
+                )
+            else:
+                lane_distance = (
+                    location.flatten() - ball.flatten()
+                )
+                cross_track = abs(
+                    lane_distance.x * ball_flat_velocity.y
+                    - lane_distance.y * ball_flat_velocity.x
+                )
+                along_track = abs(
+                    lane_distance.x * ball_flat_velocity.x
+                    + lane_distance.y * ball_flat_velocity.y
+                )
+                path_relevant = (
+                    save_deadline < 0
+                    or (
+                        cross_track / 2300.0 - 134.85
+                        < along_track / max(ball_flat_speed, 1.0)
+                    )
+                )
+                dependency = (
+                    abs(location.y - foe_goal.y)
+                    + abs(location.x - ball.x) / 5
+                    * (save_deadline >= 0)
+                    > ball_dependency
+                    and path_relevant
+                )
+
+            if (
+                (closest_score <= best_challenger_score
+                 and bool(dependency) >= best_dependency)
+                or bool(dependency) > best_dependency
+            ):
+                best_challenger = car
+                best_challenger_score = closest_score
+                best_dependency = bool(dependency)
+
+        attacker = best_challenger
+        goalie = deepest_player
+
+        # A goalie normally holds the net, but if its nose is already
+        # pointing at the ball better than either teammate, let it challenge.
+        # This is a narrow role-selection exception, not a global teamplay
+        # priority override.
+        # The 3D-facing-angle exception is strictly defensive:
+        # it is available only while the ball remains in our half.
+        ball_depth = ball.y * side
+
+        if (
+            goalie.index != attacker.index
+            and ball_depth > 0.0
+        ):
+            goalie_angle = self._car_ball_facing_angle(goalie)
+            best_other_angle = min(
+                self._car_ball_facing_angle(car)
+                for car in cars
+                if car.index != goalie.index
+            )
+            if goalie_angle + 0.001 < best_other_angle:
+                attacker = goalie
+                if self.time - getattr(
+                    self, "_last_goalie_angle_debug", -999.0
+                ) >= 0.5:
+                    self._last_goalie_angle_debug = self.time
+                    print(
+                        f"[GOALIE ANGLE CHALLENGE] "
+                        f"goalie={goalie.index} "
+                        f"angle={math.degrees(goalie_angle):.1f}deg "
+                        f"other_best={math.degrees(best_other_angle):.1f}deg "
+                        f"ball_depth={ball_depth:.0f}",
+                        flush=True
+                    )
+
+        transition = next(
+            (
+                car for car in cars
+                if car.index != attacker.index
+                and car.index != goalie.index
+            ),
+            None
+        )
+        result = (
+            attacker.index,
+            goalie.index,
+            transition.index if transition is not None else None
+        )
+        self._noob_black_roles_time = self.time
+        self._noob_black_roles_cache = result
+        return result
+
+    def get_grid_active_challenger(self):
+        """Noob Black's selected challenger always owns the first challenge."""
+        attacker, _, _ = self.get_grid_team_roles()
+        return attacker
+
+    def get_transition_bump_target(self, attacker_index):
+        """
+        Find an opponent screening the transition player's attacking teammate.
+
+        A defender only qualifies when they are physically in the corridor
+        from the teammate to the opponent goal, not merely near the ball.
+        """
+        teammate = next(
+            (
+                friend for friend in self.friends
+                if friend.index == attacker_index
+                and not getattr(friend, "demolished", False)
+            ),
+            None
+        )
+        if teammate is None:
+            return None
+
+        ball = self.ball.location
+        if teammate.location.flat_dist(ball) > 1700:
+            return None
+
+        goal_direction = (
+            self.foe_goal.location - teammate.location
+        ).flatten()
+        if goal_direction.magnitude() < 1:
+            return None
+        goal_direction = goal_direction.normalize()
+
+        defenders = []
+
+        for foe in self.foes:
+            if getattr(foe, "demolished", False):
+                continue
+
+            teammate_to_foe = (
+                foe.location - teammate.location
+            ).flatten()
+            progress = teammate_to_foe.dot(goal_direction)
+
+            # Count only opponents actually screening the teammate's
+            # forward lane, rather than anyone who happens to be nearby.
+            if not 150 <= progress <= 3500:
+                continue
+
+            lateral_offset = (
+                teammate_to_foe - goal_direction * progress
+            ).magnitude()
+            if lateral_offset > 650:
+                continue
+
+            if foe.location.flat_dist(ball) > 2600:
+                continue
+
+            # Keep the bump target within a sensible ground-chase distance.
+            if self.me.location.flat_dist(foe.location) > 4200:
+                continue
+
+            defenders.append(foe)
+
+        # Only use this play when there are no more than two defenders
+        # screening the attack. If there are three or more, retain the
+        # transition shape instead of committing to a crowded defensive line.
+        if not defenders or len(defenders) > 2:
+            return None
+
+        # When one or two defenders qualify, pressure the one closest to ball.
+        return min(
+            defenders,
+            key=lambda foe: foe.location.flat_dist(ball)
+        )
+
     def get_cover_role_owner(self):
-        # Cover is a shared team role, not a single goalie assignment.
-        self.cover_role_owner = None
-        return None
+        """Return the Noob Black-style goalie when distinct from the challenger."""
+        if not self.friends:
+            self.cover_role_owner = None
+            return None
+
+        attacker, goalie, _ = self.get_grid_team_roles()
+        owner = goalie if goalie != attacker else None
+        self.cover_role_owner = owner
+        return owner
 
     def should_hold_cover_role(self):
         if not self.friends:
             return False
-        return not self.should_commit_to_shot(
-            self.teamplay_score,
-            self.teamplay_contact_time
-        )
+
+        attacker, goalie, _ = self.get_grid_team_roles()
+        # Challenger priority wins if the same car is also furthest back.
+        return goalie == self.me.index and attacker != self.me.index
 
     def should_commit_to_shot(self, my_score, my_contact_time):
         """Yield only when a teammate has a meaningfully better opportunity."""
         if not self.friends:
             return True
 
-        # In an emergency, the closest predicted defensive arrival owns
-        # the first clear. Resolve near-equal estimates by player index so
-        # every bot does not launch at the same ball.
+        # Don't let normal teamplay logic override an urgent own-goal threat.
         if self.defensive_emergency():
-            for friend in self.friends:
-                message = self.get_teammate_comm(friend.index, max_age=0.5)
-                if message is None or message["status"] != "DEFEND":
-                    continue
-                teammate_time = message["contact_time"]
-                if (
-                    teammate_time + 0.15 < my_contact_time
-                    or (
-                        abs(teammate_time - my_contact_time) <= 0.15
-                        and friend.index < self.me.index
-                    )
-                ):
-                    return False
             return True
 
         side = utils.side(self.team)
         ball_is_our_side = self.ball.location.y * side > 640
 
+        # Once role election has handed the defensive player the first-man
+        # challenge on our half, that player must keep its own shot. A teammate's
+        # stale/overlapping shot message must not make it cancel and rotate away.
+        if ball_is_our_side and self.get_grid_active_challenger() == self.me.index:
+            return True
+        
         for friend in self.friends:
             message = self.get_teammate_comm(friend.index, max_age=0.5)
 
@@ -736,7 +1342,11 @@ class Bot(VirxERLU):
             # A teammate handling a defensive emergency should be allowed
             # to take responsibility when the ball is in our half.
             if status == "DEFEND" and ball_is_our_side:
-                return False
+                # A goalie reporting DEFEND is holding the net, not taking
+                # the challenge. Only yield to the elected challenger.
+                attacker, goalie, transition = self.get_grid_team_roles()
+                if friend.index == attacker:
+                    return False
 
             if status not in {"SHOT_FOUND", "ANY_SHOT_FOUND"}:
                 continue
@@ -797,12 +1407,18 @@ class Bot(VirxERLU):
             self.teamplay_contact_time = 0.0
             self.teamplay_status = "DEFEND"
 
-            distance = self.me.location.dist(self.ball.location)
-            speed = self.me.velocity.magnitude()
-            self.teamplay_contact_time = max(
-                0.12,
-                min(2.0, distance / max(900.0, speed + 1000.0))
-            )
+            # The elected challenger is the one making the first defensive
+            # contact. Publish an estimated contact time so the goalie can
+            # schedule a second interception just after that attempt.
+            if self.friends:
+                attacker, goalie, transition = self.get_grid_team_roles()
+                if self.me.index == attacker:
+                    distance = self.me.location.dist(self.ball.location)
+                    speed = self.me.velocity.magnitude()
+                    self.teamplay_contact_time = max(
+                        0.12,
+                        min(2.0, distance / max(900.0, speed + 1000.0))
+                    )
 
             # Announce that we're taking defensive action.
             self.cover_role_released = True
@@ -1030,6 +1646,137 @@ class Bot(VirxERLU):
             else None
         )
 
+        # Re-evaluate Noob Black's three roles before teamplay transitions.
+        attacker = goalie = transition = None
+        if self.friends:
+            attacker, goalie, transition = self.get_grid_team_roles()
+
+        # The third player in 3v3 is the non-goalie cover/transition
+        # player. They do not join the attacker's first challenge; they wait
+        # for that expected contact, then take the earliest reachable
+        # follow-up touch from the ball's updated trajectory.
+        if self.friends and transition is not None and self.me.index == transition:
+            attacker_message = self.get_teammate_comm(
+                attacker, max_age=0.65
+            ) if attacker is not None else None
+
+            active_attack = (
+                attacker_message is not None
+                and attacker_message.get("cover_released", False)
+                and attacker_message.get("status") in {
+                    "SHOT_FOUND", "ANY_SHOT_FOUND", "WALL_PASS"
+                }
+                and (
+                    ball_depth < 1280
+                    or attacker_message.get("status") == "WALL_PASS"
+                )
+                and not self.defensive_emergency()
+            )
+
+            # A bump is only valid while the teammate's attack is still live.
+            # Drop it immediately if the attack ends or defence becomes urgent.
+            if current_name == "transition_bump" and not active_attack:
+                self.clear()
+                current_name = None
+
+            # When the attacker is actively playing the ball, use the
+            # transition player to remove a defender screening the direct
+            # route to goal. Never trade away an urgent defensive recovery.
+            if active_attack and not self.defensive_emergency():
+                bump_target = self.get_transition_bump_target(attacker)
+
+                if current_name == "transition_bump":
+                    active_target = getattr(
+                        self.stack[0], "target_index", None
+                    )
+                    if (
+                        bump_target is not None
+                        and bump_target.index == active_target
+                    ):
+                        return
+
+                    self.clear()
+                    current_name = None
+
+                if (
+                    bump_target is not None
+                    and current_name in {
+                        None, "grid_defense", "goto_boost",
+                        "cover_followup_wait"
+                    }
+                    and self.time >= self.transition_bump_cooldown_until
+                ):
+                    if current_name is not None:
+                        self.clear()
+
+                    self.transition_bump_cooldown_until = self.time + 2.25
+                    print(
+                        f"[TRANSITION BUMP] player={self.me.index} "
+                        f"attacker={attacker} target={bump_target.index} "
+                        f"distance={self.me.location.flat_dist(bump_target.location):.0f}",
+                        flush=True
+                    )
+                    self.push(
+                        routines.transition_bump(bump_target.index)
+                    )
+                    return
+
+            if current_name == "transition_receive":
+                # Never let a receiving position suppress a new defensive
+                # emergency or continue after the teammate's attack expires.
+                if not active_attack or self.defensive_emergency():
+                    self.clear()
+                    current_name = None
+                else:
+                    return
+
+            # Predict the attacker's clear lane before contact, then let the
+            # transition_receive routine switch to the actual ball trajectory.
+            if (
+                active_attack
+                and current_name in {
+                    None, "grid_defense", "goto_boost",
+                    "cover_followup_wait"
+                }
+            ):
+                contact_time = max(
+                    0.0,
+                    min(3.0, attacker_message.get("contact_time", 0.0))
+                )
+                contact_at = (
+                    attacker_message["received_at"] + contact_time
+                )
+                contact_key = round(contact_at * 2.0) / 2.0
+                last_key = getattr(
+                    self, "_cover_followup_contact_key", None
+                )
+                last_start = getattr(
+                    self, "_cover_followup_last_start", -999.0
+                )
+
+                if (
+                    last_key is None
+                    or abs(contact_key - last_key) >= 0.5
+                ) and self.time - last_start >= 0.75:
+                    self._cover_followup_contact_key = contact_key
+                    self._cover_followup_last_start = self.time
+
+                    if current_name is not None:
+                        self.clear()
+
+                    print(
+                        f"[TRANSITION PREDICT] player={self.me.index} "
+                        f"attacker={attacker} "
+                        f"contact_in={max(0.0, contact_at - self.time):.2f}",
+                        flush=True
+                    )
+                    self.push(
+                        routines.transition_receive(
+                            attacker, contact_at, contact_key
+                        )
+                    )
+                    return
+
         # Keep a started half-flip intact until its own routine finishes.
         if current_name == "half_flip":
             return
@@ -1147,9 +1894,18 @@ class Bot(VirxERLU):
             ball_depth = ball.y * utils.side(self.team)
             distance_to_ball = self.me.location.flat_dist(ball)
 
-            if self.friends and self.should_hold_cover_role():
-                self.push(routines.grid_defense())
-                return
+            # Team modes use Grid's elected challenger for emergency clears.
+            # The goalie holds the net; the third 3v3 player uses the normal
+            # non-goalie transition rather than joining the clear.
+            if self.friends:
+                active_challenger = self.get_grid_active_challenger()
+                if self.me.index != active_challenger:
+                    self.push(
+                        routines.grid_defense(
+                            goalie=self.should_hold_cover_role()
+                        )
+                    )
+                    return
 
             side = utils.side(self.team)
             car_is_behind_ball = (
@@ -1167,14 +1923,22 @@ class Bot(VirxERLU):
             )
 
             if clear_cooldown:
-                self.push(routines.grid_defense())
+                goalie_role = (
+                    bool(self.friends)
+                    and self.should_hold_cover_role()
+                )
+                self.push(routines.grid_defense(goalie=goalie_role))
                 return
 
             if ball_depth > 2500 or distance_to_ball < 1100:
                 self.last_emergency_clear_time = self.time
                 self.push(routines.emergency_clear())
             else:
-                self.push(routines.grid_defense())
+                goalie_role = (
+                    bool(self.friends)
+                    and self.should_hold_cover_role()
+                )
+                self.push(routines.grid_defense(goalie=goalie_role))
 
             return
 
@@ -1187,22 +1951,55 @@ class Bot(VirxERLU):
         side = utils.side(self.team)
         ball_depth = self.ball.location.y * side
 
-        cover_holding = (
-            bool(self.friends)
-            and self.should_hold_cover_role()
-        )
-        cover_player_deep_defending = (
-            cover_holding and ball_depth > 2048
-        )
-        defensive_boost_lock = (
-            cover_holding and ball_depth > 640
+        goalie_holding_net = False
+        if self.friends:
+            _, goalie_index, _ = self.get_grid_team_roles()
+            goalie_holding_net = self.should_hold_cover_role()
+
+        # Remember when this car last held goalie; role release can happen
+        # before an incoming ball has left our half.
+        if goalie_holding_net:
+            self._last_goalie_role_time = self.time
+
+        last_goalie_role_time = getattr(self, "_last_goalie_role_time", None)
+        # After leaving the goalie role, stay in defensive mode until the
+        # ball has actually crossed out of our half. Do not require it to keep
+        # moving toward goal, and do not expire this lock after an arbitrary
+        # five seconds: a slow roller is still our responsibility.
+        recently_released_goalie_under_threat = (
+            not goalie_holding_net
+            and last_goalie_role_time is not None
+            and ball_depth > 0
         )
 
-        # A cover player must not abandon Grid's defensive lane for boost.
+        cover_player_deep_defending = (
+            bool(self.friends)
+            and self.should_hold_cover_role()
+            and ball_depth > 2048
+        )
+
+        defensive_boost_lock = (
+            goalie_holding_net
+            or cover_player_deep_defending
+            or recently_released_goalie_under_threat
+        )
+        if recently_released_goalie_under_threat and (
+            self.time - getattr(self, "_last_goalie_boost_lock_debug", -999.0) >= 0.75
+        ):
+            self._last_goalie_boost_lock_debug = self.time
+            print(
+                f"[GOALIE BOOST LOCK] active ball_depth={ball_depth:.0f} "
+                f"toward_goal={self.ball.velocity.y * side:.0f} "
+                f"release_age={self.time - last_goalie_role_time:.2f}s",
+                flush=True
+            )
+
+        # A goalie or deep cover player must not abandon the defensive lane.
         if defensive_boost_lock and not self.is_clear():
             current_name = self.stack[0].__class__.__name__
             if current_name == "goto_boost":
                 self.clear()
+
 
         # Collect boost along the route even when we want to challenge,
         # but only when the stack is clear and the opponent isn't a threat.
@@ -1386,7 +2183,7 @@ class Bot(VirxERLU):
             # can replace it instead of waiting for the ball to fall.
             wall_allowed = (
                 not self.friends
-                or not self.should_hold_cover_role()
+                or self.get_grid_active_challenger() == self.me.index
             )
             if wall_allowed:
                 wall_drive = tools.find_wall_drive(self)
@@ -1397,7 +2194,7 @@ class Bot(VirxERLU):
                 print(
                     f"[WALL DRIVE SKIP] team-role gate | "
                     f"player={self.me.index} "
-                    f"cover_role={self.should_hold_cover_role()} "
+                    f"active_challenger={self.get_grid_active_challenger()} "
                     f"friends={len(self.friends)}",
                     flush=True
                 )
@@ -1507,7 +2304,7 @@ class Bot(VirxERLU):
             )
             can_take_first_challenge = (
                 not self.friends
-                or not self.should_hold_cover_role()
+                or self.get_grid_active_challenger() == self.me.index
             )
 
             # Prefer a reachable wall drive over waiting for a later ground shot.
@@ -1524,7 +2321,7 @@ class Bot(VirxERLU):
                 print(
                     f"[WALL DRIVE SKIP] first-challenge gate | "
                     f"player={self.me.index} "
-                    f"cover_role={self.should_hold_cover_role()} "
+                    f"active_challenger={self.get_grid_active_challenger()} "
                     f"friends={len(self.friends)}",
                     flush=True
                 )
@@ -1550,7 +2347,8 @@ class Bot(VirxERLU):
                 shot is None
                 and not fast_intercept_searched
                 and (
-                    not self.should_hold_cover_role()
+                    len(self.friends) < 2
+                    or self.get_grid_active_challenger() == self.me.index
                     or self.defensive_emergency()
                 )
             ):
@@ -1565,7 +2363,8 @@ class Bot(VirxERLU):
                 shot is None
                 and self.friends
                 and (
-                    not self.should_hold_cover_role()
+                    len(self.friends) < 2
+                    or self.get_grid_active_challenger() == self.me.index
                     or self.defensive_emergency()
                 )
             ):
@@ -1661,7 +2460,7 @@ class Bot(VirxERLU):
                 and self.opponent_is_vulnerable()
                 and (
                     not self.friends
-                    or not self.should_hold_cover_role()
+                    or self.get_grid_active_challenger() == self.me.index
                 )
             ):
                 challenge = tools.find_any_shot(self)
@@ -1670,9 +2469,15 @@ class Bot(VirxERLU):
                     self.push(challenge)
                     return
 
-            # Every non-attacker holds Grid's defensive cover shape.
-            # There is no fixed goalie or separate 3v3 transition role.
-            self.push(routines.grid_defense())
+            # Match Grid's rotating roles: exactly one goalie. The other
+            # player in 2v2 challenges; in 3v3 both non-goalies use the
+            # challenger/transition behaviours, with no fixed support role.
+            goalie_role = False
+            if self.friends:
+                attacker, goalie, transition = self.get_grid_team_roles()
+                goalie_role = self.should_hold_cover_role()
+
+            self.push(routines.grid_defense(goalie=goalie_role))
             return
 
         # If we get here, then we are doing our kickoff, nor can we shoot, nor can we retreat or shadow - so let's just wait!
