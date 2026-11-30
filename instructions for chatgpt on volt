@@ -622,35 +622,8 @@ class Bot(VirxERLU):
         
         # A genuine goal-directed shot takes priority over a general touch.
 
-        # In 3v3, the designated cover player yields when
-        # second man has a comparable opportunity.
-        if len(self.friends) >= 2 and self.should_hold_cover_role():
-            for friend in self.friends:
-                comms = self.get_teammate_comm(friend.index, max_age=0.5) or {}
-
-                friend_score = comms.get("score", 0.0)
-                friend_type = comms.get("shot_type", "NO_SHOT")
-
-                # Only yield to a teammate who has a real shot/touch.
-                friend_has_opportunity = friend_type in (
-                    "SHOT_FOUND",
-                    "ANY_SHOT_FOUND",
-                    "WALL_PASS"
-                )
-
-                if (
-                    friend_has_opportunity
-                    and friend_score >= score - 8.0
-                ):
-                    print(
-                        f"[TEAMPLAY] Cover player yielding to "
-                        f"teammate {friend.index}: "
-                        f"my_score={score:.1f}, "
-                        f"teammate_score={friend_score:.1f}",
-                        flush=True
-                    )
-
-                    return None, 0.0, 10.0, "NO_SHOT"
+        # Teammate ownership is resolved once, in should_commit_to_shot,
+        # exactly as it is in Volt-Rust.
 
         # Useful for checking why one teammate wins the comparison.
         print(
