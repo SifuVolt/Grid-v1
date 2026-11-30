@@ -497,6 +497,10 @@ class wall_approach:
                 next_routine = double_jump(
                     self.intercept_time, self.targets
                 )
+                next_routine.wall_plan_enabled = True
+                next_routine.wall_plan_target = shot_target
+                next_routine.wall_plan = wall_plan
+                next_routine.wall_plan_last_update = agent.time
             else:
                 next_routine = jump_shot(
                     self.intercept_time, self.targets
@@ -504,6 +508,8 @@ class wall_approach:
                 next_routine.wall_plan_enabled = True
                 next_routine.wall_plan_mode = self.selected_mode
                 next_routine.wall_plan_target = shot_target
+                next_routine.wall_plan = wall_plan
+                next_routine.wall_plan_last_update = agent.time
                 next_routine.approach_stage = 1
                 next_routine.approach_initialized = True
             agent.push(next_routine)
@@ -732,6 +738,12 @@ class double_jump:
         self.prev_jump = False
         self.counter = 0
         self.should_chip = False
+        self.wall_plan_enabled = False
+        self.wall_plan = None
+        self.wall_plan_target = None
+        self.wall_plan_last_update = -1.0
+        self.wall_shot_normal = None
+        self.wall_dodge_direction = None
 
     def update(self, shot):
         self.base_intercept_time = shot.intercept_time
@@ -902,36 +914,68 @@ class double_jump:
             self._finish(agent)
             return
 
-        # Work out the contact direction and the point behind the ball.
-        direction = (
-            self.ball_location - agent.me.location
-        ).normalize()
+        # Work out the contact point. Wall double-jumps use the same King
+        # surface-relative shot plan as single-jump wall shots.
+        wall_plan = self.wall_plan
+        if self.wall_plan_enabled and not self.jumping:
+            if (
+                wall_plan is None
+                or self.wall_plan_last_update < 0
+                or (
+                    agent.time - self.wall_plan_last_update >= 0.2
+                    and T > wall_plan["jump_time"] + 0.2
+                )
+            ):
+                wall_plan = WallShot.king_wall_plan(
+                    agent,
+                    self.ball_location,
+                    self.ball_velocity,
+                    T,
+                    self.wall_plan_target or agent.foe_goal.location,
+                    double_jump=True
+                )
+                self.wall_plan_last_update = agent.time
+                self.wall_plan = wall_plan
 
-        if self.goal_aim_point is None:
-            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+        if self.wall_plan_enabled and wall_plan is None:
+            self._finish(agent)
+            return
 
-        self.shot_vector = (
-            self.goal_aim_point - self.ball_location
-        ).flatten().normalize()
+        if wall_plan is not None and self.wall_plan_enabled:
+            self.shot_vector = wall_plan["shot_direction"]
+            self.offset_target = wall_plan["target_location"]
+            self.wall_shot_normal = wall_plan["surface_normal"]
+            self.wall_dodge_direction = wall_plan["dodge_direction"]
+        else:
+            direction = (
+                self.ball_location - agent.me.location
+            ).normalize()
 
-        self.offset_target = (
-            self.ball_location
-            - self.shot_vector * agent.best_shot_value
-        )
-        contact_label = getattr(self, "contact_label", None)
-        refreshed_contact = _contact_approach_from_label(
-            self.ball_location,
-            self.shot_vector,
-            contact_label,
-            agent.best_shot_value
-        )
-        if refreshed_contact is not None:
-            self.offset_target = refreshed_contact
-            self.contact_point = (
+            if self.goal_aim_point is None:
+                self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+
+            self.shot_vector = (
+                self.goal_aim_point - self.ball_location
+            ).flatten().normalize()
+
+            self.offset_target = (
                 self.ball_location
-                + (refreshed_contact - self.ball_location).normalize() * 92.75
+                - self.shot_vector * agent.best_shot_value
             )
-            self.contact_approach_target = refreshed_contact.copy()
+            contact_label = getattr(self, "contact_label", None)
+            refreshed_contact = _contact_approach_from_label(
+                self.ball_location,
+                self.shot_vector,
+                contact_label,
+                agent.best_shot_value
+            )
+            if refreshed_contact is not None:
+                self.offset_target = refreshed_contact
+                self.contact_point = (
+                    self.ball_location
+                    + (refreshed_contact - self.ball_location).normalize() * 92.75
+                )
+                self.contact_approach_target = refreshed_contact.copy()
 
         agent.sphere(self.ball_location, 92.75)
 
@@ -939,19 +983,29 @@ class double_jump:
         required_height = max(
             0.0, self.offset_target.z - agent.me.location.z
         )
-        jump_time, jump_amount = new_jump_time(
-            required_height, True
-        )
+        if wall_plan is not None and self.wall_plan_enabled:
+            jump_time, jump_amount = wall_plan["jump_time"], 2
+        else:
+            jump_time, jump_amount = new_jump_time(
+                required_height, True
+            )
 
         if jump_time is None:
             self._finish(agent)
             return
 
         # Keep Volt's existing approach-target adjustment.
-        final_target = self.offset_target.copy().flatten()
+        final_target = (
+            self.offset_target.copy()
+            if wall_plan is not None and self.wall_plan_enabled
+            else self.offset_target.copy().flatten()
+        )
         Tj = T - jump_time * 1.15
 
-        if Tj > 0 and self.targets is not None:
+        if (
+            not (wall_plan is not None and self.wall_plan_enabled)
+            and Tj > 0 and self.targets is not None
+        ):
             final_target = _shot_approach_target(
                 agent,
                 self.ball_location,
@@ -960,15 +1014,20 @@ class double_jump:
                 Tj
             )
 
-        final_target = cap_in_field(agent, final_target)
+        if not (wall_plan is not None and self.wall_plan_enabled):
+            final_target = cap_in_field(agent, final_target)
         local_target = agent.me.local_location(final_target)
         local_offset = agent.me.local_location(
-            self.offset_target.flatten()
+            self.offset_target
+            if wall_plan is not None and self.wall_plan_enabled
+            else self.offset_target.flatten()
         )
 
         angle_to_target = abs(Vector(x=1).angle2D(local_target))
-        distance_remaining = final_target.flat_dist(
-            agent.me.location
+        distance_remaining = (
+            final_target.dist(agent.me.location)
+            if wall_plan is not None and self.wall_plan_enabled
+            else final_target.flat_dist(agent.me.location)
         ) - agent.me.hitbox.length / 3
 
         direction_sign = 1
@@ -1003,11 +1062,25 @@ class double_jump:
         if not self.jumping:
             speed_required = distance_remaining / time_remaining
 
-            velocity = defaultDrive(
-                agent,
-                speed_required * direction_sign,
-                local_target
-            )[1]
+            if wall_plan is not None and self.wall_plan_enabled:
+                wall_angles = defaultPD(
+                    agent,
+                    local_target,
+                    up=agent.me.local(self.wall_shot_normal)
+                )
+                defaultThrottle(
+                    agent,
+                    speed_required * direction_sign,
+                    wall_angles,
+                    local_target
+                )
+                velocity = agent.me.local(agent.me.velocity).x
+            else:
+                velocity = defaultDrive(
+                    agent,
+                    speed_required * direction_sign,
+                    local_target
+                )[1]
 
             if velocity == 0:
                 velocity = 1
@@ -1032,10 +1105,34 @@ class double_jump:
             )
 
             # Start the jump at the Grid-calculated time.
+            wall_attached = (
+                abs(agent.me.location.x) > 3720
+                and abs(agent.me.up.x) > 0.34
+                and agent.me.up.x * agent.me.location.x < 0
+            ) or (
+                abs(agent.me.location.y) > 4740
+                and abs(agent.me.up.y) > 0.34
+                and agent.me.up.y * agent.me.location.y < 0
+            )
+            wall_runtime_reachable = (
+                wall_plan is not None
+                and WallShot.king_wall_reachability_eta(
+                    agent,
+                    agent.me.location,
+                    self.offset_target,
+                    self.wall_shot_normal,
+                    allow_dodges=True
+                ) < T
+            )
+
             if (
-                not agent.me.airborne
+                (not agent.me.airborne or wall_attached)
                 and T <= jump_time
                 and (aligned or close_enough)
+                and (
+                    wall_plan is None
+                    or wall_runtime_reachable
+                )
             ):
                 self.jumping = True
                 self.jump_time = agent.time
@@ -1043,10 +1140,16 @@ class double_jump:
                 self.second_jump_sent = False
                 self.prev_jump = False
 
-            elif agent.me.airborne:
+            elif agent.me.airborne and not wall_attached:
                 agent.push(recovery(final_target if Tj > 0 else None))
 
             elif T <= jump_time or (
+                (
+                    wall_plan is not None
+                    and not wall_runtime_reachable
+                    and distance_remaining > 50
+                )
+                or (
                 Tj > 0
                 and distance_remaining > 50
                 and not virxrlcu.double_jump_shot_is_viable(
@@ -1059,6 +1162,7 @@ class double_jump:
                         (final_target - agent.me.location).normalize()
                     ),
                     distance_remaining
+                )
                 )
             ):
                 self._finish(agent)
@@ -1120,7 +1224,18 @@ class double_jump:
         local_contact = agent.me.local_location(
             self.offset_target
         )
-        defaultPD(agent, local_contact)
+        if self.wall_plan_enabled and self.wall_dodge_direction is not None:
+            dodge_aim = self.wall_dodge_direction.normalize()
+            roof_aim = dodge_aim.cross(
+                dodge_aim.cross(-self.wall_shot_normal)
+            ).normalize()
+            defaultPD(
+                agent,
+                agent.me.local(dodge_aim),
+                up=agent.me.local(roof_aim)
+            )
+        else:
+            defaultPD(agent, local_contact)
 
         # Use boost only when it can help close the remaining gap.
         if T > 0:
@@ -5103,8 +5218,9 @@ class WallShot:
                 return None
             target_height = (target - target_surface).dot(normal)
 
+        jump_height = max(target_height, 40) - 17
         jump_time = cls._king_time_to_jump(
-            normal, max(target_height, 40) - 17, agent.gravity, double_jump
+            normal, jump_height, agent.gravity, double_jump
         )
         if normal.dot(Vector(z=1)) < 0.95:
             target = target.flatten() + Vector(
@@ -5118,8 +5234,173 @@ class WallShot:
             "shot_direction": shot_direction,
             "dodge_direction": dodge_direction,
             "target_location": target,
-            "jump_time": jump_time
+            "jump_time": jump_time,
+            "jump_height": jump_height
         }
+
+    @staticmethod
+    def _king_turn_radius(speed):
+        speed = cap(speed, 0.01, 2300.0)
+        if speed <= 500:
+            return 145.0 + (251.0 - 145.0) * (speed / 500.0)
+        if speed <= 1000:
+            return 251.0 + (425.0 - 251.0) * ((speed - 500.0) / 500.0)
+        if speed <= 1500:
+            return 425.0 + (727.0 - 425.0) * ((speed - 1000.0) / 500.0)
+        if speed <= 1750:
+            return 727.0 + (909.0 - 727.0) * ((speed - 1500.0) / 250.0)
+        return 909.0 + (1136.0 - 909.0) * ((speed - 1750.0) / 550.0)
+
+    @staticmethod
+    def _king_speed_after_turn(current_speed, angle, modifier=0.5):
+        factor = math.exp(angle * 0.49 * modifier) * angle * 0.49 * modifier
+        if current_speed > 1234:
+            factor *= 0.2
+        return cap((1234.0 * factor + current_speed) / (factor + 1.0), 0.0, 2300.0)
+
+    @staticmethod
+    def _king_speed_from_turn_radius(radius):
+        radius = cap(radius, 145.0, 1136.0)
+        if radius <= 251:
+            return 500.0 * ((radius - 145.0) / 106.0)
+        if radius <= 425:
+            return 500.0 + 500.0 * ((radius - 251.0) / 174.0)
+        if radius <= 727:
+            return 1000.0 + 500.0 * ((radius - 425.0) / 302.0)
+        if radius <= 909:
+            return 1500.0 + 250.0 * ((radius - 727.0) / 182.0)
+        return 1750.0 + 550.0 * ((radius - 909.0) / 227.0)
+
+    @classmethod
+    def king_wall_reachability_eta(
+        cls, agent, car_position, target_position, surface_normal,
+        allow_dodges=True
+    ):
+        """
+        RedUtils Drive.GetEta port for a wall route unfolded onto the car's
+        current surface. It retains King's turn geometry, turn-speed loss,
+        boost budget, and optional dodge allowance.
+        """
+        car = agent.me
+        normal = surface_normal.normalize()
+        delta = target_position - car_position
+        delta -= normal * delta.dot(normal)
+        if delta.magnitude() <= 1:
+            return 0.0
+
+        car_forward = car.forward - normal * car.forward.dot(normal)
+        if car_forward.magnitude() < 1:
+            car_forward = delta.normalize()
+        else:
+            car_forward = car_forward.normalize()
+        car_velocity = car.velocity - normal * car.velocity.dot(normal)
+        current_speed = car_velocity.dot(car_forward)
+        car_right = car_forward.cross(-normal).normalize()
+        if car_right.magnitude() < 0.001:
+            return delta.magnitude() / 1400.0
+
+        target_direction = delta.normalize()
+        forward_angle = math.acos(cap(
+            car_forward.dot(target_direction), -1.0, 1.0
+        ))
+
+        def estimate(backwards):
+            drive_forward = -car_forward if backwards else car_forward
+            angle = math.acos(cap(
+                drive_forward.dot(target_direction), -1.0, 1.0
+            ))
+            turn_speed = cls._king_speed_after_turn(
+                -current_speed if backwards else current_speed,
+                angle,
+                0.4 if backwards else 0.5
+            )
+            radius = cls._king_turn_radius(turn_speed)
+            turn_side = 1.0 if car_right.dot(delta) >= 0 else -1.0
+            turn_center = car_position + car_right * (turn_side * radius)
+            center_to_target = target_position - turn_center
+            center_to_target -= normal * center_to_target.dot(normal)
+            center_distance = center_to_target.magnitude()
+            if center_distance < 1:
+                return 0.0
+
+            car_to_center = car_position - turn_center
+            car_to_center -= normal * car_to_center.dot(normal)
+            arc_angle = math.acos(cap(
+                car_to_center.normalize().dot(center_to_target.normalize()),
+                -1.0, 1.0
+            ))
+            if delta.dot(drive_forward) < 0:
+                arc_angle = abs(arc_angle - 2.0 * math.pi)
+            arc_angle -= math.acos(cap(
+                radius / max(center_distance, 1.0), 0.0, 1.0
+            ))
+            arc_angle = cap(arc_angle, 0.0, 2.0 * math.pi)
+
+            total_distance = (
+                math.sqrt(max(center_distance * center_distance - radius * radius, 0.0))
+                + radius * arc_angle
+            )
+            turn_distance = radius * arc_angle
+            straight_distance = max(0.0, total_distance - turn_distance)
+            turn_time = turn_distance / max(
+                cls._king_speed_from_turn_radius(radius), 400.0
+            )
+
+            if backwards:
+                speed = max(
+                    cls._king_speed_after_turn(-current_speed, angle, 0.8),
+                    1400.0
+                )
+                return turn_time + straight_distance / speed
+
+            minimum_speed = max(
+                cls._king_speed_after_turn(current_speed, angle, 0.5),
+                1400.0
+            )
+            boost_acceleration = 991.0
+            boost_consumption = 33.3333333333
+            final_speed = cap(
+                minimum_speed
+                + boost_acceleration * max(0.0, float(car.boost)) / boost_consumption,
+                1400.0,
+                2300.0
+            )
+            boost_distance = (
+                final_speed * final_speed - minimum_speed * minimum_speed
+            ) / (2.0 * boost_acceleration)
+
+            if straight_distance < boost_distance:
+                final_speed = cap(math.sqrt(max(
+                    minimum_speed * minimum_speed
+                    + 2.0 * boost_acceleration * straight_distance,
+                    0.0
+                )), 1400.0, 2300.0)
+                return turn_time + straight_distance / max(
+                    (minimum_speed + final_speed) * 0.5, 1.0
+                )
+
+            if allow_dodges and straight_distance / max(final_speed, 1.0) > 1.25:
+                return (
+                    turn_time
+                    + boost_distance / max((minimum_speed + final_speed) * 0.5, 1.0)
+                    + (straight_distance - boost_distance) / (final_speed + 500.0)
+                )
+
+            return (
+                turn_time
+                + boost_distance / max((minimum_speed + final_speed) * 0.5, 1.0)
+                + (straight_distance - boost_distance) / max(final_speed, 1.0)
+            )
+
+        forward_eta = estimate(False)
+        backward_eta = estimate(True)
+        if (
+            backward_eta + 0.5 < forward_eta
+            and current_speed < 500.0
+            and forward_angle > math.pi * 0.6
+        ):
+            return backward_eta
+        return forward_eta
 
     @staticmethod
     def nearest_wall(point):
