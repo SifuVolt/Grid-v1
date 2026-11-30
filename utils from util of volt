@@ -28,10 +28,9 @@ def defaultPD(agent, local_target, upside_down=False, up=None):
         math.atan2(up.y, up.z)  # angle required to roll upright
     )
     # Once we have the angles we need to rotate, we feed them into PD loops to determing the controller inputs
-    agent.controller.steer = steerPD(
-        target_angles[1],
-        -agent.me.local(agent.me.angular_velocity).z * 0.01
-    )
+    # Noob Black steering: linear heading error, not VirxERLU's cubic PD.
+    # local_target is already car-relative, matching Noob Black's relative_location().
+    agent.controller.steer = cap(target_angles[1] * 5, -1, 1)
     agent.controller.pitch = steerPD(target_angles[0], agent.me.angular_velocity.y/4)
     agent.controller.yaw = steerPD(target_angles[1], -agent.me.angular_velocity.z/4)
     agent.controller.roll = steerPD(target_angles[2], agent.me.angular_velocity.x/4)
