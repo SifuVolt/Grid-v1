@@ -1345,3 +1345,13 @@ Important validation limits:
 - The helper is applied only when `self.targets` is available and the shot is not a wall shot. Wall shots retain their existing 3D surface-relative target and steering path.
 - Existing speed-demand logic already uses the greater of contact distance and drive-target distance, so the drive-out waypoint is included in approach speed planning without changing the contact standoff.
 - Static source edit only. No Python compile, runtime, RocketSim, or in-game test has been run.
+
+
+## Shot patience upgraded to car/boost-aware timing (2026-11-30)
+
+- Replaced the old fixed `car_speed + 650` reachability guess with a conservative ground ETA that accounts for heading error, turn time, projected forward speed, throttle acceleration, available boost, and a small boost reserve.
+- Patience now evaluates future ball prediction slices up to 1.5 seconds beyond the selected intercept. It considers the existing goal-lane alignment and falling-ball conditions, plus whether the ball's movement creates a materially better behind-the-ball approach angle.
+- For each candidate it calculates the actual contact standoff and uses the same `_shot_approach_target()` staging geometry as the shot approach to estimate the route the car must drive.
+- It rejects candidates the car cannot reach with a reaction margin, and candidates an opponent is estimated to reach first. It scores the remaining candidates for geometry improvement versus the cost of waiting rather than blindly taking the first matching slice.
+- Existing shot vectors, contact geometry, launch checks, jump timing, aerial orientation, boost controller, dodge logic, and shot execution are not modified by this change. Patience still applies at most once per routine.
+- The new ETA is a conservative planning estimate, not a full Rocket League car simulation. It has not been compiled or tested in-game.
