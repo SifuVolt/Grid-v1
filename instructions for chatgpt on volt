@@ -1485,6 +1485,511 @@ class Bot(VirxERLU):
 
 
     
+
+    # ------------------------------------------------------------------
+    # King / RedUtils strategy port.
+    # The movement primitives live in routines.king_drive/king_arrive so
+    # possession, defensive coverage, boost routes and actions use the same
+    # surface-aware ETA model rather than Volt's former flat ETA heuristic.
+    # ------------------------------------------------------------------
+    def _king_prediction_slices(self):
+        prediction = getattr(self, "ball_prediction_struct", None)
+        return getattr(prediction, "slices", ()) if prediction is not None else ()
+
+    def _king_slice_location(self, ball_slice):
+        physics = ball_slice.physics
+        return Vector(
+            physics.location.x, physics.location.y, physics.location.z
+        )
+
+    def _king_slice_velocity(self, ball_slice):
+        physics = ball_slice.physics
+        return Vector(
+            physics.velocity.x, physics.velocity.y, physics.velocity.z
+        )
+
+    def _king_fallback_eta(self, car, location):
+        delta = location - car.location
+        if 6.0 + car.location.dist(location) < 500:
+            return 0.0
+        forward = car.forward.normalize()
+        direction = delta.normalize()
+        return math.acos(max(-1.0, min(1.0, forward.dot(direction))))
+
+    def _king_find_intercept(self, car):
+        for ball_slice in self._king_prediction_slices():
+            location = self._king_slice_location(ball_slice)
+            eta = routines.king_drive_eta(self, car, location)
+            if eta < ball_slice.game_seconds - self.time:
+                return ball_slice
+        return None
+
+    def _king_calculate_power(self, car, ball_slice, eta):
+        ball_location = (
+            self._king_slice_location(ball_slice)
+            if ball_slice is not None else self.ball.location
+        )
+        ball_velocity = (
+            self._king_slice_velocity(ball_slice)
+            if ball_slice is not None else self.ball.velocity
+        )
+        if eta <= 0:
+            return ball_velocity.magnitude()
+        velocity_to_ball = (ball_location - car.location) / eta
+        return max(
+            (ball_velocity - velocity_to_ball).magnitude(),
+            velocity_to_ball.magnitude()
+        )
+
+    def _king_possession(self):
+        cars = [
+            car for car in (self.me, *self.friends, *self.foes)
+            if not getattr(car, "demolished", False)
+        ]
+        fastest_any = 6.0
+        enemy_eta = 6.0
+        enemy_intercept = None
+        enemy_power = 0.0
+
+        for car in cars:
+            intercept = self._king_find_intercept(car)
+            location = (
+                self._king_slice_location(intercept)
+                if intercept is not None else self.ball.location
+            )
+            eta = (
+                intercept.game_seconds - self.time
+                if intercept is not None
+                else self._king_fallback_eta(car, location)
+            )
+            fastest_any = min(fastest_any, eta)
+
+            if car.team != self.team and eta < enemy_eta:
+                to_enemy_goal = (
+                    self.foe_goal.location - car.location
+                ).normalize()
+                from_car_to_ball = (
+                    location - car.location
+                ).normalize()
+                if to_enemy_goal.dot(from_car_to_ball) > 0:
+                    enemy_eta = eta
+                    enemy_intercept = intercept
+                    enemy_power = self._king_calculate_power(
+                        car, intercept, eta
+                    )
+
+        own_intercept = self._king_find_intercept(self.me)
+        own_location = (
+            self._king_slice_location(own_intercept)
+            if own_intercept is not None else self.ball.location
+        )
+        own_eta = (
+            own_intercept.game_seconds - self.time
+            if own_intercept is not None else 6.0
+        )
+        own_direction = (
+            self.friend_goal.location - self.me.location
+        ).normalize()
+        own_ball_direction = (
+            own_location - self.me.location
+        ).normalize()
+        own_is_goal_side = own_direction.dot(own_ball_direction) > 0
+
+        enemy = {
+            "has_possession": fastest_any > enemy_eta - 0.2,
+            "intercept": enemy_intercept,
+            "location": (
+                self._king_slice_location(enemy_intercept)
+                if enemy_intercept is not None else self.ball.location
+            ),
+            "free_time": fastest_any - enemy_eta,
+            "eta": enemy_eta,
+            "power": enemy_power
+        }
+        own = {
+            "has_possession": (
+                fastest_any > own_eta - 0.2 and own_is_goal_side
+            ),
+            "intercept": own_intercept,
+            "location": own_location,
+            "free_time": fastest_any - own_eta,
+            "eta": own_eta,
+            "power": self._king_calculate_power(
+                self.me, own_intercept, own_eta
+            )
+        }
+        return own, enemy
+
+    def _king_can_block(self, car, location):
+        car_to_goal = (location - car.location).normalize()
+        ball_to_car = (car.location - self.ball.location).normalize()
+        return car_to_goal.dot(ball_to_car) > 0.7
+
+    def _king_can_defend(self, car, location, enemy_possession=None):
+        if self._king_can_block(car, location):
+            return True
+        eta = routines.king_drive_eta(self, car, location)
+        if enemy_possession is None:
+            ball_to_goal = (location - self.ball.location).normalize()
+            ball_speed = max(self.ball.velocity.dot(ball_to_goal), 1500)
+            return eta < self.ball.location.dist(location) / ball_speed
+
+        enemy_location = enemy_possession["location"]
+        enemy_power = max(enemy_possession["power"], 1)
+        return eta < (
+            enemy_possession["eta"]
+            + enemy_location.dist(location) / enemy_power
+        )
+
+    def _king_is_back(self, own_possession=None):
+        if self._king_can_defend(self.me, self.friend_goal.location):
+            return True
+        if own_possession is None:
+            own_possession, _ = self._king_possession()
+        return own_possession["has_possession"]
+
+    def _king_any_teammates_back(self):
+        return any(
+            not getattr(car, "demolished", False)
+            and self._king_can_defend(car, self.friend_goal.location)
+            for car in self.friends
+        )
+
+    def _king_any_opponents_back(self):
+        return any(
+            not getattr(car, "demolished", False)
+            and self._king_can_defend(car, self.foe_goal.location)
+            for car in self.foes
+        )
+
+    def _king_shot_angle(self, location, goal):
+        left = (goal.left_post - location).flatten()
+        right = (goal.right_post - location).flatten()
+        if left.magnitude() < 1 or right.magnitude() < 1:
+            return 0.0
+        return math.acos(max(-1.0, min(1.0, left.normalize().dot(right.normalize()))))
+
+    def _king_important_ball(self, own, enemy):
+        if own["intercept"] is None:
+            return True
+
+        own_location = own["location"]
+        enemy_location = enemy["location"]
+        predicted_goal = any(
+            abs(self._king_slice_location(ball_slice).x) < 900
+            and self._king_slice_location(ball_slice).z < 640
+            and self._king_slice_location(ball_slice).y * -utils.side(self.team) > 5120
+            for ball_slice in self._king_prediction_slices()
+        )
+        if (
+            not predicted_goal
+            and not (
+                self._king_shot_angle(own_location, self.foe_goal) > 0.5
+                or self._king_any_opponents_back()
+                or own["has_possession"]
+            )
+            and not self._king_shot_angle(enemy_location, self.friend_goal) > 0.5
+        ):
+            if own_location.z > 500:
+                return own["free_time"] > -0.5
+            return False
+        return True
+
+    def _king_path_viable(self, target, boost, max_detour):
+        eta_to_target = routines.king_drive_eta(self, self.me, target)
+        eta_to_boost, boost_used = routines.king_drive_eta(
+            self, self.me, boost.location,
+            allow_dodges=True, return_boost=True
+        )
+        direction = (boost.location - self.me.location).flatten().normalize()
+        if direction.magnitude() < 1:
+            return False
+        proxy = type("KingCarProxy", (), {})()
+        proxy.location = boost.location
+        proxy.velocity = self.me.velocity
+        proxy.forward = direction
+        proxy.right = Vector(direction.y, -direction.x, 0)
+        proxy.up = Vector(z=1)
+        proxy.airborne = False
+        proxy.boost = max(
+            0,
+            min(
+                100,
+                self.me.boost - boost_used + (100 if boost.large else 12)
+            )
+        )
+        eta_after_boost = routines.king_drive_eta(
+            self, proxy, target, backwards=False, allow_dodges=True
+        )
+        return (
+            eta_to_boost + eta_after_boost - max_detour < eta_to_target
+            and target.dist(boost.location) > 800
+        )
+
+    def _king_find_boost(self, target, max_detour=0.1):
+        chosen = None
+        for boost in self.boosts:
+            if (
+                boost.active
+                and self._king_path_viable(target, boost, max_detour)
+                and (
+                    chosen is None
+                    or (boost.large and not chosen.large)
+                )
+            ):
+                chosen = boost
+        return chosen
+
+    def _king_apply_action(
+        self, action, action_kind, path_target=None, look_for_boost=True,
+        own_possession=None
+    ):
+        is_shot = action_kind == "shot"
+        if path_target is None:
+            if is_shot:
+                path_target = getattr(
+                    action, "contact_approach_target", None
+                )
+                if path_target is None:
+                    path_target = self.foe_goal.location
+            elif action_kind == "shadow":
+                path_target = action.target_location
+            else:
+                path_target = self.friend_goal.location
+
+        is_back = self._king_is_back(own_possession)
+        max_detour = (
+            0.05
+            + (0.05 if is_back else 0.0)
+            + (0.4 if not is_shot and is_back else 0.0)
+            + (-0.05 if action_kind == "park" else 0.0)
+        )
+        boost = (
+            self._king_find_boost(path_target, max_detour)
+            if look_for_boost else None
+        )
+        if boost is not None:
+            action = routines.king_position(self, boost.index)
+            action_kind = "position"
+
+        if not self.is_clear():
+            root = self.stack[0]
+            root_name = root.__class__.__name__
+            if root_name == "king_position" and not getattr(root, "interruptible", True):
+                return
+            if action_kind == "position" and root_name == "king_position":
+                if root.get_boost.boost_index == action.get_boost.boost_index:
+                    return
+            if action_kind == "shadow" and root_name == "king_shadow":
+                return
+            if action_kind == "park" and root_name == "king_park_at":
+                if root.arrive.target.dist(path_target) < 150:
+                    return
+            if root_name in {
+                "jump_shot", "double_jump", "ground_shot", "short_shot",
+                "Aerial", "Redirect", "wall_approach", "emergency_clear",
+                "half_flip", "flip", "recovery", "wave_dash",
+                "speed_flip", "speedflip_kickoff"
+            }:
+                return
+            if any(
+                routine.__class__.__name__ in {
+                    "half_flip", "flip", "recovery", "wave_dash",
+                    "speed_flip", "speedflip_kickoff"
+                }
+                for routine in self.stack[1:]
+            ):
+                return
+            if root_name not in {
+                "king_position", "king_shadow", "king_park_at",
+                "goto_boost", "shadow"
+            }:
+                return
+
+        if action is None:
+            fallback = (
+                self.ball.location + self.friend_goal.location * 2
+            ) / 3
+            action = routines.king_park_at(self, fallback)
+            action_kind = "park"
+
+        self.clear()
+        self.push(action)
+        print(
+            f"[KING] action={action_kind} "
+            f"boost={getattr(getattr(action, 'get_boost', None), 'boost_index', '-')}",
+            flush=True
+        )
+
+    def _king_run_strategy(self):
+        if self.me.demolished:
+            return
+
+        if not self.is_clear():
+            root_name = self.stack[0].__class__.__name__
+            if root_name in {
+                "jump_shot", "double_jump", "ground_shot", "short_shot",
+                "Aerial", "Redirect", "wall_approach", "emergency_clear",
+                "half_flip", "flip", "recovery", "wave_dash",
+                "speed_flip", "speedflip_kickoff"
+            }:
+                return
+            if any(
+                routine.__class__.__name__ in {
+                    "half_flip", "flip", "recovery", "wave_dash",
+                    "speed_flip", "speedflip_kickoff"
+                }
+                for routine in self.stack[1:]
+            ):
+                return
+            if root_name not in {
+                "king_position", "king_shadow", "king_park_at",
+                "goto_boost", "shadow"
+            }:
+                return
+
+        own, enemy = self._king_possession()
+        own_location = own["location"]
+        enemy_location = enemy["location"]
+        important = self._king_important_ball(own, enemy)
+        contest = (
+            abs(own["eta"] - enemy["eta"]) < 0.25
+            and own["intercept"] is not None
+            and own_location.z < 300
+        )
+        next_ball = self.ball.location + self.ball.velocity
+
+        # 1. Refill when the ball is not urgent and we can still defend.
+        if (
+            not important
+            and not contest
+            and self._king_can_defend(
+                self.me, self.friend_goal.location, enemy
+            )
+            and self.me.boost < 20
+            and not own["has_possession"]
+            and (
+                not enemy["has_possession"]
+                or self._king_shot_angle(
+                    enemy_location, self.friend_goal
+                ) < 0.4
+            )
+        ):
+            best_boost = None
+            best_score = 0.0
+            for boost in self.boosts:
+                if boost.large and boost.active:
+                    distance = max(
+                        own_location.dist(boost.location), 1
+                    )
+                    direction_to_boost = (
+                        boost.location - own_location
+                    ).normalize()
+                    direction_to_goal = (
+                        self.friend_goal.location - own_location
+                    ).normalize()
+                    score = direction_to_boost.dot(direction_to_goal) / distance
+                    if score > best_score:
+                        best_boost = boost
+                        best_score = score
+            if best_boost is not None:
+                self._king_apply_action(
+                    routines.king_position(self, best_boost.index),
+                    "position",
+                    own_possession=own
+                )
+                return
+
+        # 2. Rotate to the back post when an opponent owns the next touch.
+        if (
+            enemy["has_possession"]
+            and next_ball.dist(self.friend_goal.location) > 1400
+            and (
+                not self._king_any_teammates_back()
+                or self._king_is_back(own)
+            )
+            and not contest
+            and self._king_shot_angle(
+                enemy_location, self.friend_goal
+            ) > 0.4
+        ):
+            ball_x_sign = (
+                1 if self.ball.location.x > 0
+                else -1 if self.ball.location.x < 0 else 0
+            )
+            target = Vector(
+                -800 * ball_x_sign,
+                4900 * utils.side(self.team),
+                0
+            )
+            self._king_apply_action(
+                routines.king_park_at(self, target),
+                "park",
+                path_target=self.friend_goal.location,
+                look_for_boost=False,
+                own_possession=own
+            )
+            return
+
+        # 3. Shadow rather than dive in when the ball is not urgent.
+        if (
+            not important
+            and not contest
+            and next_ball.dist(self.friend_goal.location) > 1400
+            and not own["has_possession"]
+        ):
+            shadow = routines.king_shadow(self)
+            self._king_apply_action(
+                shadow, "shadow", path_target=shadow.target_location,
+                own_possession=own
+            )
+            return
+
+        # 4. Save the dangerous ball with the earliest reachable contact.
+        if contest or own_location.dist(self.friend_goal.location) < 2000:
+            save_target = (
+                Vector(-3500, 0, 1400),
+                Vector(3500, 0, 1400)
+            )
+            shot = tools.find_shot(
+                self, save_target, cap_=6, king_first=True
+            )
+            self._king_apply_action(
+                shot, "shot", own_possession=own
+            )
+            return
+
+        # 5. Clear high and wide if the opponent has defensive cover.
+        if (
+            self._king_any_opponents_back()
+            and (
+                own_location.dist(self.foe_goal.location) > 2500
+                or self._king_shot_angle(
+                    own_location, self.foe_goal
+                ) < 0.2
+            )
+        ):
+            side_value = utils.side(self.team)
+            clear_target = (
+                Vector(1200 * -side_value, 5200 * -side_value, 1800),
+                Vector(1200 * side_value, 5200 * -side_value, 800)
+            )
+            shot = tools.find_shot(
+                self, clear_target, cap_=6, king_first=True
+            )
+            self._king_apply_action(
+                shot, "shot", own_possession=own
+            )
+            return
+
+        # 6. Otherwise take King's first reachable shot toward the net.
+        shot = tools.find_shot(
+            self, self.foe_goal_shot, cap_=6, king_first=True
+        )
+        self._king_apply_action(
+            shot, "shot", own_possession=own
+        )
+
     def run_logic(self):
         # NOTE This method is ran every tick
 
@@ -1559,7 +2064,13 @@ class Bot(VirxERLU):
                     )
                 )
                 self.push(routines.goto_boost(closest_boost))
+            return
 
+        # King replaces Volt's normal role/shot decision path after kickoff.
+        # The existing kickoff cheat, wall-drive execution and committed
+        # mechanics remain protected by the King action/yield rules.
+        self._king_run_strategy()
+        return
 
         # A selected wall-drive is a committed surface-driving action.
         # Keep it alive until its own routine ends; teamplay/shot selection
