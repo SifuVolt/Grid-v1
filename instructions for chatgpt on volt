@@ -1016,8 +1016,13 @@ class Bot(VirxERLU):
         return result
 
     def get_grid_active_challenger(self):
-        """Noob Black's selected challenger always owns the first challenge."""
-        attacker, _, _ = self.get_grid_team_roles()
+        """Return Rust Volt's challenger, including the timed transition follow-up."""
+        attacker, _, transition = self.get_grid_team_roles()
+        if (
+            transition is not None
+            and self.time < getattr(self, "transition_followup_until", -999.0)
+        ):
+            return transition
         return attacker
 
     def get_transition_bump_target(self, attacker_index):
@@ -1449,7 +1454,15 @@ class Bot(VirxERLU):
         # player. They do not join the attacker's first challenge; they wait
         # for that expected contact, then take the earliest reachable
         # follow-up touch from the ball's updated trajectory.
-        if self.friends and transition is not None and self.me.index == transition:
+        transition_followup_active = (
+            self.time < getattr(self, "transition_followup_until", -999.0)
+        )
+        if (
+            self.friends
+            and transition is not None
+            and self.me.index == transition
+            and not transition_followup_active
+        ):
             attacker_message = self.get_teammate_comm(
                 attacker, max_age=0.65
             ) if attacker is not None else None
