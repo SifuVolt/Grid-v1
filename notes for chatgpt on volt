@@ -1385,3 +1385,14 @@ Important validation limits:
 - Once the jump begins (or dodge state is reached), `update()` no longer changes the intercept. Shot patience remains a one-time adjustment and is not re-applied on every refresh.
 - This is a focused jump-shot change. It does not alter other shot routines, Party Cannon contact geometry, King wall planning, launch timing, or aerial/dodge orientation.
 - No Python compile, simulation, or in-game test has been run. The user must pull/copy the commits locally before testing. The root launcher caveat in section 2 still applies.
+
+
+
+## 18. Jump-shot geometry refresh interval (2026-12-01)
+
+- In `jump_shot.run()`, the latest ball prediction slice, ball location, ball velocity, and required jump time continue to refresh every game packet (120 Hz).
+- Ordinary jump-shot geometry is now recalculated at most once every 0.2 seconds (5 Hz): blended goal/Party Cannon shot direction, wall adjustment, and Party Cannon hitbox contact target. Between refreshes, the controller drives toward the cached shot vector/contact target instead of chasing packet-to-packet geometry changes.
+- King wall plans retain their separate 0.2-second update cadence. If a wall plan becomes invalid, the ordinary geometry cache is invalidated so the fallback geometry is recalculated immediately.
+- Launch readiness, runtime reachability, approach steering, jump timing, flight orientation, and dodge logic remain evaluated every packet. No alignment threshold or steering controller was changed.
+- Source commit: routines `b859169050db0792650fe0eefca5717132cc9de8`. This is a source-only change; no Python compile, RocketSim, or in-game test has been run.
+- The root `rlbot.toml` still selects `src/bot.toml` (Noob Black), not the separate Volt implementation. The user must ensure their local launcher actually loads Volt before testing this routine.
