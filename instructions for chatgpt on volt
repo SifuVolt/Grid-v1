@@ -233,26 +233,10 @@ class Bot(VirxERLU):
         fast = self.ball.velocity.magnitude() > 350
         return moved or fast
     def should_prioritize_ball(self, ignore_teammate=False):
-        """
-        Mode-specific ball prioritization.
-
-        1v1: Aggressive, but avoid bad challenges.
-        2v2: Balanced challenges with teammate awareness.
-        3v3: Aggressive pressure, especially in the attacking half.
-        """
-
-        # Enemy reach is checked before a shot routine is committed. Once an
-        # ordinary shot is running, do not re-run that enemy gate and retreat
-        # midway through the action; teammate ownership is handled separately
-        # by should_commit_to_shot below.
+        """Match Volt-Rust's mode-specific challenge gate."""
         active_shot_names = {
-            "ground_shot",
-            "jump_shot",
-            "elevated_shot",
-            "double_jump",
-            "Aerial",
-            "Redirect",
-            "side_shot"
+            "ground_shot", "jump_shot", "elevated_shot", "double_jump",
+            "Aerial", "Redirect", "side_shot"
         }
         if not self.is_clear() and any(
             routine.__class__.__name__ in active_shot_names
@@ -263,199 +247,93 @@ class Bot(VirxERLU):
         car = self.me
         ball = self.ball.location
         side = utils.side(self.team)
-
         distance = car.location.dist(ball)
         local_ball = car.local_location(ball)
-        angle = abs(Vector(x=1).angle2D(local_ball))
-
+        angle = abs(math.atan2(local_ball.y, local_ball.x))
         ball_depth = ball.y * side
-
-        ball_toward_our_goal = (
-            self.ball.velocity.y * side > 400
-        )
-
+        ball_toward_our_goal = self.ball.velocity.y * side > 400
         ball_in_enemy_half = ball_depth < -500
         ball_near_enemy_goal = ball_depth < -3000
-
         mode = len(self.friends) + 1
 
-        # Genuine defensive emergencies always take priority.
         if self.defensive_emergency():
             return True
-                # --------------------------------------------------
-        # EMERGENCY GOAL-LINE DEFENCE
-        # Never yield a dangerous goal-line ball to teammate logic.
-        # --------------------------------------------------
-
-        # Ball is very close to our goal.
         if ball_depth > 4000 and distance < 3200:
             return True
-
-        # Ball is approaching our goal from the deeper defensive half.
-        if (
-            ball_depth > 3400
-            and ball_toward_our_goal
-            and distance < 2800
-        ):
+        if ball_depth > 3400 and ball_toward_our_goal and distance < 2800:
             return True
 
-        # --------------------------------------------------
-        # 1V1
-        # --------------------------------------------------
-
         if mode == 1:
-
             if distance < 650 and local_ball.x > -250:
                 return True
-
             if local_ball.x < -200 and distance > 1100:
                 return False
-
             if distance < 1500:
                 return angle < 1.65
-
             return angle < 1.15
 
-        # --------------------------------------------------
-        # TEAMMATE AWARENESS
-        # --------------------------------------------------
-
-        
         teammate_has_ball = False
-        teammate_distance = 99999
-        teammate_angle = 3.14
+        if mode != 3 and not ignore_teammate:
+            for friend in self.friends:
+                friend_distance = friend.location.dist(ball)
+                friend_local = friend.local_location(ball)
+                friend_angle = abs(math.atan2(friend_local.y, friend_local.x))
+                if (
+                    friend_distance + 500 < distance
+                    and friend_angle < 0.85
+                    and friend_local.x > 0
+                ):
+                    teammate_has_ball = True
+                    break
 
-        if not ignore_teammate:
-
-            if mode == 3:
-                # Grid-style role election already selects one challenger.
-                teammate_has_ball = False
-
-            else:
-                # Preserve the existing 2v2 teammate-awareness behaviour.
-                for friend in self.friends:
-                    friend_distance = friend.location.dist(ball)
-
-                    friend_local = friend.local_location(ball)
-                    friend_angle = abs(
-                        Vector(x=1).angle2D(friend_local)
-                    )
-
-                    if friend_distance < teammate_distance:
-                        teammate_distance = friend_distance
-                        teammate_angle = friend_angle
-
-                    if (
-                        friend_distance + 500 < distance
-                        and friend_angle < 0.85
-                        and friend_local.x > 0
-                    ):
-                        teammate_has_ball = True
-
-
-        # --------------------------------------------------
-        # 2V2
-        # --------------------------------------------------
-
+        in_post_kickoff_window = self.in_post_kickoff_contest_window()
         if mode == 2:
-
-            # Don't double commit when teammate has a clear advantage.
             if teammate_has_ball:
                 return False
-
-            # Defensive situations deserve more urgency.
-            if ball_depth > 640 and ball_toward_our_goal:
-                if distance < 2000:
-                    return True
-
-            # Take immediate opportunities.
+            if ball_depth > 640 and ball_toward_our_goal and distance < 2000:
+                return True
             if distance < 550 and local_ball.x > -150:
                 return True
-
-            # Don't chase balls significantly behind us.
             if local_ball.x < -250 and distance > 1000:
                 return False
-
-            # Opponent has a major advantage.
-            if self.foes and not self.in_post_kickoff_contest_window():
-                enemy_distance = min(
-                    foe.location.dist(ball)
-                    for foe in self.foes
-                )
-
-                # Avoid challenging when completely beaten.
+            if self.foes and not in_post_kickoff_window:
+                enemy_distance = min(foe.location.dist(ball) for foe in self.foes)
                 if enemy_distance + 350 < distance:
                     return distance < 650 and angle < 0.7
-
-            # Normal challenge thresholds.
             if distance < 1400:
                 return angle < 1.5
-
             return angle < 1.2
 
-        # --------------------------------------------------
-        # 3V3
-        # --------------------------------------------------
-
-                
-        # --------------------------------------------------
-        # 3V3
-        # --------------------------------------------------
-
         if mode == 3:
-            attacker_index, cover_index, support_index = self.get_grid_team_roles()
-            active_challenger = self.get_grid_active_challenger()
-
-            # Only the elected player challenges. Cover takes over only when
-            # the ball enters the defensive area behind the moving line.
-            if active_challenger is None or self.me.index != active_challenger:
+            attacker_index, _, _ = self.get_grid_team_roles()
+            if attacker_index != self.me.index or teammate_has_ball:
                 return False
-
-            if teammate_has_ball:
-                return False
-
-            # First man: retain Grid's aggressive forward pressure.
             if ball_depth > 640 and ball_toward_our_goal and distance < 2300:
                 return True
-
             if distance < 700 and local_ball.x > -250:
                 return True
-
             if ball_in_enemy_half:
                 if ball_near_enemy_goal and distance < 2600:
                     return angle < 2.0
-
                 if distance < 1900:
                     return angle < 1.75
-
-                if self.foes and not self.in_post_kickoff_contest_window():
-                    enemy_distance = min(
-                        foe.location.dist(ball)
-                        for foe in self.foes
-                    )
+                if self.foes and not in_post_kickoff_window:
+                    enemy_distance = min(foe.location.dist(ball) for foe in self.foes)
                     if enemy_distance + 750 < distance:
                         return False
-
                 return angle < 1.45
-
             if distance < 1500:
                 return angle < 1.5
-
-            if self.foes and not self.in_post_kickoff_contest_window():
-                enemy_distance = min(
-                    foe.location.dist(ball)
-                    for foe in self.foes
-                )
+            if self.foes and not in_post_kickoff_window:
+                enemy_distance = min(foe.location.dist(ball) for foe in self.foes)
                 if enemy_distance + 450 < distance:
                     return distance < 650 and angle < 0.7
-
             if distance < 2400 and angle < 2.35:
                 return True
-
             if distance < 3100 and angle < 1.65 and self.me.boost >= 16:
                 return True
-
             return angle < 1.25
+        return False
 
     def boost_on_route_to_ball(self):
         """Collect useful route boost, with wider options in our own corner."""
