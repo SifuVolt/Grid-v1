@@ -1453,9 +1453,16 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         slice_can_ground = can_ground
         slice_can_jump = can_jump
         slice_can_double_jump = can_double_jump
-        slice_can_aerial = can_aerial and (
-            min_aerial_height < ball_location[2] < max_aerial_height
+        slice_can_aerial = (
+            can_aerial
+            if king_first
+            else can_aerial and (
+                min_aerial_height < ball_location[2] < max_aerial_height
+            )
         )
+        if king_mode == "save":
+            # SaveShotCheck has no GroundShot branch.
+            slice_can_ground = False
 
         # When the ball is rebounding from the opponent's back wall,
         # prefer a double-jump option over a single-jump option.
@@ -1478,12 +1485,21 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             # Ask the C reachability parser for one routine type at a time so
             # its internal preference order cannot silently change King's.
             shot = {"found": 0}
-            for shot_flags in (
-                (False, False, False, slice_can_aerial),
-                (slice_can_ground, False, False, False),
-                (False, slice_can_jump, False, False),
-                (False, False, slice_can_double_jump, False)
-            ):
+            shot_order = (
+                (
+                    (False, False, False, slice_can_aerial),
+                    (False, slice_can_jump, False, False),
+                    (False, False, slice_can_double_jump, False)
+                )
+                if king_mode == "save"
+                else (
+                    (False, False, False, slice_can_aerial),
+                    (slice_can_ground, False, False, False),
+                    (False, slice_can_jump, False, False),
+                    (False, False, slice_can_double_jump, False)
+                )
+            )
+            for shot_flags in shot_order:
                 if not any(shot_flags):
                     continue
                 candidate = _parse_shot_with_boost_budget(
