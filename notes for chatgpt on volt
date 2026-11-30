@@ -1307,7 +1307,7 @@ Important validation limits:
 - Existing Volt action-yield protections, committed shot handling, kickoff assignment, wall-drive/wall-aerial handling, and emergency-clear routines were retained.
 - Static source inspection only. No Python compile, unit test, RLBot launch, RocketSim simulation, or in-game validation has been run. Test in a match before treating the new team strategy as verified.
 
-## 23. Volt-Rust strategy parity port — 2026-11-30
+## 23. Previous Volt-Rust strategy parity attempt — reverted by user (2026-11-30)
 
 - The user requested replacing Python Volt's normal strategy with the strategy in SifuVolt/Volt, branch full-parity-recovery, retaining the Python routines as the execution/action layer.
 - Replaced Python should_prioritize_ball() with a direct translation of Rust should_prioritize_ball(): same 1v1/2v2/3v3 thresholds, opponent-distance checks, kickoff contest exception, emergency priority, and elected-challenger gate. Removed the Python-only ignore_teammate override.
@@ -1322,3 +1322,17 @@ Important validation limits:
 - Static source inspection only. No Python compile, unit tests, RLBot launch, RocketSim simulation, or in-game validation has been run.
 
 - The older section 22 attacker/cover experiment is superseded by this section: the active branch has the Rust-style challenger, goalie, and transition roles again.
+- **Reversion note:** the user later reverted this implementation. Treat the details above as historical only; the active source must be read before relying on any of them.
+
+
+## 24. Scoped Rust strategy port after user reversion (2026-11-30)
+
+- Starting point: the user reverted the earlier broad strategy attempt and explicitly requested only four Rust Volt strategy components: role selection, challenge priority, transition behaviour, and decision frequency. Shot selection/execution, boost policy, controllers, jump/aerial logic, wall-drive mechanics, and other action routines were out of scope.
+- Role selection remains the existing Noob Black ball-dependency election, but now matches Rust's special side-wall/back-wall challenger penalty and the single-living-player challenger/goalie result. Role election is cached only for the current game-time packet, so it is recomputed on the next packet.
+- Challenge priority now uses only living teammates/opponents for team-size and proximity checks and removes the Python-only `ignore_teammate` bypass. The 1v1/2v2/3v3 distance, angle, opponent-advantage, kickoff-contest, emergency, and elected-3v3-challenger thresholds are retained to match Rust `should_prioritize_ball`.
+- Replaced shot-yield ownership with Rust's ordering: urgent defensive emergency, 3v3 elected-goalie yield to a comparable teammate opportunity, `WALL_PASS` ownership, defensive `DEFEND` ownership by the elected challenger, committed-shot ownership, teammate rotation-from-behind, and score/contact-time comparisons. Removed the separate duplicate cover-yield filter from candidate discovery so the ownership decision is centralized.
+- Transition receive still uses the existing Python routine: it predicts the attacker's receive lane, detects the contact, waits 0.18 seconds, and sets a 1.2-second follow-up window. The strategy now consumes that timer: the transition player temporarily becomes the local challenger, its receive/bump branch is suspended during the follow-up, and the fast-intercept zone is enabled for that window with a 0.03-second earliest contact. Normal fast-intercept searches use 0.10 seconds. The follow-up can still fall through to the normal untargeted-shot fallback if the fast finder returns no candidate.
+- Teamplay opportunity discovery and the cached-shot/wall-drive decision block now refresh every packet, matching Rust `BotBrain::choose_plan` frequency. The wall-attached aerial handoff's existing `odd_tick` rate limit remains because it is action-level wall mechanics, not one of the four requested strategy components.
+- No boost thresholds/routing, shot-finder scoring/geometry, wall-drive calculations, controllers, movement, or jump/aerial execution routines were changed. The existing Python transition bump and receive routines were reused rather than rewritten.
+- Source commits: `6b8faa8af8f2a383b19c18f3663cbed3e3affba4` (initial scoped strategy changes), `10323e3b7f30d6eb1875ca1ea7c1124376d7938e` (living-opponent filter and follow-up fallback correction).
+- Static GitHub fetch checks confirm the expected strategy hooks and per-packet refresh are present. No Python compile, unit tests, RLBot launch, RocketSim simulation, or in-game validation has been run. Pull the latest branch before local testing.
