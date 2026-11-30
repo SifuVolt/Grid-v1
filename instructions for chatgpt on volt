@@ -514,12 +514,20 @@ class Bot(VirxERLU):
             ):
                 return None, 0.0, 10.0, "NO_SHOT"
 
-        # In the first quarter of our half, favour the earliest
-        # reachable touch over a cleaner, later attacking contact.
-        fast_intercept_zone = 0 < ball.y * side <= 1280
+        # Rust Volt also grants the transition player a short fast-intercept
+        # window immediately after the attacker's confirmed contact.
+        transition_followup_active = (
+            self.time < getattr(self, "transition_followup_until", -999.0)
+        )
+        fast_intercept_zone = (
+            transition_followup_active or 0 < ball.y * side <= 1280
+        )
 
         if fast_intercept_zone:
-            shot = routines.fast_intercept_finder().find(self)
+            earliest = self.time + (0.03 if transition_followup_active else 0.10)
+            shot = routines.fast_intercept_finder().find(
+                self, earliest_time=earliest
+            )
             if shot is not None:
                 shot_type = "ANY_SHOT_FOUND"
 
@@ -1432,7 +1440,12 @@ class Bot(VirxERLU):
 
         side = utils.side(self.team)
         ball_depth = self.ball.location.y * side
-        fast_intercept_zone = 0 < ball_depth <= 1280
+        transition_followup_active = (
+            self.time < getattr(self, "transition_followup_until", -999.0)
+        )
+        fast_intercept_zone = (
+            transition_followup_active or 0 < ball_depth <= 1280
+        )
 
         current_name = (
             self.stack[0].__class__.__name__
