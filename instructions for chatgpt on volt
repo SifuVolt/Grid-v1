@@ -279,7 +279,7 @@ class Bot(VirxERLU):
         ball_near_enemy_goal = ball_depth < -3000
 
         living_friends = [friend for friend in self.friends if not getattr(friend, "demolished", False)]
-        foes = [foe for foe in foes if not getattr(foe, "demolished", False)]
+        foes = [foe for foe in self.foes if not getattr(foe, "demolished", False)]
         mode = len(living_friends) + 1
 
         # Genuine defensive emergencies always take priority.
@@ -2131,8 +2131,9 @@ class Bot(VirxERLU):
         # interrupt kickoff, recovery, defence, or an existing shot.
 
 
-        # if the stack is clear, then run the following - otherwise, if the stack isn't empty, then look for a shot every 4th tick while the other routine is running
-        
+        # Rust BotBrain::choose_plan reevaluates strategic decisions every packet.
+        # Keep cached teamplay shots and wall-drive candidates on that cadence too.
+
         # Evaluate wall-reset setups alongside normal shot selection.
         # Shot routines are usually active, so requiring a clear stack made
         # this opportunity almost unreachable. Aerial can also be replaced
@@ -2325,7 +2326,10 @@ class Bot(VirxERLU):
         # If we're behind the ball and we couldn't find a shot on target
         if (
             shot is None
-            and not fast_intercept_searched
+            and (
+                not fast_intercept_searched
+                or transition_followup_active
+            )
             and (
                 len(self.friends) < 2
                 or self.get_grid_active_challenger() == self.me.index
