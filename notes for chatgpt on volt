@@ -1364,3 +1364,14 @@ Important validation limits:
 - Reuses the existing jump–release–directional-dodge sequence; it does not add a second wavedash controller. It is disabled for manual/braking movement and for routines with `allow_wall_dash=False`. A 0.75-second per-`goto` cooldown prevents immediate retriggering.
 - Ordinary airborne recovery remains the fallback. Wall-shot planning/execution, jump-shot geometry, aerial control, King strategy selection, and the existing wall-dash routine were not changed.
 - Source commit: routines `400c0cab9cb472c9368b0ccb534c64f48b91a91e`. Static fetch verification confirms the trigger and fallback are present. No Python compile, RLBot runtime, RocketSim, or in-game test has been run.
+
+
+## 16. King / RedUtils wall-shot reachability integration (2026-11-30)
+
+- Wall candidate reachability now uses a Python port of RedUtils `Drive.GetEta`, the drive ETA model used by King's `Arrive` / shot routines: turn-radius lookup, speed loss through turns, turn-distance cost, boost-limited acceleration, optional dodge distance, and the forward/backward route choice.
+- The King wall plan supplies the candidate's surface-relative contact target, shot direction, jump time, and jump height. Single-jump candidates use King's 270-unit surface-relative height ceiling; double-jump candidates use the adapted 510-unit surface-relative envelope and the double-jump wall-time calculation.
+- Reachability compares the King/RedUtils drive ETA against the full intercept time, with jump time checked separately, matching the RedUtils `JumpShot.IsValid` / `Arrive.Eta` pattern. The wall approach speed target also uses the full intercept time.
+- The finder records both single- and double-jump candidates and selects the earliest King-reachable mode. Both execution paths now receive the King wall plan. The double-jump wall path skips Grid's patient-intercept rewrite, uses the King target/jump time, keeps the target on the wall plane, steers relative to the wall normal, and rechecks King ETA before launch.
+- The existing Volt wall-surface eligibility rules and unfolded floor/wall route coordinates remain in place. They provide the coordinate mapping on which the RedUtils ETA is evaluated; this is not a full port of RedUtils' Field mesh, rounded-corner surface graph, or every possible cross-surface route. Corner surfaces remain rejected by the current wall plan.
+- The public RLBotPack King folder contains compiled binaries rather than the King source. The reachability equations were therefore ported from the published RedUtils source used by King, not claimed as a full source-level clone of the compiled King bot.
+- No Python compile, simulation, or in-game test has been run for this integration. The root `rlbot.toml` entrypoint caveat in Section 2 still applies; confirm the user's Volt launcher actually loads the separate Volt files before judging runtime behaviour.
