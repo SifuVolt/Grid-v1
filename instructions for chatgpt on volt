@@ -459,13 +459,17 @@ class Bot(VirxERLU):
         # reachable touch over a cleaner, later attacking contact.
         fast_intercept_zone = 0 < ball.y * side <= 1280
 
-        if fast_intercept_zone:
+        if fast_intercept_zone and self.should_prioritize_ball(ignore_teammate=True):
             shot = routines.fast_intercept_finder().find(self)
             if shot is not None:
                 shot_type = "ANY_SHOT_FOUND"
 
         # Outside that zone, retain the normal goal-directed shot planner.
-        elif ball.y * side < 640:
+        elif (
+            not fast_intercept_zone
+            and ball.y * side < 640
+            and self.should_prioritize_ball(ignore_teammate=True)
+        ):
             shot = tools.find_shot(self, self.foe_goal_shot)
 
             if shot is not None:
