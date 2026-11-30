@@ -1378,10 +1378,29 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     if not can_ground and not can_jump and not can_double_jump and not can_aerial:
         return
 
-    # Here we get the slices that need to be searched - by defining a cap, we can reduce the number of slices and improve search times
-    slices = get_slices(agent, cap_)
+    # King FindShot scans the prediction sequentially (starting after the
+    # current slice). Do not apply Volt's 10/20 Hz candidate thinning here:
+    # the first reachable slice is the action's selected intercept.
+    if king_first:
+        prediction = getattr(agent, "ball_prediction_struct", None)
+        prediction_slices = (
+            getattr(prediction, "slices", None)
+            if prediction is not None else None
+        )
+        if not prediction_slices:
+            return
+        slices = [
+            ball_slice for ball_slice in prediction_slices
+            if (
+                1 / 120
+                < ball_slice.game_seconds - agent.time
+                <= cap_
+            )
+        ]
+    else:
+        slices = get_slices(agent, cap_)
 
-    if slices is None:
+    if not slices:
         return
     best_ball_z = None
     best_shot = None
