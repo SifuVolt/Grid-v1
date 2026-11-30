@@ -1733,7 +1733,7 @@ class Bot(VirxERLU):
             )
         )
         eta_after_boost = routines.king_drive_eta(
-            self, proxy, target, backwards=False, allow_dodges=True
+            self, proxy, target, allow_dodges=True
         )
         return (
             eta_to_boost + eta_after_boost - max_detour < eta_to_target
