@@ -1396,3 +1396,14 @@ Important validation limits:
 - Launch readiness, runtime reachability, approach steering, jump timing, flight orientation, and dodge logic remain evaluated every packet. No alignment threshold or steering controller was changed.
 - Source commit: routines `b859169050db0792650fe0eefca5717132cc9de8`. This is a source-only change; no Python compile, RocketSim, or in-game test has been run.
 - The root `rlbot.toml` still selects `src/bot.toml` (Noob Black), not the separate Volt implementation. The user must ensure their local launcher actually loads Volt before testing this routine.
+
+
+## Steering controller: Noob Black linear steering (2026-12-01)
+
+- Replaced only the steering output inside `defaultPD()` in `utils from util of volt`.
+- Exact Noob Black rule from `RLBotPack/Noob_Black/src/util/drive.py`: compute local heading error with `atan2(relative.y, relative.x)`, then clamp `angle * 5` to [-1, 1].
+- Volt already supplies `local_target` in car-local coordinates, so `target_angles[1]` is the same heading error. Steering no longer uses the cubic `steerPD()` curve or angular-velocity damping.
+- Pitch, yaw, and roll still use the existing cubic `steerPD()`; only ground/drive steering through `defaultPD()` changes. Other routines that assign `controller.steer` directly are unaffected.
+- `defaultDrive()` inherits this because it calls `defaultPD()`.
+- This matches Noob Black's steering formula, not its entire drive stack (Noob Black separately handles throttle, boost, powerslide, and special flip steering).
+- Static source verification only; no Python compile or in-game test was run.
