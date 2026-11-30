@@ -1293,3 +1293,16 @@ Important validation limits:
 - These are static source corrections. No Python compile, RLBot launch, RocketSim test or in-game validation has been run.
 
 - Final PathViable/action-lifecycle corrections: boost-pad ETA now uses King's flip-aware backwards-selection flag; the simulated post-pad car retains the original velocity and airborne state while using King's pad-relative Forward/Right/Up and replenished boost. Existing ParkAt is retained, Position is reused when a viable detour remains, and non-interruptible King positioning plus the nested King speedflip are protected from strategy yields.
+
+
+
+## 22. Legacy Volt attacker/cover strategy port — 2026-11-30
+
+- The user added the older Volt `main.py` and `util/utils.py` on the repository's `main` branch and requested its team strategy be ported into this branch, while retaining the newer Volt yield/commitment system and using Grid defence without a goalie.
+- Ported the old Volt `should_prioritize_ball(ignore_teammate=False)` approach directly into `instructions for chatgpt on volt`. It uses teammate distance, local ball position/facing angle, opponent distance, and defensive urgency to avoid poor or duplicate challenges. The old rolling-ball-toward-me trigger was also ported without the previous goalie-only suppression.
+- Shot discovery now uses the legacy priority heuristic in `ignore_teammate=True` mode to score each bot's own opportunity. The newer Volt teamplay communications and `should_commit_to_shot` score/contact-time/committed-shot yield rules remain the mechanism that selects the attacker.
+- Removed the Noob Black three-role election and the special 3v3 transition bump/receive behaviour from the active decision path. There is no longer a fixed goalie or a separate third-player transition assignment: the bot with the winning shot/defensive opportunity attacks; teammates that yield hold cover.
+- All defensive fallback and emergency-cover calls now use `routines.grid_defense()` with its non-goalie Grid behaviour. The Grid routine itself is retained; its optional goalie mode is not selected by the strategy.
+- Emergency DEFEND messages now compare estimated contact times, with a player-index tie-break for near-equal estimates, so teammates can yield rather than all immediately launching at the same emergency ball.
+- Existing Volt action-yield protections, committed shot handling, kickoff assignment, wall-drive/wall-aerial handling, and emergency-clear routines were retained.
+- Static source inspection only. No Python compile, unit test, RLBot launch, RocketSim simulation, or in-game validation has been run. Test in a match before treating the new team strategy as verified.
