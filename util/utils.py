@@ -1,181 +1,258 @@
+from queue import Full
 
-"""Small, dependency-free geometry and numerical utilities used by Grid."""
-from __future__ import annotations
-from dataclasses import dataclass
-from math import atan2, cos, sin, sqrt, pi, exp
-from typing import Iterable, Sequence
+from util.agent import math, Vector
 
-EPS = 1e-8
-FIELD_HALF_LENGTH = 5120.0
-FIELD_HALF_WIDTH = 4096.0
-CEILING = 2044.0
-GOAL_HALF_WIDTH = 892.755
-GOAL_HEIGHT = 642.775
-BALL_RADIUS = 91.25
-CAR_LENGTH = 118.0
-CAR_WIDTH = 84.2
-CAR_HEIGHT = 36.16
-BOOST_SMALL = 12
-BOOST_LARGE = 100
 
-@dataclass(frozen=True, slots=True)
-class Vec3:
-    x: float = 0.0
-    y: float = 0.0
-    z: float = 0.0
+def cap(x, low, high):
+    # caps/clamps a number between a low and high value
+    return max(min(x, high), low)
 
-    @classmethod
-    def from_obj(cls, obj) -> "Vec3":
-        if obj is None:
-            return cls()
-        return cls(float(getattr(obj, "x", 0.0)),
-                   float(getattr(obj, "y", 0.0)),
-                   float(getattr(obj, "z", 0.0)))
 
-    def __add__(self, other):
-        other = as_vec(other)
-        return Vec3(self.x + other.x, self.y + other.y, self.z + other.z)
+def cap_in_field(agent, target):
+    if abs(target.x) > 893 - agent.me.hitbox.length:
+        target.y = cap(target.y, -5120 + agent.me.hitbox.length, 5120 - agent.me.hitbox.length)
+    target.x = cap(target.x, -893 + agent.me.hitbox.length, 893 - agent.me.hitbox.length) if abs(agent.me.location.y) > 5120 - (agent.me.hitbox.length / 2) else cap(target.x, -4093 + agent.me.hitbox.length, 4093 - agent.me.hitbox.length)
 
-    def __sub__(self, other):
-        other = as_vec(other)
-        return Vec3(self.x - other.x, self.y - other.y, self.z - other.z)
+    return target
 
-    def __mul__(self, scalar: float):
-        return Vec3(self.x * scalar, self.y * scalar, self.z * scalar)
 
-    __rmul__ = __mul__
+def defaultPD(agent, local_target, upside_down=False, up=None):
+    # points the car towards a given local target.
+    # Direction can be changed to allow the car to steer towards a target while driving backwards
 
-    def __truediv__(self, scalar: float):
-        if abs(scalar) < EPS:
-            return Vec3()
-        return Vec3(self.x / scalar, self.y / scalar, self.z / scalar)
+    if up is None:
+        up = agent.me.local(Vector(z=-1 if upside_down else 1))  # where "up" is in local coordinates
+    target_angles = (
+        math.atan2(local_target.z, local_target.x),  # angle required to pitch towards target
+        math.atan2(local_target.y, local_target.x),  # angle required to yaw towards target
+        math.atan2(up.y, up.z)  # angle required to roll upright
+    )
+    # Once we have the angles we need to rotate, we feed them into PD loops to determing the controller inputs
+    agent.controller.steer = steerPD(target_angles[1], 0)
+    agent.controller.pitch = steerPD(target_angles[0], agent.me.angular_velocity.y/4)
+    agent.controller.yaw = steerPD(target_angles[1], -agent.me.angular_velocity.z/4)
+    agent.controller.roll = steerPD(target_angles[2], agent.me.angular_velocity.x/4)
+    # Returns the angles, which can be useful for other purposes
+    return target_angles
 
-    def dot(self, other) -> float:
-        other = as_vec(other)
-        return self.x*other.x + self.y*other.y + self.z*other.z
 
-    def cross(self, other) -> "Vec3":
-        other = as_vec(other)
-        return Vec3(self.y*other.z-self.z*other.y,
-                    self.z*other.x-self.x*other.z,
-                    self.x*other.y-self.y*other.x)
+def defaultThrottle(agent, target_speed, target_angles=None, local_target=None):
+    # accelerates the car to a desired speed using throttle and boost
+    car_speed = agent.me.local_velocity().x
 
-    def magnitude(self) -> float:
-        return sqrt(self.x*self.x + self.y*self.y + self.z*self.z)
+    if not agent.me.airborne:
+        if target_angles is not None and local_target is not None:
+            turn_rad = turn_radius(abs(car_speed))
+            agent.controller.handbrake = not agent.me.airborne and agent.me.velocity.magnitude() > 250 and (is_inside_turn_radius(turn_rad, local_target, sign(agent.controller.steer)) if abs(local_target.y) < turn_rad else abs(local_target.x) < turn_rad)
 
-    def flat_magnitude(self) -> float:
-        return sqrt(self.x*self.x + self.y*self.y)
+        angle_to_target = abs(target_angles[1])
+        if target_speed < 0:
+            angle_to_target = math.pi - angle_to_target
+        if agent.controller.handbrake:
+            if angle_to_target > 2.8:
+                if abs(target_speed) > 950: target_speed = 950 * sign(target_speed)
+                agent.controller.steer = sign(agent.controller.steer)
+                agent.controller.handbrake = False
+            else:
+                agent.controller.steer = agent.controller.yaw
 
-    def normalized(self) -> "Vec3":
-        m = self.magnitude()
-        return self / m if m > EPS else Vec3()
+        t = target_speed - car_speed
+        ta = throttle_acceleration(car_speed)
+        agent.controller.throttle = cap(t / ta, -1, 1) if ta != 0 and (target_speed < 1410 or t < -ta/10) else sign(t if abs(t) > 117 else target_speed)
 
-    def flat_normalized(self) -> "Vec3":
-        m = self.flat_magnitude()
-        return Vec3(self.x/m, self.y/m, 0.0) if m > EPS else Vec3()
+        if not agent.controller.handbrake:
+            # Only boost when we're reasonably aligned and have a meaningful
+            # amount of acceleration to gain.
+            boost_needed = (
+                target_speed > 0
+                and angle_to_target < 0.45
+                and t > agent.boost_accel / 20
+            )
 
-    def distance(self, other) -> float:
-        return (self - other).magnitude()
+            agent.controller.boost = boost_needed
 
-    def flat_distance(self, other) -> float:
-        return (self - other).flat_magnitude()
+    return car_speed
 
-    def clamp_magnitude(self, maximum: float) -> "Vec3":
-        m = self.magnitude()
-        return self * (maximum / m) if m > maximum > 0 else self
 
-    def with_z(self, z: float) -> "Vec3":
-        return Vec3(self.x, self.y, z)
+def defaultDrive(agent, target_speed, local_target):
+    target_angles = defaultPD(agent, local_target)
+    velocity = defaultThrottle(agent, target_speed, target_angles, local_target)
 
-    def tuple(self):
-        return (self.x, self.y, self.z)
+    return target_angles, velocity
 
-def as_vec(value) -> Vec3:
-    return value if isinstance(value, Vec3) else Vec3.from_obj(value)
 
-def clamp(value: float, low: float, high: float) -> float:
-    return max(low, min(high, value))
+def throttle_acceleration(car_velocity_x):
+    x = abs(car_velocity_x)
+    if x >= 1410:
+        return 0
 
-def lerp(a: float, b: float, t: float) -> float:
-    return a + (b-a)*clamp(t, 0.0, 1.0)
+    # use y = mx + b to find the throttle acceleration
+    if x < 1400:
+        return (-36 / 35) * x + 1600;
 
-def sign(value: float) -> int:
-    return 1 if value >= 0 else -1
+    x -= 1400;
+    return -16 * x + 160;
 
-def safe_acos(value: float) -> float:
-    from math import acos
-    return acos(clamp(value, -1.0, 1.0))
 
-def angle_between(a, b) -> float:
-    av, bv = as_vec(a).normalized(), as_vec(b).normalized()
-    if av.magnitude() < EPS or bv.magnitude() < EPS:
-        return pi
-    return safe_acos(av.dot(bv))
+def is_inside_turn_radius(turn_rad, local_target, steer_direction):
+    # turn_rad is the turn radius
+    local_target = local_target.flatten()
+    circle = Vector(y=-steer_direction * turn_rad)
 
-def rotate_2d(vector, angle: float) -> Vec3:
-    v = as_vec(vector)
-    c, s = cos(angle), sin(angle)
-    return Vec3(v.x*c-v.y*s, v.x*s+v.y*c, v.z)
+    return circle.dist(local_target) < turn_rad
 
-def distance_point_segment(point, start, end) -> float:
-    p, a, b = as_vec(point), as_vec(start), as_vec(end)
-    ab = b-a
-    denom = ab.dot(ab)
-    if denom < EPS:
-        return p.distance(a)
-    t = clamp((p-a).dot(ab)/denom, 0.0, 1.0)
-    return p.distance(a + ab*t)
 
-def smoothstep(edge0: float, edge1: float, x: float) -> float:
-    if abs(edge1-edge0) < EPS:
-        return float(x >= edge1)
-    t = clamp((x-edge0)/(edge1-edge0), 0.0, 1.0)
-    return t*t*(3-2*t)
+def turn_radius(v):
+    # v is the magnitude of the velocity in the car's forward direction
+    if v == 0:
+        return 0
+    return 1.0 / curvature(v)
 
-def exp_decay(value: float, rate: float, dt: float) -> float:
-    return value * exp(-max(0.0, rate*dt))
 
-def team_sign(team: int) -> int:
-    """Blue attacks +Y; orange attacks -Y."""
-    return 1 if int(team) == 0 else -1
+def curvature(v):
+    # v is the magnitude of the velocity in the car's forward direction
+    if 0 <= v < 500:
+        return 0.0069 - 5.84e-6 * v
+        
+    if 500 <= v < 1000:
+        return 0.00561 - 3.26e-6 * v
 
-def to_attack_coordinates(vector, team: int) -> Vec3:
-    v = as_vec(vector)
-    return Vec3(v.x, v.y*team_sign(team), v.z)
+    if 1000 <= v < 1500:
+        return 0.0043 - 1.95e-6 * v
 
-def from_attack_coordinates(vector, team: int) -> Vec3:
-    return to_attack_coordinates(vector, team)
+    if 1500 <= v < 1750:
+        return 0.003025 - 1.1e-7 * v
 
-def own_goal_y(team: int) -> float:
-    return -5120.0 if team == 0 else 5120.0
+    if 1750 <= v < 2500:
+        return 0.0018 - 0.4e-7 * v
 
-def enemy_goal_y(team: int) -> float:
-    return -own_goal_y(team)
+    return 0
 
-def is_in_own_half(point, team: int, margin: float = 0.0) -> bool:
-    p = to_attack_coordinates(point, team)
-    return p.y < margin
 
-def inside_field(point, margin: float = 0.0) -> bool:
-    p = as_vec(point)
-    return abs(p.x) <= FIELD_HALF_WIDTH-margin and abs(p.y) <= FIELD_HALF_LENGTH-margin
+def in_field(point, radius):
+    # determines if a point is inside the standard soccer field
+    point = Vector(abs(point.x), abs(point.y), abs(point.z))
+    return not (point.x > 4080 - radius or point.y > 5900 - radius or (point.x > 880 - radius and point.y > 5105 - radius) or (point.x > 2650 and point.y > -point.x + 8025 - radius))
 
-def ground_distance(a, b) -> float:
-    return as_vec(a).flat_distance(b)
 
-def forward_vector(yaw: float) -> Vec3:
-    return Vec3(cos(yaw), sin(yaw), 0.0)
+def find_slope(shot_vector, car_to_target):
+    # Finds the slope of your car's position relative to the shot vector (shot vector is y axis)
+    # 10 = you are on the axis and the ball is between you and the direction to shoot in
+    # -10 = you are on the wrong side
+    # 1 = you're about 45 degrees offcenter
+    d = shot_vector.dot(car_to_target)
+    e = abs(shot_vector.cross(Vector(z=1)).dot(car_to_target))
+    try:
+        f = d / e
+    except ZeroDivisionError:
+        return 10*sign(d)
+    return cap(f, -3, 3)
 
-def local_coordinates(world_vector, yaw: float) -> Vec3:
-    v = as_vec(world_vector)
-    c, s = cos(yaw), sin(yaw)
-    return Vec3(v.x*c+v.y*s, -v.x*s+v.y*c, v.z)
 
-def world_coordinates(local_vector, yaw: float) -> Vec3:
-    v = as_vec(local_vector)
-    c, s = cos(yaw), sin(yaw)
-    return Vec3(v.x*c-v.y*s, v.x*s+v.y*c, v.z)
+def quadratic(a, b, c):
+    # Returns the two roots of a quadratic
+    inside = (b*b) - (4*a*c)
 
-def weighted_average(items: Iterable[tuple[float, float]]) -> float:
-    total = sum(max(0.0, w) for _, w in items)
-    return sum(v*max(0.0, w) for v, w in items)/total if total > EPS else 0.0
+    try:
+        inside = math.sqrt(inside)
+    except ValueError:
+        return ()
+
+    if inside < 0:
+        return ()
+
+    b = -b
+    a = 2*a
+
+    if inside == 0:
+        return (b/a,)
+
+    return ((b + inside)/a, (b - inside)/a)
+
+
+def side(x):
+    # returns -1 for blue team and 1 for orange team
+    return (-1, 1)[x]
+
+
+def sign(x):
+    # returns the sign of a number, -1, 0, +1
+    if x < 0:
+        return -1
+
+    if x > 0:
+        return 1
+
+    return 0
+
+
+def steerPD(angle, rate):
+    # A Proportional-Derivative control loop used for defaultPD
+    return cap(((35*(angle+rate))**3)/10, -1, 1)
+
+
+def lerp(a, b, t):
+    # Linearly interpolate from a to b using t
+    # For instance, when t == 0, a is returned, and when t is 1, b is returned
+    # Works for both numbers and Vectors
+    return (b - a) * t + a
+
+
+def invlerp(a, b, v):
+    # Inverse linear interpolation from a to b with value v
+    # For instance, it returns 0 if v is a, and returns 1 if v is b, and returns 0.5 if v is exactly between a and b
+    # Works for both numbers and Vectors
+    return (v - a) / (b - a)
+
+
+def send_comm(agent, msg):
+    message = {
+        "index": agent.index,
+        "team": agent.team
+    }
+    msg.update(message)
+    try:
+        agent.matchcomms.outgoing_broadcast.put_nowait({
+            "VirxERLU": msg
+        })
+    except Full:
+        agent.print("Outgoing broadcast is full; couldn't send message")
+
+
+def peek_generator(generator):
+    try:
+        return next(generator)
+    except StopIteration:
+        return
+
+
+def almost_equals(x, y, threshold):
+    return x - threshold < y and y < x + threshold
+
+
+def point_inside_quadrilateral_2d(point, quadrilateral):
+    # Point is a 2d vector
+    # Quadrilateral is a tuple of 4 2d vectors, in either a clockwise or counter-clockwise order
+    # See https://stackoverflow.com/a/16260220/10930209 for an explanation
+
+    def area_of_triangle(triangle):
+        return abs(sum((triangle[0].x * (triangle[1].y - triangle[2].y), triangle[1].x * (triangle[2].y - triangle[0].y), triangle[2].x * (triangle[0].y - triangle[1].y))) / 2)
+
+    actual_area = area_of_triangle((quadrilateral[0], quadrilateral[1], point)) + area_of_triangle((quadrilateral[2], quadrilateral[1], point)) + area_of_triangle((quadrilateral[2], quadrilateral[3], point)) + area_of_triangle((quadrilateral[0], quadrilateral[3], point))
+    quadrilateral_area = area_of_triangle((quadrilateral[0], quadrilateral[2], quadrilateral[1])) + area_of_triangle((quadrilateral[0], quadrilateral[2], quadrilateral[3]))
+
+    # This is to account for any floating point errors
+    return almost_equals(actual_area, quadrilateral_area, 0.001)
+
+
+def perimeter_of_ellipse(a,b):
+    return math.pi * (3*(a+b) - math.sqrt((3*a + b) * (a + 3*b)))
+
+
+def dodge_impulse(agent):
+    car_speed = agent.me.velocity.magnitude()
+    impulse = 500 * (1 + 0.9 * (car_speed / 2300))
+    dif = car_speed + impulse - 2300
+    if dif > 0:
+        impulse -= dif
+    return impulse

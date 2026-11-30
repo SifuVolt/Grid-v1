@@ -1,715 +1,1246 @@
-"""Grid RLBot v5 agent.
-
-This is the integration pass for Grid's existing mechanics. The agent now
-routes the live game loop through persistent kickoff, save, shot, aerial,
-recovery, teamplay and boost systems instead of only calling ordinary Drive.
-
-The mechanics remain separate modules; this file owns their lifecycle and
-priority ordering.
-"""
-
 from __future__ import annotations
+import json
+import itertools
+import math
+import os
+from datetime import datetime
+from time import time_ns
+from traceback import print_exc
+from typing import List, Tuple
 
-from inspect import signature
-from typing import Any
-
-from rlbot.flat import ControllerState, GamePacket
+import numpy as np
+from gui import Gui
+from rlbot.flat import AirState, ControllerState, GamePacket, MatchPhase
 from rlbot.managers import Bot
 
-from physics.math3d import Vec3
-from physics.vehicle import VehicleState
-from physics.trajectory import BallState, Trajectory
-from physics.field import in_own_half
 
-from mechanics.drive import Drive
-from mechanics.saves import Save, SaveOutput
-from mechanics.boost import BoostConfig, BoostManager, BoostPadTracker
-from mechanics.kickoff import Kickoff
-from mechanics.recovery import Recovery
-from mechanics.ground_shot import GroundShot
-from mechanics.jump_shot import JumpShot
-from mechanics.double_jump_shot import DoubleJumpShot
-from mechanics.aerial import Aerial
-from mechanics.shot_selection import ShotType, find_shot
+class VirxERLU(Bot):
+    # Massive thanks to ddthj/GoslingAgent (GitHub repo) for the basis of VirxERLU
+    # VirxERLU on VirxEC Showcase -> https://virxerlu.virxcase.dev/
+    # Wiki -> https://github.com/VirxEC/VirxERLU/wiki
 
-from util.action_manager import (
-    ActionManager,
-    ActionPriority,
-    make_request,
-)
-from util.debug import Debug, DebugConfig
-from util.game_state import GameState
-from util.teamplay import TeamRole, get_team_decision
-import traceback
+    def initialize(self):
+        # This is called once when the bot starts.
+        self.last_flip_time = -999.0
+        self.tournament = True
+        self.startup_time = time_ns()
 
-SHOT_SCAN_INTERVAL = 0.22
-SHOT_COOLDOWN = 0.30
+        self.debug = [[], []]
+        self.debugging = not self.tournament
+        self.debug_lines = True
+        self.debug_3d_bool = True
+        self.debug_stack_bool = True
+        self.debug_2d_bool = False
+        self.show_coords = False
+        self.debug_ball_path = False
+        self.debug_ball_path_precision = 10
+        self.disable_driving = False
 
+        T = datetime.now()
+        T = T.strftime("%Y-%m-%d %H;%M")
 
-class GridAgent(Bot):
-    """Grid's RLBot v5 entry point and mechanic coordinator."""
-
-    def __init__(self, default_agent_id: str | None = None):
-        super().__init__(default_agent_id)
-        self.debug = Debug(DebugConfig())
-        self._reset_match_systems()
-        self.initialized = False
-
-    def _reset_match_systems(self) -> None:
-        self.drive = Drive()
-        self.save = Save()
-        self.kickoff = Kickoff()
-        self.recovery = Recovery()
-
-        self.boost_tracker = BoostPadTracker()
-        self.boost = BoostManager(
-            self.boost_tracker,
-            BoostConfig(
-                start_boost_below=35.0,
-                stop_boost=85.0,
-                maximum_eta=4.5,
-            ),
+        self.traceback_file = (
+            os.getcwd(),
+            f"-traceback ({T}).txt"
         )
 
-        self.actions = ActionManager()
-        self.ground_shot = GroundShot()
-        self.jump_shot = JumpShot()
-        self.double_jump_shot = DoubleJumpShot()
-        self.aerial = Aerial()
+        if not self.tournament:
+            self.gui = Gui(self)
+            self.print("Starting the GUI...")
+            self.gui.start()
 
-        self.frame = 0
-        self.last_game_time: float | None = None
-        self.current_game_time = 0.0
-        self.current_trajectory: Trajectory | None = None
-        self.current_state: GameState | None = None
+        self.print("Building game information")
 
-        self.last_action = "initialising"
-        self.last_target: Vec3 | None = None
+        # RLBot v5 provides match configuration directly.
+        match_settings = self.match_config
+        mutators = match_settings.mutators
 
-        self.save_active = False
-        self.kickoff_active = False
-        self.recovery_active = False
-        self.boost_active = False
+        gravity = (
+            Vector(z=-650),
+            Vector(z=-325),
+            Vector(z=-1137.5),
+            Vector(z=-3250)
+        )
 
-        self.previous_role: TeamRole | None = None
-        self.previous_challenger_index: int | None = None
+        base_boost_accel = 991 + (2 / 3)
 
-        self.shot_scan_elapsed = SHOT_SCAN_INTERVAL
-        self.shot_cooldown = 0.0
-        self.last_shot_reason = "not scanned"
+        # RLBot v5 has an additional 5x boost-strength option.
+        boost_accel = (
+            base_boost_accel,
+            base_boost_accel * 1.5,
+            base_boost_accel * 2,
+            base_boost_accel * 5,
+            base_boost_accel * 10
+        )
 
-    def initialize(self) -> None:
-        """Initialize match-dependent systems."""
-        self._reset_match_systems()
+        boost_amount = (
+            "default",
+            "unlimited",
+            "slow recharge",
+            "fast recharge",
+            "no boost"
+        )
 
-        try:
-            count = self.boost_tracker.initialize(self.field_info)
-            print(
-                f"[GRID][BOOST] Initialized {count} boost pads "
-                f"({len(self.boost_tracker.small_pads)} small, "
-                f"{len(self.boost_tracker.large_pads)} large)",
-                flush=True,
+        game_mode = (
+            "soccer",
+            "hoops",
+            "dropshot",
+            "hockey",
+            "rumble",
+            "heatseeker",
+            "gridiron",
+            "knockout"
+        )
+
+        self.gravity = gravity[int(mutators.gravity)]
+        self.boost_accel = boost_accel[int(mutators.boost_strength)]
+        self.boost_amount = boost_amount[int(mutators.boost_amount)]
+        self.game_mode = game_mode[int(match_settings.game_mode)]
+        # Latest teamplay information received from teammates.
+        self.teammate_comms = {}
+
+        # Last message sent, to avoid unnecessary communication.
+        self.last_comms_signature = None
+        self.last_comms_send_time = -999.0
+        self.friends = ()
+        self.foes = ()
+
+        self.me = car_object(self.index)
+        self.ball_to_goal = -1
+
+        self.ball = ball_object()
+        self.game = game_object()
+
+        self.boosts = ()
+
+        self.friend_goal = goal_object(self.team)
+        self.foe_goal = goal_object(1 - self.team)
+
+        self.stack = []
+        self.time = 0
+
+        self.ready = False
+
+        self.controller = ControllerState()
+
+        self.kickoff_flag = False
+        self.kickoff_done = True
+        self.shooting = False
+        self.best_shot_value = 92.75
+        self.odd_tick = -1
+
+        self.future_ball_location_slice = 180
+
+        # Compatibility name used by the old VirxERLU routines.
+        self.ball_prediction_struct = None
+
+    def retire(self):
+        # RLBot v5 handles its own connection shutdown.
+
+        if not self.tournament and hasattr(self, "gui"):
+            self.gui.stop()
+
+    def get_ready(self, packet: GamePacket):
+        field_info = self.field_info
+
+        self.boosts = tuple(
+            boost_object(
+                i,
+                boost.location,
+                boost.is_full_boost
             )
-        except Exception as exc:
-            self.debug.exception("Boost pad initialization failed", exc)
+            for i, boost in enumerate(field_info.boost_pads)
+        )
 
-        self.initialized = True
-        self.debug.event("agent", "Grid RLBot v5 initialized")
+        self.refresh_player_lists(packet)
+
+        self.ball.update(packet)
+
+        self.init()
+
+        load_time = (time_ns() - self.startup_time) / 1e+6
+
         print(
-            f"[GRID] Initialized | index={self.index} | team={self.team}",
-            flush=True,
+            f"{self.name}: Built game info in {load_time} milliseconds"
         )
 
-    @staticmethod
-    def _value(obj: Any, *names: str, default: Any = None) -> Any:
-        if obj is None:
-            return default
-        for name in names:
-            try:
-                value = getattr(obj, name)
-            except (AttributeError, TypeError):
-                continue
-            if value is not None:
-                return value
-        return default
+        self.ready = True
 
-    @staticmethod
-    def _vector(value: Any) -> Vec3:
-        if isinstance(value, Vec3):
-            return value
-        try:
-            return Vec3.from_value(value)
-        except (TypeError, ValueError, AttributeError):
-            return Vec3()
+    def refresh_player_lists(self, packet: GamePacket):
+        # Useful to keep separate from get_ready because players
+        # can join or leave a match.
 
-    @staticmethod
-    def _enum_name(value: Any) -> str:
-        if value is None:
-            return ""
-        return str(getattr(value, "name", value)).lower()
-
-    def _on_ground(self, player: Any) -> bool:
-        air_state = self._value(player, "air_state")
-        state_name = self._enum_name(air_state)
-        if "ground" in state_name:
-            return True
-        if "air" in state_name:
-            return False
-        wheel_contact = self._value(
-            player, "has_wheel_contact", "wheel_contact", default=None
-        )
-        return bool(wheel_contact) if wheel_contact is not None else False
-
-    def _make_vehicle(self, player: Any) -> VehicleState:
-        physics = self._value(player, "physics")
-        if physics is None:
-            raise ValueError("Player packet has no physics data")
-
-        location = self._vector(self._value(physics, "location"))
-        velocity = self._vector(self._value(physics, "velocity"))
-        angular_velocity = self._vector(
-            self._value(physics, "angular_velocity")
-        )
-        rotation = self._value(physics, "rotation")
-
-        return VehicleState(
-            location=location,
-            velocity=velocity,
-            pitch=float(self._value(rotation, "pitch", default=0.0)),
-            yaw=float(self._value(rotation, "yaw", default=0.0)),
-            roll=float(self._value(rotation, "roll", default=0.0)),
-            boost=float(
-                self._value(player, "boost", "boost_amount", default=0.0)
-            ),
-            on_ground=self._on_ground(player),
-            demolished=bool(
-                self._value(
-                    player, "is_demolished", "demolished", default=False
-                )
-            ),
-            angular_velocity=angular_velocity,
-            team=int(self.team),
-            index=int(self.index),
+        self.friends = tuple(
+            car_object(i, packet)
+            for i, player in enumerate(packet.players)
+            if player.team == self.team and i != self.index
         )
 
-    def _make_ball(self, packet: GamePacket) -> BallState:
-        if not packet.balls:
-            raise ValueError("Packet contains no balls")
-        return BallState.from_packet_ball(packet.balls[0])
-
-    def _make_trajectory(
-        self, ball: BallState, packet: GamePacket
-    ) -> Trajectory:
-        prediction = self._value(self, "ball_prediction")
-        if prediction is not None:
-            try:
-                trajectory = Trajectory.from_ball_or_prediction(
-                    ball=ball,
-                    prediction=prediction,
-                    current_game_seconds=self.current_game_time,
-                )
-                if trajectory is not None and len(trajectory) > 0:
-                    return trajectory
-            except (
-                AttributeError, TypeError, ValueError, IndexError
-            ) as exc:
-                self.debug.warning(f"Ball prediction unavailable: {exc}")
-        return Trajectory.ballistic(ball, horizon=3.0)
-
-    def _build_game_state(self, packet: GamePacket) -> GameState:
-        return GameState.from_packet(
-            packet,
-            player_index=self.index,
-            ball_prediction=self._value(self, "ball_prediction"),
-            frame=self.frame,
+        self.foes = tuple(
+            car_object(i, packet)
+            for i, player in enumerate(packet.players)
+            if player.team != self.team
         )
 
-    def _dt(self, game_time: float) -> float:
-        if self.last_game_time is None:
-            dt = 1.0 / 120.0
-        else:
-            dt = game_time - self.last_game_time
-        self.last_game_time = game_time
-        return max(1.0 / 240.0, min(1.0 / 30.0, dt))
+        self.me = car_object(self.index, packet)
 
-    def _controller(
-        self,
-        throttle: float = 0.0,
-        steer: float = 0.0,
-        pitch: float = 0.0,
-        yaw: float = 0.0,
-        roll: float = 0.0,
-        jump: bool = False,
-        boost: bool = False,
-        handbrake: bool = False,
-    ) -> ControllerState:
-        controls = ControllerState()
-        controls.throttle = max(-1.0, min(1.0, float(throttle)))
-        controls.steer = max(-1.0, min(1.0, float(steer)))
-        controls.pitch = max(-1.0, min(1.0, float(pitch)))
-        controls.yaw = max(-1.0, min(1.0, float(yaw)))
-        controls.roll = max(-1.0, min(1.0, float(roll)))
-        controls.jump = bool(jump)
-        controls.boost = bool(boost)
-        controls.handbrake = bool(handbrake)
-        return controls
-
-    def _controls_from_output(self, output: Any) -> ControllerState:
-        """Map any Grid mechanic output to the RLBot v5 controller."""
-        if output is None:
-            return self._controller()
-        return self._controller(
-            throttle=getattr(output, "throttle", 0.0),
-            steer=getattr(output, "steer", 0.0),
-            pitch=getattr(output, "pitch", 0.0),
-            yaw=getattr(output, "yaw", 0.0),
-            roll=getattr(output, "roll", 0.0),
-            jump=getattr(output, "jump", False),
-            boost=getattr(output, "boost", False),
-            handbrake=getattr(output, "handbrake", False),
+    def push(self, routine):
+        self.stack.append(routine)
+        print(
+            f"[PUSH] {routine.__class__.__name__} | "
+            f"kickoff_done={self.kickoff_done} | "
+            f"stack={[r.__class__.__name__ for r in self.stack]}",
+            flush=True
         )
 
-    def _get_team_decision(self, state: GameState):
-        try:
-            decision = get_team_decision(
-                state,
-                previous_role=self.previous_role,
-                previous_challenger_index=self.previous_challenger_index,
+    def pop(self):
+        return self.stack.pop()
+
+    def line(self, start, end, color=None):
+        if self.debugging and self.debug_lines:
+            color = (
+                color
+                if color is not None
+                else self.renderer.grey
             )
-            self.previous_role = decision.role
-            self.previous_challenger_index = decision.challenger_index
-            return decision
-        except Exception as exc:
-            self.debug.exception("Teamplay decision failed", exc)
-            return None
 
-    @staticmethod
-    def _decision_target(decision: Any) -> Vec3 | None:
-        if decision is None:
-            return None
-        for name in ("target", "target_location", "support_target", "position"):
-            value = getattr(decision, name, None)
-            if value is not None:
-                try:
-                    return Vec3.from_value(value)
-                except (TypeError, ValueError, AttributeError):
-                    pass
-        return None
-
-    @staticmethod
-    def _decision_role(decision: Any) -> str:
-        if decision is None:
-            return ""
-        return GridAgent._enum_name(
-            getattr(decision, "role", getattr(decision, "my_role", ""))
-        )
-
-    def _save_controls(
-        self, car: VehicleState, trajectory: Trajectory, dt: float
-    ) -> ControllerState | None:
-        if not self.save_active:
-            if not self.save.start(car, trajectory, team=int(self.team)):
-                return None
-            self.save_active = True
-            # A genuine goal threat is allowed to interrupt a committed shot.
-            self.actions.cancel("emergency save pre-emption", force=True)
-            self.boost.reset()
-            self.boost_active = False
-            self.debug.event("save", "Emergency save started", force=True)
-
-        output: SaveOutput = self.save.update(
-            car, trajectory=trajectory, dt=dt
-        )
-        if output.finished:
-            self.save_active = False
-            self.debug.event(
-                "save", f"Save action ended: {output.reason}", force=True
+            self.renderer.draw_line_3d(
+                start.copy(),
+                end.copy(),
+                self.renderer.create_color(
+                    255,
+                    *color
+                ) if type(color) in {list, tuple} else color
             )
-        elif not output.active:
-            self.save_active = False
-            return None
 
-        self.last_action = "save"
-        self.last_target = output.target
-        return self._controls_from_output(output)
-
-    def _kickoff_controls(
-        self, state: GameState, dt: float
-    ) -> ControllerState | None:
-        if state.is_kickoff and not self.kickoff_active:
-            self.actions.cancel("kickoff reset", force=True)
-            self.boost.reset()
-            self.boost_active = False
-            self.kickoff.start(state)
-            self.kickoff_active = True
-            self.debug.event("kickoff", "Kickoff routine started", force=True)
-
-        if not self.kickoff_active:
-            return None
-
-        output = self.kickoff.update(state, dt)
-        self.last_action = "kickoff"
-        self.last_target = self.kickoff.last_target
-
-        if self.kickoff.is_finished():
-            self.kickoff_active = False
-            self.kickoff.reset()
-            return None
-
-        return self._controls_from_output(output)
-
-    def _recovery_controls(
-        self, car: VehicleState, dt: float
-    ) -> ControllerState | None:
-        if not self.recovery_active and car.on_ground:
-            return None
-
-        if not self.recovery_active:
-            self.recovery = Recovery()
-            self.recovery_active = True
-            self.recovery.start()
-
-        output = self.recovery.update(car, dt)
-        if output.finished:
-            self.recovery_active = False
-            self.recovery = Recovery()
-            return None
-
-        self.last_action = "recovery"
-        return self._controls_from_output(output)
-
-    def _boost_controls(
-        self,
-        car: VehicleState,
-        strategic_target: Vec3,
-        decision: Any,
-        ball: BallState,
-        dt: float,
-    ) -> ControllerState | None:
-        role = self._decision_role(decision)
-        covering = "cover" in role
-
-        try:
-            ball_own_half = in_own_half(ball.location, int(self.team))
-        except (TypeError, ValueError, AttributeError):
-            ball_own_half = False
-
-        ball_distance = car.location.flat_distance(ball.location)
-        is_challenger = bool(getattr(decision, "should_challenge", False))
-
-        # A challenger close enough to make a play must not keep following
-        # an old pad route. This also breaks stale boost commitments.
-        if is_challenger and ball_distance < 1800.0 and self.boost.active:
-            self.boost.reset()
-            self.boost_active = False
-
-        if self.boost.active:
-            output = self.boost.update(
-                car,
-                dt=dt,
-                strategic_target=strategic_target,
-                covering=covering,
-                ball_in_own_half=ball_own_half,
-                emergency=False,
+    def polyline(self, vectors, color=None):
+        if self.debugging and self.debug_lines:
+            color = (
+                color
+                if color is not None
+                else self.renderer.grey
             )
-            if output.active:
-                self.boost_active = True
-                self.last_action = "boost"
-                self.last_target = output.target
-                return self._controls_from_output(output)
-            self.boost_active = False
 
-        if car.boost >= self.boost.config.start_boost_below:
-            return None
-        if ball_distance < 1500.0 and not covering:
-            return None
+            vectors = tuple(
+                vector.copy()
+                for vector in vectors
+            )
 
-        if not self.boost.start(
-            car,
-            strategic_target=strategic_target,
-            covering=covering,
-            ball_in_own_half=ball_own_half,
+            self.renderer.draw_polyline_3d(
+                vectors,
+                self.renderer.create_color(
+                    255,
+                    *color
+                ) if type(color) in {list, tuple} else color
+            )
+
+    def sphere(self, location, radius, color=None):
+        if self.debugging and self.debug_lines:
+            x = Vector(x=radius)
+            y = Vector(y=radius)
+            z = Vector(z=radius)
+
+            diag = Vector(
+                1.0,
+                1.0,
+                1.0
+            ).scale(radius).x
+
+            d1 = Vector(diag, diag, diag)
+            d2 = Vector(-diag, diag, diag)
+            d3 = Vector(-diag, -diag, diag)
+            d4 = Vector(-diag, diag, -diag)
+
+            self.line(location - x, location + x, color)
+            self.line(location - y, location + y, color)
+            self.line(location - z, location + z, color)
+            self.line(location - d1, location + d1, color)
+            self.line(location - d2, location + d2, color)
+            self.line(location - d3, location + d3, color)
+            self.line(location - d4, location + d4, color)
+
+    def print(self, item):
+        if not self.tournament:
+            print(f"{self.name}: {item}")
+
+    def dbg_3d(self, item):
+        self.debug[0].append(str(item))
+
+    def dbg_2d(self, item):
+        self.debug[1].append(str(item))
+
+    def clear(self):
+        self.shooting = False
+        self.stack = []
+
+    def is_clear(self):
+        return len(self.stack) < 1
+
+    def preprocess(self, packet: GamePacket):
+        if len(packet.players) != (
+            len(self.friends) + len(self.foes) + 1
         ):
-            return None
+            self.refresh_player_lists(packet)
 
-        output = self.boost.update(
-            car,
-            dt=dt,
-            strategic_target=strategic_target,
-            covering=covering,
-            ball_in_own_half=ball_own_half,
+        for car in self.friends:
+            car.update(packet)
+
+        for car in self.foes:
+            car.update(packet)
+
+        for pad in self.boosts:
+            pad.update(packet)
+
+        self.ball.update(packet)
+        self.me.update(packet)
+        self.game.update(self.team, packet)
+
+        self.time = self.game.time
+        self.gravity = self.game.gravity
+
+        # When a new kickoff begins, empty the stack.
+        # When a new kickoff begins, reset the kickoff state once.
+        if (
+            not self.kickoff_flag
+            and self.game.round_active
+            and self.game.kickoff
+        ):
+            self.kickoff_done = False
+            self.kickoff_routine_started = False
+            self.clear()
+
+        self.kickoff_flag = (
+            self.game.round_active
+            and self.game.kickoff
         )
-        if not output.active:
-            return None
 
-        self.boost_active = True
-        self.last_action = "boost"
-        self.last_target = output.target
-        self.debug.event(
-            "boost",
-            f"Collecting pad {output.pad_index} "
-            f"({'large' if output.pad_is_large else 'small'})",
+        self.ball_to_goal = (
+            self.friend_goal.location.flat_dist(
+                self.ball.location
+            )
         )
-        return self._controls_from_output(output)
 
-    def _start_selected_shot(
-        self, car: VehicleState, trajectory: Trajectory, team: int
-    ) -> bool:
-        """Select a mechanic once per scan interval and register it persistently."""
+        self.odd_tick += 1
+
+        if self.odd_tick > 3:
+            self.odd_tick = 0
+
+        # RLBot v5 provides ball prediction directly.
+        # Keep the old attribute name for VirxERLU compatibility.
+        self.ball_prediction_struct = self.ball_prediction
+
+    def get_output(
+        self,
+        packet: GamePacket
+    ) -> ControllerState:
         try:
-            plan = find_shot(car, trajectory, team)
-        except Exception as exc:
-            self.last_shot_reason = f"shot selection error: {exc}"
-            self.debug.exception("Shot selection failed", exc)
-            return False
+            # Reset controller every tick.
+            self.controller = ControllerState()
 
-        candidate = plan.best
-        if not plan.valid or candidate is None:
-            self.last_shot_reason = plan.reason
-            return False
+            # Build our compatibility objects on the first packet.
+            if not self.ready:
+                self.get_ready(packet)
 
-        target = candidate.contact_position
-        direction = candidate.shot_direction
-        intercept_at = self.current_game_time + candidate.contact_time
+            self.preprocess(packet)
 
-        if candidate.shot_type == ShotType.GROUND:
-            action = self.ground_shot
-            if not action.start(car, trajectory, team):
-                self.last_shot_reason = action.reason
-                return False
-            updater = lambda c, step: action.update(
-                c, self.current_trajectory, step
+            if self.me.demolished:
+                if not self.is_clear():
+                    self.clear()
+
+            elif self.game.round_active:
+                stack_routine_name = (
+                    ""
+                    if self.is_clear()
+                    else self.stack[0].__class__.__name__
+                )
+
+                if stack_routine_name in {
+                    "Aerial",
+                    "jump_shot",
+                    "double_jump",
+                    "ground_shot",
+                    "short_shot"
+                }:
+                    self.shooting = True
+                else:
+                    self.shooting = False
+
+                try:
+                    # This is the actual ABot strategy.
+                    #
+                    # IMPORTANT:
+                    # Bot.run() belongs to RLBot v5.
+                    # Therefore the strategy is run_logic(), not run().
+                    self.run_logic()
+
+                except Exception:
+                    t_file = os.path.join(
+                        self.traceback_file[0],
+                        self.name + self.traceback_file[1]
+                    )
+
+                    print(
+                        f"ERROR in {self.name}; see '{t_file}'"
+                    )
+
+                    print_exc(
+                        file=open(t_file, "a")
+                    )
+
+                # Run the routine on the end of the stack.
+                if not self.is_clear():
+                    try:
+                        r_name = (
+                            self.stack[-1]
+                            .__class__
+                            .__name__
+                        )
+
+                        self.stack[-1].run(self)
+
+                    except Exception:
+                        t_file = os.path.join(
+                            self.traceback_file[0],
+                            r_name + self.traceback_file[1]
+                        )
+
+                        print(
+                            f"ERROR in {self.name}'s "
+                            f"{r_name} routine; see '{t_file}'"
+                        )
+
+                        print_exc(
+                            file=open(t_file, "a")
+                        )
+
+                # Debug rendering is currently disabled because
+                # tournament mode is enabled.
+                if self.debugging:
+                    if self.debug_3d_bool:
+                        if self.debug_stack_bool:
+                            self.debug[0] = itertools.chain(
+                                self.debug[0],
+                                ("STACK:",),
+                                (
+                                    item.__class__.__name__
+                                    for item in reversed(self.stack)
+                                )
+                            )
+
+                        self.renderer.draw_string_3d(
+                            tuple(self.me.location),
+                            2,
+                            2,
+                            "\n".join(self.debug[0]),
+                            self.renderer.team_color(
+                                alt_color=True
+                            )
+                        )
+
+                        self.debug[0] = []
+
+                    if self.show_coords:
+                        self.debug[1].insert(
+                            0,
+                            f"Hitbox: "
+                            f"[{self.me.hitbox.length} "
+                            f"{self.me.hitbox.width} "
+                            f"{self.me.hitbox.height}]"
+                        )
+
+                        self.debug[1].insert(
+                            0,
+                            f"Location: "
+                            f"{round(self.me.location)}"
+                        )
+
+                        car = self.me
+
+                        center = (
+                            car.local(car.hitbox.offset)
+                            + car.location
+                        )
+
+                        top = (
+                            car.up
+                            * (car.hitbox.height / 2)
+                        )
+
+                        front = (
+                            car.forward
+                            * (car.hitbox.length / 2)
+                        )
+
+                        right = (
+                            car.right
+                            * (car.hitbox.width / 2)
+                        )
+
+                        bottom_front_right = (
+                            center - top + front + right
+                        )
+
+                        bottom_front_left = (
+                            center - top + front - right
+                        )
+
+                        bottom_back_right = (
+                            center - top - front + right
+                        )
+
+                        bottom_back_left = (
+                            center - top - front - right
+                        )
+
+                        top_front_right = (
+                            center + top + front + right
+                        )
+
+                        top_front_left = (
+                            center + top + front - right
+                        )
+
+                        top_back_right = (
+                            center + top - front + right
+                        )
+
+                        top_back_left = (
+                            center + top - front - right
+                        )
+
+                        hitbox_color = (
+                            self.renderer.team_color(
+                                alt_color=True
+                            )
+                        )
+
+                        self.polyline(
+                            (
+                                top_back_left,
+                                top_front_left,
+                                top_front_right,
+                                bottom_front_right,
+                                bottom_front_left,
+                                top_front_left
+                            ),
+                            hitbox_color
+                        )
+
+                        self.polyline(
+                            (
+                                bottom_front_left,
+                                bottom_back_left,
+                                bottom_back_right,
+                                top_back_right,
+                                top_back_left,
+                                bottom_back_left
+                            ),
+                            hitbox_color
+                        )
+
+                        self.line(
+                            bottom_back_right,
+                            bottom_front_right,
+                            hitbox_color
+                        )
+
+                        self.line(
+                            top_back_right,
+                            top_front_right,
+                            hitbox_color
+                        )
+
+                    if self.debug_2d_bool:
+                        if (
+                            not self.is_clear()
+                            and self.stack[0]
+                            .__class__
+                            .__name__
+                            in {
+                                "Aerial",
+                                "jump_shot",
+                                "ground_shot",
+                                "double_jump"
+                            }
+                        ):
+                            self.dbg_2d(
+                                round(
+                                    self.stack[0].intercept_time
+                                    - self.time,
+                                    4
+                                )
+                            )
+
+                        self.renderer.draw_string_2d(
+                            20,
+                            300,
+                            2,
+                            2,
+                            "\n".join(self.debug[1]),
+                            self.renderer.team_color(
+                                alt_color=True
+                            )
+                        )
+
+                        self.debug[1] = []
+
+                    if (
+                        self.debug_ball_path
+                        and self.ball_prediction_struct is not None
+                    ):
+                        self.polyline(
+                            tuple(
+                                Vector(
+                                    ball_slice.physics.location.x,
+                                    ball_slice.physics.location.y,
+                                    ball_slice.physics.location.z
+                                )
+                                for ball_slice
+                                in self.ball_prediction_struct.slices[
+                                    ::self.debug_ball_path_precision
+                                ]
+                            )
+                        )
+
+                else:
+                    self.debug = [[], []]
+
+            return (
+                ControllerState()
+                if self.disable_driving
+                else self.controller
             )
-            name = "ground_shot"
 
-        elif candidate.shot_type == ShotType.JUMP:
-            action = self.jump_shot
-            if not action.start(car, target, direction, intercept_at):
-                self.last_shot_reason = action.reason
-                return False
-            updater = lambda c, step: action.update(
-                c, step, current_time=self.current_game_time
+        except Exception:
+            t_file = os.path.join(
+                self.traceback_file[0],
+                "VirxERLU" + self.traceback_file[1]
             )
-            name = "jump_shot"
 
-        elif candidate.shot_type == ShotType.DOUBLE_JUMP:
-            action = self.double_jump_shot
-            if not action.start(car, target, direction, intercept_at):
-                self.last_shot_reason = action.reason
-                return False
-            updater = lambda c, step: action.update(
-                c, step, current_time=self.current_game_time
+            print(
+                f"ERROR with VirxERLU in {self.name}; "
+                f"see '{t_file}' and please report the bug at "
+                f"'https://github.com/VirxEC/VirxERLU/issues'"
             )
-            name = "double_jump_shot"
 
-        elif candidate.shot_type == ShotType.AERIAL:
-            action = self.aerial
-            if not action.start(car, target):
-                self.last_shot_reason = action.reason
-                return False
-            updater = lambda c, step: action.update(c, step)
-            name = "aerial"
+            print_exc(
+                file=open(t_file, "a")
+            )
+
+            return ControllerState()
+        print(
+            f"[STACK DEBUG] kickoff_done={self.kickoff_done} "
+            f"kickoff={self.game.kickoff} "
+            f"stack={[r.__class__.__name__ for r in self.stack]}",
+            flush=True
+        )
+
+    def handle_match_comm(
+        self,
+        index: int,
+        team: int,
+        content: bytes,
+        display: str | None,
+        team_only: bool
+    ):
+        # RLBot v5 uses this callback for match communication.
+        pass
+    
+    def run_logic(self):
+        # Implemented by the actual bot class in main.py.
+        pass
+
+    def init(self):
+        # Implemented by the actual bot class in main.py.
+        pass
+
+
+class car_object:
+    # Converts a GamePacket car into an object used by VirxERLU.
+
+    def __init__(self, index, packet=None):
+        self.location = Vector()
+        self.orientation = Matrix3()
+        self.velocity = Vector()
+        self.angular_velocity = Vector()
+        self.demolished = False
+        self.airborne = False
+        self.supersonic = False
+        self.jumped = False
+        self.doublejumped = False
+        self.boost = 0
+        self.index = index
+
+        if packet is not None:
+            car = packet.players[self.index]
+
+            self.hitbox = hitbox_object(
+                car.hitbox.length,
+                car.hitbox.width,
+                car.hitbox.height,
+                Vector(
+                    car.hitbox_offset.x,
+                    car.hitbox_offset.y,
+                    car.hitbox_offset.z
+                )
+            )
+
+            self.offset = self.hitbox.offset
+
+            self.update(packet)
 
         else:
-            self.last_shot_reason = "selector returned no mechanic"
-            return False
+            self.hitbox = hitbox_object()
+            self.offset = self.hitbox.offset
 
-        request = make_request(
-            action=action,
-            update_fn=updater,
-            name=name,
-            priority=ActionPriority.SHOT,
-            interruptible=getattr(action, "interruptible", True),
-            key=name,
+    def local(self, value):
+        return self.orientation.dot(value)
+
+    def local_velocity(self, velocity=None):
+        if velocity is None:
+            velocity = self.velocity
+
+        return self.local(velocity)
+
+    def local_location(self, location):
+        return self.local(
+            location - self.location
         )
-        if not self.actions.start(request):
-            self.last_shot_reason = "active action is committed"
-            return False
 
-        self.last_shot_reason = candidate.reason
-        self.last_action = name
-        self.last_target = target
-        self.debug.event(
-            "shot",
-            f"Started {name}: t={candidate.contact_time:.2f}s "
-            f"margin={candidate.arrival_margin:.2f}s",
+    def get_raw(self, agent, force_on_ground=False):
+        return (
+            tuple(self.location),
+            tuple(self.velocity),
+            (
+                tuple(self.forward),
+                tuple(self.right),
+                tuple(self.up)
+            ),
+            tuple(self.angular_velocity),
+            1 if self.demolished else 0,
+            1 if self.airborne and not force_on_ground else 0,
+            1 if self.supersonic else 0,
+            1 if self.jumped else 0,
+            1 if self.doublejumped else 0,
+            self.boost
+            if agent.boost_amount != "unlimited"
+            else 255,
+            self.index,
+            tuple(self.hitbox),
+            tuple(self.hitbox.offset)
         )
-        return True
 
-    def _mechanic_controls(
-        self, car: VehicleState, dt: float, decision: Any
-    ) -> ControllerState | None:
-        if self.actions.active:
-            # A non-committed shot should yield if teamplay has reassigned
-            # the challenge. A committed jump/aerial is allowed to finish.
-            current = self.actions.action
-            if (
-                not bool(getattr(current, "interruptible", True))
-                or bool(getattr(decision, "should_challenge", False))
-            ):
-                result = self.actions.update(car, dt)
-                output = result.action_output
-                if output is not None and bool(getattr(output, "active", True)):
-                    self.last_action = result.active_action or self.last_action
-                    self.last_target = getattr(output, "target", self.last_target)
-                    return self._controls_from_output(output)
-            else:
-                self.actions.cancel("teamplay yielded challenge")
+    def update(self, packet: GamePacket):
+        car = packet.players[self.index]
+        car_phy = car.physics
 
-        return None
+        self.location = Vector(
+            car_phy.location.x,
+            car_phy.location.y,
+            car_phy.location.z
+        )
 
-    def get_output(self, packet: GamePacket) -> ControllerState:
-        """Called by RLBot for every game packet."""
-        self.frame += 1
+        self.velocity = Vector(
+            car_phy.velocity.x,
+            car_phy.velocity.y,
+            car_phy.velocity.z
+        )
 
-        try:
-            if not self.initialized:
-                self.initialize()
+        self.orientation = Matrix3(
+            car_phy.rotation.pitch,
+            car_phy.rotation.yaw,
+            car_phy.rotation.roll
+        )
 
-            if not packet.players or len(packet.players) <= self.index:
-                return self._controller()
-            if not packet.balls:
-                return self._controller()
+        self.angular_velocity = self.orientation.dot((
+            car_phy.angular_velocity.x,
+            car_phy.angular_velocity.y,
+            car_phy.angular_velocity.z
+        ))
 
-            try:
-                self.boost_tracker.update_from_packet(packet)
-            except Exception as exc:
-                self.debug.exception("Boost pad update failed", exc)
+        self.demolished = (
+            car.demolished_timeout != -1
+        )
 
-            player = packet.players[self.index]
-            car = self._make_vehicle(player)
-            ball = self._make_ball(packet)
+        self.airborne = car.air_state != AirState.OnGround
+        self.supersonic = car.is_supersonic
+        self.jumped = car.air_state in (AirState.Jumping, AirState.DoubleJumping)
+        self.doublejumped = car.air_state == AirState.DoubleJumping
+        self.boost = int(car.boost)
 
-            match_info = self._value(packet, "match_info")
-            self.current_game_time = float(
-                self._value(match_info, "seconds_elapsed", default=0.0)
+    @property
+    def forward(self):
+        return self.orientation.forward
+
+    @property
+    def right(self):
+        return self.orientation.right
+
+    @property
+    def up(self):
+        return self.orientation.up
+
+
+class hitbox_object:
+    def __init__(
+        self,
+        length=0,
+        width=0,
+        height=0,
+        offset=None
+    ):
+        self.length = length
+        self.width = width
+        self.height = height
+
+        if offset is None:
+            offset = Vector()
+
+        self.offset = offset
+
+    def __getitem__(self, index):
+        return (
+            self.length,
+            self.width,
+            self.height
+        )[index]
+
+
+class ball_object:
+    def __init__(self):
+        self.location = Vector()
+        self.velocity = Vector()
+
+        # Kept for compatibility with existing VirxERLU code.
+        self.latest_touched_time = 0
+        self.latest_touched_team = 0
+
+    def get_raw(self):
+        return (
+            tuple(self.location),
+            tuple(self.velocity)
+        )
+
+    def update(self, packet: GamePacket):
+        if not packet.balls:
+            return
+
+        ball = packet.balls[0]
+
+        self.location = Vector(
+            ball.physics.location.x,
+            ball.physics.location.y,
+            ball.physics.location.z
+        )
+
+        self.velocity = Vector(
+            ball.physics.velocity.x,
+            ball.physics.velocity.y,
+            ball.physics.velocity.z
+        )
+
+
+class boost_object:
+    def __init__(self, index, location, large):
+        self.index = index
+        self.location = Vector(
+            location.x,
+            location.y,
+            location.z
+        )
+        self.active = True
+        self.large = large
+
+    def update(self, packet: GamePacket):
+        self.active = (
+            packet.boost_pads[self.index].is_active
+        )
+
+
+class goal_object:
+    # Simple object containing goal locations.
+
+    def __init__(self, team):
+        team = 1 if team == 1 else -1
+
+        self.location = Vector(
+            0,
+            team * 5120,
+            321.3875
+        )
+
+        self.left_post = Vector(
+            team * 800,
+            team * 5120,
+            321.3875
+        )
+
+        self.right_post = Vector(
+            -team * 800,
+            team * 5120,
+            321.3875
+        )
+
+
+class game_object:
+    # Holds information about the current match.
+
+    def __init__(self):
+        self.time = 0
+        self.time_remaining = 0
+        self.overtime = False
+        self.round_active = False
+        self.kickoff = False
+        self.match_ended = False
+        self.friend_score = 0
+        self.foe_score = 0
+        self.gravity = Vector()
+
+    def update(self, team, packet: GamePacket):
+        game = packet.match_info
+
+        self.time = game.seconds_elapsed
+        self.time_remaining = game.game_time_remaining
+        self.overtime = game.is_overtime
+
+        self.round_active = (
+            game.match_phase in (
+                MatchPhase.Active,
+                MatchPhase.Kickoff
             )
-            dt = self._dt(self.current_game_time)
+        )
 
-            if car.demolished:
-                self.actions.cancel("demolished", force=True)
-                self.boost.reset()
-                self.boost_active = False
-                self.save_active = False
-                self.kickoff_active = False
-                self.recovery_active = False
-                self.last_action = "demolished"
-                return self._controller()
+        self.kickoff = (
+            game.match_phase == MatchPhase.Kickoff
+        )
 
-            trajectory = self._make_trajectory(ball, packet)
-            self.current_trajectory = trajectory
+        self.match_ended = (
+            game.match_phase == MatchPhase.Ended
+        )
 
-            try:
-                self.current_state = self._build_game_state(packet)
-            except Exception as exc:
-                self.current_state = None
-                self.debug.exception("GameState conversion failed", exc)
+        self.friend_score = packet.teams[team].score
+        self.foe_score = packet.teams[1 - team].score
 
-            # Priority 1: an actual goal threat interrupts every ordinary action.
-            save_controls = self._save_controls(car, trajectory, dt)
-            if save_controls is not None:
-                return save_controls
+        self.gravity.z = game.world_gravity_z
 
-            # Priority 2: kickoff has its own role assignment and 50/50 routine.
-            if self.current_state is not None:
-                kickoff_controls = self._kickoff_controls(
-                    self.current_state, dt
+
+class Matrix3:
+    # The Matrix3 converts roll, pitch, and yaw data into an
+    # orientation matrix.
+
+    def __init__(self, pitch=0, yaw=0, roll=0):
+        CP = math.cos(pitch)
+        SP = math.sin(pitch)
+        CY = math.cos(yaw)
+        SY = math.sin(yaw)
+        CR = math.cos(roll)
+        SR = math.sin(roll)
+
+        self.data = (
+            Vector(CP * CY, CP * SY, SP),
+            Vector(
+                CY * SP * SR - CR * SY,
+                SY * SP * SR + CR * CY,
+                -CP * SR
+            ),
+            Vector(
+                -CR * CY * SP - SR * SY,
+                -CR * SY * SP + SR * CY,
+                CP * CR
+            )
+        )
+
+        self.forward, self.right, self.up = self.data
+
+    def __getitem__(self, key):
+        return self.data[key]
+
+    def __str__(self):
+        return f"[{self.forward}\n{self.right}\n{self.up}]"
+
+    def dot(self, vector):
+        return Vector(
+            self.forward.dot(vector),
+            self.right.dot(vector),
+            self.up.dot(vector)
+        )
+
+    def det(self):
+        return (
+            self[0][0] * self[1][1] * self[2][2]
+            + self[0][1] * self[1][2] * self[2][0]
+            + self[0][2] * self[1][0] * self[2][1]
+            - self[0][0] * self[1][2] * self[2][1]
+            - self[0][1] * self[1][0] * self[2][2]
+            - self[0][2] * self[1][1] * self[2][0]
+        )
+
+
+class Vector:
+    # Vector supports 1D, 2D and 3D vectors.
+
+    def __init__(self, x: float = 0, y: float = 0, z: float = 0):
+        self._np = np.array([x, y, z])
+
+    def __getitem__(self, index):
+        return self._np[index].item()
+
+    def __setitem__(self, index, value):
+        self._np[index] = value
+
+    @property
+    def x(self):
+        return self._np[0].item()
+
+    @x.setter
+    def x(self, value):
+        self._np[0] = value
+
+    @property
+    def y(self):
+        return self._np[1].item()
+
+    @y.setter
+    def y(self, value):
+        self._np[1] = value
+
+    @property
+    def z(self):
+        return self._np[2].item()
+
+    @z.setter
+    def z(self, value):
+        self._np[2] = value
+
+    def __eq__(self, value):
+        if isinstance(value, (float, int)):
+            return self.magnitude() == value
+
+        if hasattr(value, "_np"):
+            value = value._np
+
+        return (self._np == value).all()
+
+    def __len__(self):
+        return 3
+
+    def __str__(self):
+        return f"[{self.x} {self.y} {self.z}]"
+
+    def __repr__(self):
+        return f"Vector(x={self.x}, y={self.y}, z={self.z})"
+
+    def __neg__(self):
+        return Vector(*(self._np * -1))
+
+    def __add__(self, value):
+        if hasattr(value, "_np"):
+            value = value._np
+
+        return Vector(*(self._np + value))
+
+    __radd__ = __add__
+
+    def __sub__(self, value):
+        if hasattr(value, "_np"):
+            value = value._np
+
+        return Vector(*(self._np - value))
+
+    def __rsub__(self, value):
+        return -self + value
+
+    def __mul__(self, value):
+        if hasattr(value, "_np"):
+            value = value._np
+
+        return Vector(*(self._np * value))
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, value):
+        if hasattr(value, "_np"):
+            value = value._np
+
+        return Vector(*(self._np / value))
+
+    def __rtruediv__(self, value):
+        return self * (1 / value)
+
+    def __round__(self, decimals=0) -> Vector:
+        return Vector(
+            *np.around(
+                self._np,
+                decimals=decimals
+            )
+        )
+
+    def magnitude(self) -> float:
+        return np.linalg.norm(self._np).item()
+
+    def dot(self, value: Vector) -> float:
+        if hasattr(value, "_np"):
+            value = value._np
+
+        return np.dot(self._np, value).item()
+
+    def cross(self, value: Vector) -> Vector:
+        if hasattr(value, "_np"):
+            value = value._np
+
+        return Vector(*np.cross(self._np, value))
+
+    def copy(self) -> Vector:
+        return Vector(*self._np)
+
+    def normalize(
+        self,
+        return_magnitude=False
+    ) -> List[Vector, float] or Vector:
+
+        magnitude = self.magnitude()
+
+        if magnitude != 0:
+            norm_vec = Vector(
+                *(self._np / magnitude)
+            )
+
+            if return_magnitude:
+                return norm_vec, magnitude
+
+            return norm_vec
+
+        if return_magnitude:
+            return Vector(), 0
+
+        return Vector()
+
+    def flatten(self) -> Vector:
+        return Vector(
+            self._np[0],
+            self._np[1]
+        )
+
+    def angle2D(self, value: Vector) -> float:
+        return self.flatten().angle(
+            value.flatten()
+        )
+
+    def angle(self, value: Vector) -> float:
+        return math.acos(
+            max(
+                min(
+                    np.dot(
+                        self.normalize()._np,
+                        value.normalize()._np
+                    ).item(),
+                    1
+                ),
+                -1
+            )
+        )
+
+    def rotate(self, angle: float) -> Vector:
+        return Vector(
+            (math.cos(angle) * self.x)
+            - (math.sin(angle) * self.y),
+            (math.sin(angle) * self.x)
+            + (math.cos(angle) * self.y),
+            self.z
+        )
+
+    def clamp2D(
+        self,
+        start: Vector,
+        end: Vector
+    ) -> Vector:
+
+        s = self.normalize()._np
+
+        right = np.dot(
+            s,
+            np.cross(
+                end._np,
+                (0, 0, -1)
+            )
+        ) < 0
+
+        left = np.dot(
+            s,
+            np.cross(
+                start._np,
+                (0, 0, -1)
+            )
+        ) > 0
+
+        if (
+            right and left
+        ) if np.dot(
+            end._np,
+            np.cross(
+                start._np,
+                (0, 0, -1)
+            )
+        ) > 0 else (
+            right or left
+        ):
+            return self
+
+        if np.dot(start._np, s) < np.dot(end._np, s):
+            return end
+
+        return start
+
+    def clamp(
+        self,
+        start: Vector,
+        end: Vector
+    ) -> Vector:
+
+        s = self.clamp2D(start, end)
+
+        start_z = min(start.z, end.z)
+        end_z = max(start.z, end.z)
+
+        if s.z < start_z:
+            s.z = start_z
+
+        elif s.z > end_z:
+            s.z = end_z
+
+        return s
+
+    def dist(self, value: Vector) -> float:
+        if hasattr(value, "_np"):
+            value = value._np
+
+        return np.linalg.norm(
+            self._np - value
+        ).item()
+
+    def flat_dist(self, value: Vector) -> float:
+        return value.flatten().dist(
+            self.flatten()
+        )
+
+    def cap(self, low: float, high: float) -> Vector:
+        return Vector(
+            *(
+                max(
+                    min(item, high),
+                    low
                 )
-                if kickoff_controls is not None:
-                    return kickoff_controls
-
-            decision = (
-                self._get_team_decision(self.current_state)
-                if self.current_state is not None
-                else None
+                for item in self._np
             )
+        )
 
-            team_target = self._decision_target(decision)
-            predicted_ball = trajectory.position_at(0.35)
-            strategic_target = (
-                team_target
-                if team_target is not None
-                else (predicted_ball if predicted_ball is not None else ball.location)
-            )
+    def midpoint(self, value: Vector) -> Vector:
+        if hasattr(value, "_np"):
+            value = value._np
 
-            # Priority 3: persistent shot/aerial mechanics. Selection is
-            # rate-limited; the active action itself is updated every packet.
-            self.shot_cooldown = max(0.0, self.shot_cooldown - dt)
-            self.shot_scan_elapsed += dt
+        return Vector(
+            *((self._np + value) / 2)
+        )
 
-            mechanic_controls = self._mechanic_controls(car, dt, decision)
-            if mechanic_controls is not None:
-                return mechanic_controls
-
-            is_challenger = bool(
-                getattr(decision, "should_challenge", False)
-            )
-            if (
-                is_challenger
-                and not self.actions.active
-                and self.shot_cooldown <= 0.0
-                and self.shot_scan_elapsed >= SHOT_SCAN_INTERVAL
-                and car.on_ground
-            ):
-                self.shot_scan_elapsed = 0.0
-                if self._start_selected_shot(
-                    car, trajectory, int(self.team)
-                ):
-                    mechanic_controls = self._mechanic_controls(
-                        car, dt, decision
-                    )
-                    if mechanic_controls is not None:
-                        return mechanic_controls
-                else:
-                    self.shot_cooldown = 0.08
-
-            # Priority 4: recover airborne cars when no committed shot owns
-            # the controls. Recovery never competes with an active aerial.
-            if self.recovery_active or (
-                not car.on_ground and not self.actions.active
-            ):
-                recovery_controls = self._recovery_controls(car, dt)
-                if recovery_controls is not None:
-                    return recovery_controls
-            elif car.on_ground and self.recovery_active:
-                recovery_controls = self._recovery_controls(car, dt)
-                if recovery_controls is not None:
-                    return recovery_controls
-
-            # Priority 5: boost routing is lower priority than a challenge,
-            # save, kickoff, shot or recovery.
-            if not self.actions.active:
-                boost_controls = self._boost_controls(
-                    car, strategic_target, decision, ball, dt
-                )
-                if boost_controls is not None:
-                    return boost_controls
-
-            # Priority 6: ordinary teamplay/ball drive.
-            drive_output = self.drive.update(
-                car, strategic_target, dt
-            )
-            self.last_action = (
-                "teamplay_drive" if team_target is not None else "ball_drive"
-            )
-            self.last_target = strategic_target
-
-            if self.frame % 120 == 0:
-                role = self._decision_role(decision) or "unknown"
-                print(
-                    f"[GRID] action={self.last_action} role={role} "
-                    f"speed={car.speed:.0f} boost={car.boost:.0f} "
-                    f"shot={self.last_shot_reason}",
-                    flush=True,
-                )
-
-            return self._controls_from_output(drive_output)
-
-        except Exception as exc:
-            print(f"[GRID][ERROR] Grid agent tick failed: {type(exc).__name__}: {exc}", flush=True)
-            traceback.print_exc()
-            return self._controller()
-
-
-if __name__ == "__main__":
-    GridAgent("grid-ai/grid/v1").run()
+    def scale(self, value: float) -> Vector:
+        return self.normalize() * value
