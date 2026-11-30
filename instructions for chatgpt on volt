@@ -2042,7 +2042,10 @@ class Bot(VirxERLU):
         if wall_drive is not None:
             shot = wall_drive
         elif fast_intercept_searched:
-            shot = routines.fast_intercept_finder().find(self)
+            earliest = self.time + (0.03 if transition_followup_active else 0.10)
+            shot = routines.fast_intercept_finder().find(
+                self, earliest_time=earliest
+            )
 
         elif ball_depth < 640 and can_take_first_challenge:
             shot = tools.find_shot(self, self.foe_goal_shot)
