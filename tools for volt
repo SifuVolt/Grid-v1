@@ -1540,7 +1540,8 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         # The threshold applies to the live ball and predicted contact. A
         # later high prediction must not make a grounded ball a fast aerial.
         if (
-            shot.get("found") == 1
+            not king_first
+            and shot.get("found") == 1
             and int(shot.get("shot_type", -1)) == 3
             and bool(shot.get("fast", False))
             and (
@@ -1549,6 +1550,11 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             )
         ):
             shot = {**shot, "found": 0}
+
+        if king_first and shot.get("found") == 1 and int(shot.get("shot_type", -1)) == 3:
+            # King has one AerialShot action; Volt's separate fast-aerial
+            # variant is not part of the King shot-check ordering.
+            shot["fast"] = False
 
         # Use an untargeted fast aerial only for a high ball, and only when
         # this slice did not already produce a reachable normal aerial.
