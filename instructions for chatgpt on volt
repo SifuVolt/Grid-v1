@@ -1706,9 +1706,14 @@ class Bot(VirxERLU):
 
     def _king_path_viable(self, target, boost, max_detour):
         eta_to_target = routines.king_drive_eta(self, self.me, target)
+        boost_backwards = routines.king_should_drive_backwards(
+            self, self.me, boost.location, is_flipping=True
+        )
         eta_to_boost, boost_used = routines.king_drive_eta(
             self, self.me, boost.location,
-            allow_dodges=True, return_boost=True
+            backwards=boost_backwards,
+            allow_dodges=True,
+            return_boost=True
         )
         direction = (boost.location - self.me.location).flatten().normalize()
         if direction.magnitude() < 1:
