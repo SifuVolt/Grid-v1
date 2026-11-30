@@ -5268,18 +5268,9 @@ class jump_shot:
             if not self.wall_shot_active:
                 final_target = cap_in_field(agent, final_target)
 
-            # Keep the hitbox-aware contact target fixed, but use the
-            # ground-shot flank/drive-out stage for the steering target.
-            # Wall shots retain their existing surface-relative target.
+            # Drive directly toward the hitbox-aware contact target.
+            # The temporary flank/drive-out stage is intentionally disabled.
             drive_target = final_target
-            if not self.wall_shot_active and self.targets is not None:
-                drive_target = _shot_approach_target(
-                    agent,
-                    self.ball_location,
-                    drive_target,
-                    self.shot_vector,
-                    T
-                )
 
             if not self.wall_shot_active:
                 drive_target = cap_in_field(agent, drive_target)
