@@ -1792,13 +1792,13 @@ class Bot(VirxERLU):
             if root_name == "king_position" and not getattr(root, "interruptible", True):
                 return
             if action_kind == "position" and root_name == "king_position":
-                if root.get_boost.boost_index == action.get_boost.boost_index:
-                    return
+                # RedUtils reuses the existing Position/GetBoost action.
+                return
             if action_kind == "shadow" and root_name == "king_shadow":
                 return
             if action_kind == "park" and root_name == "king_park_at":
-                if root.arrive.target.dist(path_target) < 150:
-                    return
+                # King SetAction deliberately keeps an existing ParkAt.
+                return
             if root_name in {
                 "jump_shot", "double_jump", "ground_shot", "short_shot",
                 "Aerial", "Redirect", "wall_approach", "emergency_clear",
