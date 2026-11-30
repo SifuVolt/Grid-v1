@@ -1795,7 +1795,7 @@ class Bot(VirxERLU):
                 "jump_shot", "double_jump", "ground_shot", "short_shot",
                 "Aerial", "Redirect", "wall_approach", "emergency_clear",
                 "half_flip", "flip", "recovery", "wave_dash",
-                "speed_flip", "speedflip_kickoff"
+                "speed_flip", "king_speed_flip", "speedflip_kickoff"
             }:
                 return
             if any(
@@ -1901,7 +1901,7 @@ class Bot(VirxERLU):
                 "jump_shot", "double_jump", "ground_shot", "short_shot",
                 "Aerial", "Redirect", "wall_approach", "emergency_clear",
                 "half_flip", "flip", "recovery", "wave_dash",
-                "speed_flip", "speedflip_kickoff"
+                "speed_flip", "king_speed_flip", "speedflip_kickoff"
             }:
                 return
             if any(
@@ -1939,7 +1939,7 @@ class Bot(VirxERLU):
             )
             protected = {
                 "half_flip", "flip", "recovery", "wave_dash",
-                "speed_flip", "speedflip_kickoff"
+                "speed_flip", "king_speed_flip", "speedflip_kickoff"
             }
             if current_name not in {"Aerial", "Redirect"} and current_name not in protected:
                 anti_target = (
