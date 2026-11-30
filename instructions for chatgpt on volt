@@ -1671,57 +1671,8 @@ class Bot(VirxERLU):
         # Don't leave for boost or wait for a perfect shot when an opponent
         #TODO CAN REMOVE THIS FOR A BETTER CODE, THIS JUST PREVENTS BOT FROM BEING IN SHADOW WHEN ITS IN ITS OWN GOAL
         
-                # DANGEROUS OWN-GOAL THREAT:
-        # Never let an ordinary jump shot override an emergency clear.
-        if self.ball_in_goal_danger():
-            current_name = (
-                self.stack[0].__class__.__name__
-                if not self.is_clear()
-                else None
-            )
-
-            # If the emergency clear is already running, let it finish.
-            if current_name == "emergency_clear":
-                self.emergency_save_zone_active = True
-                return
-
-            # Only trigger a new emergency action when entering the zone.
-            if not self.emergency_save_zone_active:
-                self.emergency_save_zone_active = True
-
-                ordinary_shots = {
-                    "ground_shot",
-                    "jump_shot",
-                    "double_jump",
-                    "short_shot"
-                }
-
-                if current_name in ordinary_shots or current_name is None:
-                    self.clear()
-                    self.push(routines.emergency_clear())
-
-                    print(
-                        f"[EMERGENCY SAVE] Replacing {current_name} "
-                        f"with emergency_clear; ball threatens our goal",
-                        flush=True
-                    )
-                    return
-
-                # Do not interrupt a flip or recovery mid-action.
-                print(
-                    f"[EMERGENCY SAVE] Goal danger detected; "
-                    f"current routine={current_name}",
-                    flush=True
-                )
-
-        else:
-            if self.emergency_save_zone_active:
-                self.emergency_save_zone_active = False
-                print(
-                    "[EMERGENCY SAVE] Ball left goal danger; "
-                    "save trigger re-armed",
-                    flush=True
-                )
+        # Urgent saves are handled by defensive_emergency below, matching
+        # Volt-Rust's single urgent-save definition.
         # is threatening the ball in front of our own goal.
         # Defensive emergency.
         
@@ -1785,145 +1736,84 @@ class Bot(VirxERLU):
 
         # TODO this bot will go for boost no matter what - this is AWFUL, especially in a 1v1!
         
-        # A cover player must hold position when the ball is deep
-        # in our half. The ball must return toward midfield before
-        # this player is allowed to collect boost again.
+        # Match Volt-Rust's goalie boost lock and boost thresholds.
         side = utils.side(self.team)
         ball_depth = self.ball.location.y * side
-
-        goalie_holding_net = False
-        if self.friends:
-            _, goalie_index, _ = self.get_grid_team_roles()
-            goalie_holding_net = self.should_hold_cover_role()
-
-        # Remember when this car last held goalie; role release can happen
-        # before an incoming ball has left our half.
+        attacker, goalie, _ = self.get_grid_team_roles() if self.friends else (self.me.index, None, None)
+        goalie_holding_net = bool(self.friends) and goalie == self.me.index
         if goalie_holding_net:
             self._last_goalie_role_time = self.time
 
-        last_goalie_role_time = getattr(self, "_last_goalie_role_time", None)
-        # After leaving the goalie role, stay in defensive mode until the
-        # ball has actually crossed out of our half. Do not require it to keep
-        # moving toward goal, and do not expire this lock after an arbitrary
-        # five seconds: a slow roller is still our responsibility.
+        last_goalie_role_time = getattr(self, "_last_goalie_role_time", -999.0)
         recently_released_goalie_under_threat = (
             not goalie_holding_net
-            and last_goalie_role_time is not None
+            and 0.0 <= self.time - last_goalie_role_time <= 5.0
             and ball_depth > 0
+            and self.ball.velocity.y * side > 150
         )
-
         cover_player_deep_defending = (
-            bool(self.friends)
-            and self.should_hold_cover_role()
-            and ball_depth > 2048
+            bool(self.friends) and goalie_holding_net and ball_depth > 2048
         )
-
         defensive_boost_lock = (
             goalie_holding_net
             or cover_player_deep_defending
             or recently_released_goalie_under_threat
         )
-        if recently_released_goalie_under_threat and (
-            self.time - getattr(self, "_last_goalie_boost_lock_debug", -999.0) >= 0.75
-        ):
-            self._last_goalie_boost_lock_debug = self.time
-            print(
-                f"[GOALIE BOOST LOCK] active ball_depth={ball_depth:.0f} "
-                f"toward_goal={self.ball.velocity.y * side:.0f} "
-                f"release_age={self.time - last_goalie_role_time:.2f}s",
-                flush=True
-            )
 
-        # A goalie or deep cover player must not abandon the defensive lane.
         if defensive_boost_lock and not self.is_clear():
-            current_name = self.stack[0].__class__.__name__
-            if current_name == "goto_boost":
+            if self.stack[0].__class__.__name__ == "goto_boost":
                 self.clear()
 
+        friends_count = sum(
+            1 for friend in self.friends
+            if not getattr(friend, "demolished", False)
+        )
+        prioritize_ball = self.should_prioritize_ball()
 
-        # Collect boost along the route even when we want to challenge,
-        # but only when the stack is clear and the opponent isn't a threat.
-        
         if (
             self.is_clear()
             and self.me.boost < 70
             and not defensive_boost_lock
             and not self.defensive_emergency()
-            and not (
-                len(self.friends) >= 2
-                and self.should_hold_cover_role()
-                and not cover_player_deep_defending
-            )
+            and not (friends_count >= 2 and goalie_holding_net and not cover_player_deep_defending)
             and (
-                self.should_prioritize_ball()
+                prioritize_ball
                 or (
                     self.me.boost < 55
-                    and self.ball.location.y * utils.side(self.team) > 640
+                    and ball_depth > 640
                     and abs(self.ball.location.x) > 1200
                 )
             )
         ):
-
             route_boost = self.boost_on_route_to_ball()
-
             if route_boost is not None:
                 self.push(routines.goto_boost(route_boost))
                 return
 
-        # Normal boost collection when we aren't prioritising the ball.
+        normal_boost_threshold = (
+            23 if friends_count == 1
+            else 30 if friends_count > 1
+            else 18
+        )
+        if (
+            self.is_clear()
+            and self.me.boost < normal_boost_threshold
+            and not defensive_boost_lock
+            and not prioritize_ball
+            and not cover_player_deep_defending
+        ):
+            boosts = [
+                boost for boost in self.boosts
+                if boost.active and boost.large
+            ]
+            if boosts:
+                closest_boost = min(
+                    boosts,
+                    key=lambda boost: boost.location.dist(self.me.location)
+                )
+                self.push(routines.goto_boost(closest_boost))
+                return
 
-        if len(self.friends) == 1:
-            if self.me.boost < 23 and not defensive_boost_lock and not self.should_prioritize_ball() and not cover_player_deep_defending:
-                # If the stack is clear
-                if self.is_clear():
-                    # Get a list of all of the large, active boosts
-                    boosts = tuple(boost for boost in self.boosts if boost.active and boost.large)
-
-                    # if there's at least one large and active boost
-                    if len(boosts) > 0:
-                        # Get the closest boost
-                        closest_boost = min(boosts, key=lambda boost: boost.location.dist(self.me.location))
-                        # Goto the nearest boost
-                        self.push(routines.goto_boost(closest_boost))
-
-                # we've made our decision and we don't want to run anything else
-                if not self.is_clear():
-                    return
-        elif len(self.friends) > 1:
-            if self.me.boost < 30 and not defensive_boost_lock and not self.should_prioritize_ball() and not cover_player_deep_defending:
-                # If the stack is clear
-                if self.is_clear():
-                    # Get a list of all of the large, active boosts
-                    boosts = tuple(boost for boost in self.boosts if boost.active and boost.large)
-
-                    # if there's at least one large and active boost
-                    if len(boosts) > 0:
-                        # Get the closest boost
-                        closest_boost = min(boosts, key=lambda boost: boost.location.dist(self.me.location))
-                        # Goto the nearest boost
-                        self.push(routines.goto_boost(closest_boost))
-
-                # we've made our decision and we don't want to run anything else
-                if not self.is_clear():
-                    return
-        else:
-            if self.me.boost < 18 and not defensive_boost_lock and not self.should_prioritize_ball():
-                # If the stack is clear
-                if self.is_clear():
-                    # Get a list of all of the large, active boosts
-                    boosts = tuple(boost for boost in self.boosts if boost.active and boost.large)
-
-                    # if there's at least one large and active boost
-                    if len(boosts) > 0:
-                        # Get the closest boost
-                        closest_boost = min(boosts, key=lambda boost: boost.location.dist(self.me.location))
-                        # Goto the nearest boost
-                        self.push(routines.goto_boost(closest_boost))
-
-                # we've made our decision and we don't want to run anything else
-                if not self.is_clear():
-                    return
-        
         # Give an incoming rolling ball priority over boost collection
         # and ordinary shot selection.
         if self.ball_rolling_toward_me():
