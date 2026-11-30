@@ -1542,8 +1542,14 @@ class Bot(VirxERLU):
         )
 
     def _king_possession(self):
+        cars = (
+            [(self.me, False)]
+            + [(car, False) for car in self.friends]
+            + [(car, True) for car in self.foes]
+        )
         cars = [
-            car for car in (self.me, *self.friends, *self.foes)
+            (car, is_opponent)
+            for car, is_opponent in cars
             if not getattr(car, "demolished", False)
         ]
         fastest_any = 6.0
@@ -1551,7 +1557,7 @@ class Bot(VirxERLU):
         enemy_intercept = None
         enemy_power = 0.0
 
-        for car in cars:
+        for car, is_opponent in cars:
             intercept = self._king_find_intercept(car)
             location = (
                 self._king_slice_location(intercept)
@@ -1564,7 +1570,7 @@ class Bot(VirxERLU):
             )
             fastest_any = min(fastest_any, eta)
 
-            if car.team != self.team and eta < enemy_eta:
+            if is_opponent and eta < enemy_eta:
                 to_enemy_goal = (
                     self.foe_goal.location - car.location
                 ).normalize()
