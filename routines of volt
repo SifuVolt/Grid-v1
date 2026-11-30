@@ -4076,29 +4076,22 @@ class transition_receive:
                 flush=True
             )
 
-        # Stay in the receiving lane briefly after contact, then take the
-        # earliest real follow-up touch from the updated ball prediction.
+        # Match Volt-Rust: after confirming the attacker's contact, release
+        # the receive action and temporarily elect this transition player as
+        # the challenger. The normal shot/aerial planner then gets the full
+        # 1.2-second follow-up window instead of a fast-intercept-only search.
         if (
             self.hit_detected
             and self.hit_time is not None
             and agent.time >= self.hit_time + 0.18
         ):
-            agent.pop()
-            followup = fast_intercept_finder().find(
-                agent, earliest_time=agent.time + 0.03
+            agent.transition_followup_until = agent.time + 1.2
+            print(
+                f"[TRANSITION FOLLOWUP] player={agent.me.index} "
+                f"challenger_window=1.20s",
+                flush=True
             )
-            if (
-                followup is not None
-                and followup.intercept_time > agent.time + 0.08
-            ):
-                print(
-                    f"[TRANSITION FOLLOWUP] shot={followup.__class__.__name__} "
-                    f"T={followup.intercept_time - agent.time:.2f}",
-                    flush=True
-                )
-                agent.push(followup)
-            else:
-                agent.push(grid_defense(goalie=False))
+            agent.pop()
             return
 
         self.goto.run(agent, manual=True)
