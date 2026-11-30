@@ -1502,12 +1502,10 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             for shot_flags in shot_order:
                 if not any(shot_flags):
                     continue
-                candidate = _parse_shot_with_boost_budget(
-                    agent,
-                    virxrlcu.parse_slice_for_shot_with_target,
-                    shot_flags,
+                candidate = virxrlcu.parse_slice_for_shot_with_target(
+                    *shot_flags,
                     time_remaining,
-                    game_info,
+                    *game_info,
                     gravity,
                     ball_info,
                     me,
