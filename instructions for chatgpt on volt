@@ -1494,7 +1494,10 @@ class Bot(VirxERLU):
     # ------------------------------------------------------------------
     def _king_prediction_slices(self):
         prediction = getattr(self, "ball_prediction_struct", None)
-        return getattr(prediction, "slices", ()) if prediction is not None else ()
+        return (
+            getattr(prediction, "slices", ()) or ()
+            if prediction is not None else ()
+        )
 
     def _king_slice_location(self, ball_slice):
         physics = ball_slice.physics
