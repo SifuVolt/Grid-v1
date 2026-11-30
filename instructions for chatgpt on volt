@@ -1185,91 +1185,80 @@ class Bot(VirxERLU):
         return goalie == self.me.index and attacker != self.me.index
 
     def should_commit_to_shot(self, my_score, my_contact_time):
-        """Yield only when a teammate has a meaningfully better opportunity."""
-        if not self.friends:
-            return True
-
-        # Don't let normal teamplay logic override an urgent own-goal threat.
+        """Direct Python equivalent of Volt-Rust's teammate ownership test."""
         if self.defensive_emergency():
             return True
 
+        friends = [
+            friend for friend in self.friends
+            if not getattr(friend, "demolished", False)
+        ]
+        attacker, goalie, _ = self.get_grid_team_roles() if friends else (self.me.index, None, None)
+
+        # In 3v3, the elected goalie yields to any teammate with a comparable
+        # live shot. The challenger/goalie decision is still made by the
+        # shared Noob Black role election, not nearest-car distance.
+        if len(friends) >= 2 and goalie == self.me.index and attacker != self.me.index:
+            for friend in friends:
+                message = self.get_teammate_comm(friend.index, max_age=0.5)
+                if message is None:
+                    continue
+                if message.get("status") in {"SHOT_FOUND", "ANY_SHOT_FOUND", "WALL_PASS"}:
+                    if message.get("score", 0.0) >= my_score - 8.0:
+                        return False
+
         side = utils.side(self.team)
         ball_is_our_side = self.ball.location.y * side > 640
+        my_depth = self.me.location.y * side
 
-        # Once role election has handed the defensive player the first-man
-        # challenge on our half, that player must keep its own shot. A teammate's
-        # stale/overlapping shot message must not make it cancel and rotate away.
-        if ball_is_our_side and self.get_grid_active_challenger() == self.me.index:
-            return True
-        
-        for friend in self.friends:
+        for friend in friends:
             message = self.get_teammate_comm(friend.index, max_age=0.5)
-
             if message is None:
                 continue
 
-            status = message["status"]
-            teammate_score = message["score"]
-            teammate_time = message["contact_time"]
-
+            status = message.get("status", "NO_SHOT")
             if status == "WALL_PASS":
-                # The wall attacker owns the first touch; teammates rotate
-                # into the communicated receiving lane.
                 return False
 
-            # A teammate handling a defensive emergency should be allowed
-            # to take responsibility when the ball is in our half.
-            if status == "DEFEND" and ball_is_our_side:
-                # A goalie reporting DEFEND is holding the net, not taking
-                # the challenge. Only yield to the elected challenger.
-                attacker, goalie, transition = self.get_grid_team_roles()
-                if friend.index == attacker:
-                    return False
+            if (
+                status == "DEFEND"
+                and ball_is_our_side
+                and attacker == friend.index
+            ):
+                return False
 
             if status not in {"SHOT_FOUND", "ANY_SHOT_FOUND"}:
                 continue
 
-            # A teammate already executing a shot owns the challenge.
-            # Yield regardless of our own candidate score.
             if message.get("cover_released", False):
                 return False
-            
-            # If our teammate is rotating forward from behind us and has
-            # found a shot, give them priority unless our shot is clearly better.
-            friend_depth = friend.location.y * side
-            my_depth = self.me.location.y * side
 
+            friend_depth = friend.location.y * side
             teammate_rotating_from_behind = (
                 friend_depth > my_depth + 250
                 and self.ball.location.y * side < 640
             )
+            teammate_score = message.get("score", 0.0)
+            teammate_time = message.get("contact_time", 10.0)
 
             if teammate_rotating_from_behind:
-                my_shot_is_clearly_better = (
+                clearly_better = (
                     my_score >= teammate_score + 12.0
                     and my_contact_time <= teammate_time + 0.35
                 )
-
-                if not my_shot_is_clearly_better:
+                if not clearly_better:
                     return False
-
-                # Our opportunity is clearly better, so keep attacking.
                 continue
 
-            # A clearly better score plus a reasonably similar arrival time.
-            teammate_has_better_shot = (
+            teammate_has_better = (
                 teammate_score >= my_score + 8.0
                 and teammate_time <= my_contact_time + 0.80
             )
-
-            # If the teammate can arrive substantially earlier and has
-            # a comparable opportunity, let them take the first challenge.
             teammate_arrives_first = (
                 teammate_time + 0.45 < my_contact_time
                 and teammate_score >= my_score - 8.0
             )
-
-            if teammate_has_better_shot or teammate_arrives_first:
+            if teammate_has_better or teammate_arrives_first:
                 return False
 
         return True
