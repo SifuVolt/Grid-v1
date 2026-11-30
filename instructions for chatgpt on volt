@@ -232,7 +232,7 @@ class Bot(VirxERLU):
         moved = self.ball.location.dist(self.kickoff_ball_start) > 300
         fast = self.ball.velocity.magnitude() > 350
         return moved or fast
-    def should_prioritize_ball(self, ignore_teammate=False):
+    def should_prioritize_ball(self):
         """Match Volt-Rust's mode-specific challenge gate."""
         active_shot_names = {
             "ground_shot", "jump_shot", "elevated_shot", "double_jump",
@@ -273,7 +273,7 @@ class Bot(VirxERLU):
             return angle < 1.15
 
         teammate_has_ball = False
-        if mode != 3 and not ignore_teammate:
+        if mode != 3:
             for friend in self.friends:
                 friend_distance = friend.location.dist(ball)
                 friend_local = friend.local_location(ball)
@@ -497,13 +497,6 @@ class Bot(VirxERLU):
 
     
     
-    def ball_in_goal_danger(self, distance=400):
-        # Horizontal distance from the ball to our goal centre.
-        side = utils.side(self.team)
-        ball = self.ball.location
-        return self.ball.location.flat_dist(
-            self.friend_goal.location
-        ) < distance and self.ball.velocity.y * side > 250
     def find_teamplay_opportunity(self):
         """Score a shot using contact time, approach angle, and shooting line."""
 
@@ -674,45 +667,6 @@ class Bot(VirxERLU):
         return False
 
     
-    def opponent_can_reach_ball_first(self):
-        """Avoid a losing challenge when an opponent can reach our-side ball first."""
-        if self.in_post_kickoff_contest_window():
-            return False
-        ball = self.ball.location
-        me = self.me.location
-        side = utils.side(self.team)
-
-        # Ball is not on our side: use normal attacking logic.
-        ball_depth = ball.y * side
-        if ball_depth < 0:
-            return False
-
-        # Never suppress an emergency doorstep save.
-        if ball_depth > 4200 and ball.z < 350:
-            return False
-
-        def distance(a, b):
-            dx = a.x - b.x
-            dy = a.y - b.y
-            dz = a.z - b.z
-            return math.sqrt(dx * dx + dy * dy + dz * dz)
-
-        def flat_speed(car):
-            v = car.velocity
-            return math.sqrt(v.x * v.x + v.y * v.y)
-
-        my_distance = distance(me, ball)
-        my_eta = my_distance / max(900, flat_speed(self.me) + 500)
-
-        for foe in self.foes:
-            foe_distance = distance(foe.location, ball)
-            foe_eta = foe_distance / max(900, flat_speed(foe) + 500)
-
-            # Require a meaningful opponent advantage to avoid excessive passivity.
-            if foe_eta + 0.20 < my_eta:
-                return True
-
-        return False
     def _car_ball_facing_angle(self, car):
         """3D angle between a teammate's nose and the ball."""
         to_ball = self.ball.location - car.location
