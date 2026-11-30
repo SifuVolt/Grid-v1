@@ -410,9 +410,9 @@ class wall_approach:
         target_og_pos = wall_plan["target_location"]
         jump_time = wall_plan["jump_time"]
 
-        # Noob Black unfolds the floor-to-wall and wall-to-corner geometry
-        # before measuring distance. This is the key part of its wall-shot
-        # reachability model; do not replace it with straight 3D distance.
+        # Keep Volt's existing unfolded surface route for floor-to-wall
+        # distance coordinates. Candidate reachability itself is evaluated
+        # separately with King's RedUtils Drive.GetEta model.
         if car.location.z <= 50:
             target_pos = self._ball_from_ground(target_og_pos)
             car_pos = car.location.flatten()
@@ -890,7 +890,7 @@ class double_jump:
         if not agent.shooting:
             agent.shooting = True
 
-        if not self.jumping:
+        if not self.jumping and not self.wall_plan_enabled:
             self._select_patient_intercept(agent)
 
         T = self.intercept_time - agent.time
