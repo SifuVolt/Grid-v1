@@ -718,12 +718,6 @@ class Bot(VirxERLU):
         side = utils.side(self.team)
         ball_is_our_side = self.ball.location.y * side > 640
 
-        # Once role election has handed the defensive player the first-man
-        # challenge on our half, that player must keep its own shot. A teammate's
-        # stale/overlapping shot message must not make it cancel and rotate away.
-        if ball_is_our_side and not self.should_hold_cover_role():
-            return True
-        
         for friend in self.friends:
             message = self.get_teammate_comm(friend.index, max_age=0.5)
 
