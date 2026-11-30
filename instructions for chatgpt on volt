@@ -1801,7 +1801,7 @@ class Bot(VirxERLU):
             if any(
                 routine.__class__.__name__ in {
                     "half_flip", "flip", "recovery", "wave_dash",
-                    "speed_flip", "speedflip_kickoff"
+                    "speed_flip", "king_speed_flip", "speedflip_kickoff"
                 }
                 for routine in self.stack[1:]
             ):
@@ -1907,7 +1907,7 @@ class Bot(VirxERLU):
             if any(
                 routine.__class__.__name__ in {
                     "half_flip", "flip", "recovery", "wave_dash",
-                    "speed_flip", "speedflip_kickoff"
+                    "speed_flip", "king_speed_flip", "speedflip_kickoff"
                 }
                 for routine in self.stack[1:]
             ):
