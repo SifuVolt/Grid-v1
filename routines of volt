@@ -6806,7 +6806,7 @@ _KING_DRIVABLE_SURFACES = [s for s in _KING_SURFACES if s.key != "Ceiling"]
 
 
 def _king_nearest_surface(point, excluded=()):
-    surfaces = [s for s in _KING_SURFACES if s not in excluded]
+    surfaces = [s for s in _KING_DRIVABLE_SURFACES if s not in excluded]
     if not surfaces:
         surfaces = _KING_DRIVABLE_SURFACES
     return min(surfaces, key=lambda s: point.dist(s.limit(point)))
@@ -7165,7 +7165,7 @@ def _king_find_target_around_corner(agent, final_target, next_surface):
     car = agent.me
     surface = _king_nearest_surface(car.location)
     side = 1 if final_target.y >= 0 else -1
-    goal = agent.friend_goal if utils.side(agent.team) == side else agent.foe_goal
+    goal = agent.friend_goal if side(agent.team) == side else agent.foe_goal
     distance = car.location.dist(final_target)
     if surface.key == "Ground":
         enter_left = _king_flat_direction(
@@ -7219,7 +7219,7 @@ def _king_find_target_around_corner(agent, final_target, next_surface):
         # King constrains the approach to the open goal-mouth side of the
         # backboard/backwall. The corner surface is already selected by the
         # same nearest-surface model above.
-        goal_y = utils.side(agent.team) * 5120
+        goal_y = side(agent.team) * 5120
         if "Left Backwall" in surface.key:
             left = _king_flat_direction(car.location, Vector(940, goal_y, 2000), surface.normal)
             right = _king_flat_direction(car.location, Vector(940, goal_y, 0), surface.normal)
@@ -7444,7 +7444,7 @@ class king_drive:
                         and _king_in_field(predicted, 500)
                         and self.waste_boost
                     ):
-                        agent.push(king_speed_flip(car.location.flat_dist(self.target) and _king_flat_direction(car.location, self.target, Vector(z=1)) or _king_flat_direction(car.location, self.target, Vector(z=1))))
+                        agent.push(king_speed_flip(_king_flat_direction(car.location, self.target, Vector(z=1))))
                     elif time_left > 1.25:
                         agent.push(flip(_king_flat_direction(car.location, self.target, Vector(z=1))))
                 elif (
@@ -7634,8 +7634,8 @@ class king_shadow:
                 + (agent.me.velocity + agent.me.velocity.flatten().normalize() * 500).cap(0, 2300) * 1.3
             )
             self.drive.allow_dodges = (
-                agent.me.location.local_location(goal).dot(
-                    agent.me.location.local_location(ball_location)
+                agent.me.local_location(goal).dot(
+                    agent.me.local_location(ball_location)
                 ) > 0
                 or predicted_dodge.dist(goal) > 1500
             )
@@ -7658,7 +7658,7 @@ class king_shadow:
     def run(self, agent):
         self.drive.target = self._calculate_target(agent)
         self.interruptible = self.drive.interruptible
-        self.drive.waste_boost = not getattr(agent, "_king_is_back", False)
+        self.drive.waste_boost = not agent._king_is_back()
         self.drive.run(agent)
 
 
