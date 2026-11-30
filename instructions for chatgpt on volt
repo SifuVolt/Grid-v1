@@ -1825,6 +1825,62 @@ class Bot(VirxERLU):
         if self.me.demolished:
             return
 
+        # Preserve the existing wall-drive-to-aerial handoff. The wall
+        # approach itself remains committed; only hand off when the car is
+        # attached to the matching wall and the predicted ball is separated
+        # from it enough to require a wall aerial.
+        if not self.is_clear() and self.stack[0].__class__.__name__ == "wall_approach":
+            car = self.me
+            attached_wall = tools.car_wall_surface(car, self.team)
+            if (
+                attached_wall is not None
+                and (
+                    abs(car.up.x) > 0.65
+                    if attached_wall[0] == "x"
+                    else abs(car.up.y) > 0.65
+                )
+                and not car.doublejumped
+                and self.odd_tick == 0
+            ):
+                aerial = tools.find_any_aerial(self, cap_=6)
+                prediction = self.ball_prediction_struct
+                slices = (
+                    prediction.slices
+                    if prediction is not None else ()
+                )
+                if aerial is not None and slices:
+                    index = max(
+                        0,
+                        min(
+                            len(slices) - 1,
+                            round((aerial.intercept_time - self.time) * 120)
+                        )
+                    )
+                    physics = slices[index].physics
+                    ball_location = Vector(
+                        physics.location.x,
+                        physics.location.y,
+                        physics.location.z
+                    )
+                    ball_surface = tools.wall_surface_for_ball(
+                        ball_location, max_gap=650.0, team=self.team
+                    )
+                    same_wall = (
+                        ball_surface is not None
+                        and ball_surface[:2] == attached_wall
+                    )
+                    if same_wall and ball_surface[2] > 100:
+                        print(
+                            f"[WALL DRIVE] wall aerial handoff "
+                            f"gap={ball_surface[2]:.0f} "
+                            f"T={aerial.intercept_time - self.time:.2f}",
+                            flush=True
+                        )
+                        self.clear()
+                        self.push(aerial)
+                        return
+            return
+
         if not self.is_clear():
             root_name = self.stack[0].__class__.__name__
             if any(
@@ -1867,6 +1923,28 @@ class Bot(VirxERLU):
                 self.clear()
                 self.push(routines.emergency_clear())
             return
+
+        # Keep the existing defensive-aerial exception for high,
+        # dangerous balls. Normal King shots remain committed once selected.
+        if self.should_defensive_aerial():
+            current_name = (
+                self.stack[0].__class__.__name__
+                if not self.is_clear() else None
+            )
+            protected = {
+                "half_flip", "flip", "recovery", "wave_dash",
+                "speed_flip", "speedflip_kickoff"
+            }
+            if current_name not in {"Aerial", "Redirect"} and current_name not in protected:
+                anti_target = (
+                    self.friend_goal.right_post,
+                    self.friend_goal.left_post
+                )
+                aerial = tools.find_aerial(self, anti_target)
+                if aerial is not None:
+                    self.clear()
+                    self.push(aerial)
+                    return
 
         own, enemy = self._king_possession()
         own_location = own["location"]
