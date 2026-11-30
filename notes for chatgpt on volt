@@ -1375,3 +1375,13 @@ Important validation limits:
 - The existing Volt wall-surface eligibility rules and unfolded floor/wall route coordinates remain in place. They provide the coordinate mapping on which the RedUtils ETA is evaluated; this is not a full port of RedUtils' Field mesh, rounded-corner surface graph, or every possible cross-surface route. Corner surfaces remain rejected by the current wall plan.
 - The public RLBotPack King folder contains compiled binaries rather than the King source. The reachability equations were therefore ported from the published RedUtils source used by King, not claimed as a full source-level clone of the compiled King bot.
 - No Python compile, simulation, or in-game test has been run for this integration. The root `rlbot.toml` entrypoint caveat in Section 2 still applies; confirm the user's Volt launcher actually loads the separate Volt files before judging runtime behaviour.
+
+
+## 17. Jump-shot committed-intercept refresh (2026-12-01)
+
+- The active `run_logic()` path re-runs the shot finder each game tick and updates an active routine when the finder returns the same routine type. `get_slices()` previously stopped searching when the committed intercept was less than 0.5 s away; it now continues searching earlier slices until the remaining search horizon is 0.10 s or less.
+- `find_shot()` attaches the selected prediction's ball location to a `jump_shot` candidate. Before launch, `jump_shot.update()` accepts a replacement only when its intercept time is within 0.28 s of the committed time and its predicted ball location is within 450 uu of the committed ball location, matching the thresholds inspected in Volt-Rust `full-parity-recovery`.
+- After a replacement, the committed ball location is refreshed. Every pre-launch packet, the routine compares the latest prediction at the committed timestamp with the committed ball location; drift greater than 60 uu invalidates the shot and exits to normal selection/recovery, matching the King/RedUtils `ShotValid()` tolerance.
+- Once the jump begins (or dodge state is reached), `update()` no longer changes the intercept. Shot patience remains a one-time adjustment and is not re-applied on every refresh.
+- This is a focused jump-shot change. It does not alter other shot routines, Party Cannon contact geometry, King wall planning, launch timing, or aerial/dodge orientation.
+- No Python compile, simulation, or in-game test has been run. The user must pull/copy the commits locally before testing. The root launcher caveat in section 2 still applies.
