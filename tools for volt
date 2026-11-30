@@ -1451,22 +1451,50 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             else:
                 slice_can_double_jump = False
 
-        shot = _parse_shot_with_boost_budget(
-            agent,
-            virxrlcu.parse_slice_for_shot_with_target,
-            (
-                slice_can_ground,
-                slice_can_jump,
-                slice_can_double_jump,
-                slice_can_aerial
-            ),
-            time_remaining,
-            game_info,
-            gravity,
-            ball_info,
-            me,
-            targets
-        )
+        if king_first:
+            # RedUtils DefaultShotCheck order: Aerial, Ground, Jump, DoubleJump.
+            # Ask the C reachability parser for one routine type at a time so
+            # its internal preference order cannot silently change King's.
+            shot = {"found": 0}
+            for shot_flags in (
+                (False, False, False, slice_can_aerial),
+                (slice_can_ground, False, False, False),
+                (False, slice_can_jump, False, False),
+                (False, False, slice_can_double_jump, False)
+            ):
+                if not any(shot_flags):
+                    continue
+                candidate = _parse_shot_with_boost_budget(
+                    agent,
+                    virxrlcu.parse_slice_for_shot_with_target,
+                    shot_flags,
+                    time_remaining,
+                    game_info,
+                    gravity,
+                    ball_info,
+                    me,
+                    targets
+                )
+                if candidate.get("found") == 1:
+                    shot = candidate
+                    break
+        else:
+            shot = _parse_shot_with_boost_budget(
+                agent,
+                virxrlcu.parse_slice_for_shot_with_target,
+                (
+                    slice_can_ground,
+                    slice_can_jump,
+                    slice_can_double_jump,
+                    slice_can_aerial
+                ),
+                time_remaining,
+                game_info,
+                gravity,
+                ball_info,
+                me,
+                targets
+            )
 
         # The threshold applies to the live ball and predicted contact. A
         # later high prediction must not make a grounded ball a fast aerial.
