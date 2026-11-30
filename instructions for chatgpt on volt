@@ -725,8 +725,15 @@ class Bot(VirxERLU):
             # but don't make it as important as a genuine shot on goal.
             score -= shooting_angle_penalty * 0.35
 
-        if self.me.boost < 25:
+        # Prefer a teammate who has enough boost to sustain the play.
+        # Very low boost is a meaningful disadvantage; high boost gets a
+        # small preference without overriding a clearly better intercept.
+        if self.me.boost < 12:
+            score -= 12.0
+        elif self.me.boost < 25:
             score -= 4.0
+        elif self.me.boost >= 50:
+            score += 3.0
 
         # An actual defensive emergency takes priority.
         if self.defensive_emergency():
