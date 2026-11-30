@@ -1332,7 +1332,7 @@ def _parse_shot_with_boost_budget(
     return {"found": 0}
 
 
-def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True, king_first=False):
+def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True, king_first=False, king_mode=None):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_shot was ran")
         return
@@ -1422,6 +1422,28 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             break  # abandon search if ball is scored at/after this point
 
         ball_info = (ball_location, (ball_slice.physics.velocity.x, ball_slice.physics.velocity.y, ball_slice.physics.velocity.z))
+        slice_targets = targets
+        if king_mode == "save":
+            # RedUtils SaveShotCheck aims 2,000 units laterally from the
+            # predicted ball point, with the approach direction clamped to X.
+            ball_vector = Vector(*ball_location)
+            direction = (
+                ball_vector - agent.me.location
+            ).flatten().normalize()
+            team_side = side(agent.team)
+            direction = direction.clamp(
+                Vector(x=-team_side), Vector(x=team_side)
+            ).normalize()
+            if direction.magnitude() < 1:
+                direction = Vector(x=-team_side)
+            save_point = ball_vector + direction * 2000
+            perpendicular = Vector(
+                -direction.y, direction.x, 0
+            ).normalize() * 100
+            slice_targets = (
+                tuple(save_point + perpendicular),
+                tuple(save_point - perpendicular)
+            )
 
         # Check if we can make a shot at this slice
 
@@ -1473,7 +1495,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                     gravity,
                     ball_info,
                     me,
-                    targets
+                    slice_targets
                 )
                 if candidate.get("found") == 1:
                     shot = candidate
@@ -1493,8 +1515,11 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 gravity,
                 ball_info,
                 me,
-                targets
+                slice_targets
             )
+
+        if shot.get("found") == 1:
+            shot["targets"] = slice_targets
 
         # The threshold applies to the live ball and predicted contact. A
         # later high prediction must not make a grounded ball a fast aerial.
