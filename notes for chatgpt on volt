@@ -1281,3 +1281,13 @@ Important validation limits:
 - Added `king_first` to `tools.find_shot`: it selects the first reachable prediction slice rather than scoring the whole horizon, and tries shot types in King's order (Aerial, Ground, Jump, DoubleJump). It skips Volt-only opponent-ETA rejection, Grid double-jump injection, own-net single-jump restriction, backwall jump preference, zero-boost type disabling and untargeted fast-aerial fallback. King save mode also builds a per-slice lateral target 2,000 units from the ball and omits GroundShot, matching SaveShotCheck's type order.
 - Remaining fidelity boundary: the candidate parser and execution objects are still Volt's CLib/routines rather than RedUtils' C# `AerialShot`, `GroundShot`, `JumpShot`, `DoubleJumpShot` classes. The special GroundShot acceptance condition, exact `Target.Clamp` directional construction for ClearShotCheck, and RedUtils save target object are adapted rather than a line-for-line class port. Boost-path simulation uses a lightweight car-state proxy with King's copied location/velocity and boost-pad orientation.
 - Static source inspection only. No Python compile, RLBot launch, RocketSim test or in-game validation has been performed. Do not describe the port as runtime-tested.
+
+
+### King strategy integration follow-up — 2026-11-30
+
+- King first-reachable shot mode now scans every prediction slice after the current slice (up to the six-second horizon), rather than using Volt's normal 10/20 Hz candidate thinning. It calls the CLib targeted parser separately in King's Aerial → Ground → Jump → DoubleJump order; save mode uses Aerial → Jump → DoubleJump and a per-slice lateral target. King mode bypasses Volt's post-launch boost-reserve filter and keeps aerial candidates on the normal Aerial routine.
+- Corrected the returned routine mapping so a GroundShot candidate creates `ground_shot`, not `jump_shot`.
+- Added protection for the nested `king_speed_flip` action and for King positioning actions while their `Interruptible` state is false.
+- Corrected the possession scan to classify cars using Volt's separate `friends` and `foes` collections; `car_object` does not expose a `team` property.
+- The wall-drive-to-wall-aerial handoff and defensive-aerial exception are explicitly retained in the King strategy path.
+- These are static source corrections. No Python compile, RLBot launch, RocketSim test or in-game validation has been run.
