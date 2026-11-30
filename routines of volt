@@ -435,7 +435,9 @@ class wall_approach:
 
         distance = target_pos.dist(car_pos)
         local_target = car.local_location(target_pos)
-        speed_required = cap(distance / max(T - jump_time, 0.12), 500, 2200)
+        # RedUtils Arrive drives to its target against the full intercept
+        # time; jump_time is handled by the separate jump-readiness check.
+        speed_required = cap(distance / max(T, 0.12), 500, 2200)
         local_angle = abs(math.atan2(local_target.y, local_target.x))
 
         attached = (
@@ -1105,7 +1107,7 @@ class double_jump:
             )
 
             # Start the jump at the Grid-calculated time.
-            wall_attached = (
+            wall_attached = wall_plan is not None and ((
                 abs(agent.me.location.x) > 3720
                 and abs(agent.me.up.x) > 0.34
                 and agent.me.up.x * agent.me.location.x < 0
@@ -1113,7 +1115,7 @@ class double_jump:
                 abs(agent.me.location.y) > 4740
                 and abs(agent.me.up.y) > 0.34
                 and agent.me.up.y * agent.me.location.y < 0
-            )
+            ))
             wall_runtime_reachable = (
                 wall_plan is not None
                 and WallShot.king_wall_reachability_eta(
@@ -5357,8 +5359,8 @@ class WallShot:
                 cls._king_speed_after_turn(current_speed, angle, 0.5),
                 1400.0
             )
-            boost_acceleration = 991.0
-            boost_consumption = 33.3333333333
+            boost_acceleration = 991.667
+            boost_consumption = 33.3
             final_speed = cap(
                 minimum_speed
                 + boost_acceleration * max(0.0, float(car.boost)) / boost_consumption,
@@ -5896,9 +5898,21 @@ class jump_shot:
 
             # Keep the existing VirxERLU CLib jump-shot viability check as
             # the Python-side equivalent of Rust's runtime reachability gate.
-            runtime_reachable = (
+            wall_runtime_reachable = (
                 wall_plan is not None
-                or virxrlcu.jump_shot_is_viable(
+                and WallShot.king_wall_reachability_eta(
+                    agent,
+                    agent.me.location,
+                    self.offset_target,
+                    self.wall_shot_normal,
+                    allow_dodges=True
+                ) < T
+            )
+            runtime_reachable = (
+                wall_runtime_reachable
+                or (
+                    wall_plan is None
+                    and virxrlcu.jump_shot_is_viable(
                     T,
                     agent.boost_accel,
                     tuple(agent.gravity),
@@ -5906,6 +5920,7 @@ class jump_shot:
                     self.offset_target.z,
                     tuple((final_target - agent.me.location).normalize()),
                     distance_remaining
+                    )
                 )
             )
 
