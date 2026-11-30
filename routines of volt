@@ -5763,6 +5763,7 @@ class jump_shot:
                 if wall_plan is None:
                     self.wall_plan_enabled = False
                     self.wall_plan = None
+                    self.shot_geometry_last_update = -1.0
                 else:
                     self.wall_plan = wall_plan
             else:
@@ -5782,7 +5783,6 @@ class jump_shot:
             geometry_refresh_due = (
                 self.shot_geometry_last_update < 0
                 or agent.time - self.shot_geometry_last_update >= 0.2
-                or self.wall_shot_active
             )
             if geometry_refresh_due:
                 goal_shot_direction = (
