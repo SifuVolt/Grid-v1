@@ -1407,3 +1407,11 @@ Important validation limits:
 - `defaultDrive()` inherits this because it calls `defaultPD()`.
 - This matches Noob Black's steering formula, not its entire drive stack (Noob Black separately handles throttle, boost, powerslide, and special flip steering).
 - Static source verification only; no Python compile or in-game test was run.
+
+
+## Teamplay boost preference (2026-12-01)
+
+- Updated `find_teamplay_opportunity()` scoring to favour teammates who have enough boost to continue the play: below 12 boost = -12 score; 12–24 = -4; 25–49 = no adjustment; 50+ = +3.
+- The stronger low-boost penalty is intended to let a teammate with a slightly later intercept but a usable boost reserve win the team comparison, while still allowing a substantially earlier/better-angle opportunity to win.
+- Contact-time, facing-angle, distance, shooting-line weights, defensive-emergency bonus, shot selection, and commit/yield thresholds were not changed.
+- Static GitHub source verification only; no Python compile, unit tests, RocketSim, or in-game test has been run.
