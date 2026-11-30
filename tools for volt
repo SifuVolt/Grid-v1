@@ -1332,7 +1332,7 @@ def _parse_shot_with_boost_budget(
     return {"found": 0}
 
 
-def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
+def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True, king_first=False):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_shot was ran")
         return
@@ -1372,7 +1372,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
 
     # Only disable single-jump shots when the car is actually inside our net.
     # Being near a post or elsewhere in the goal area is not enough.
-    if can_jump and _in_own_net(agent):
+    if can_jump and _in_own_net(agent) and not king_first:
         can_jump = False
 
     if not can_ground and not can_jump and not can_double_jump and not can_aerial:
@@ -1400,7 +1400,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     # Calculate Grid's double-jump candidate ONCE per search.
     grid_candidate = None
 
-    if can_double_jump and not agent.me.airborne:
+    if can_double_jump and not agent.me.airborne and not king_first:
         grid_candidate = grid_find_double_jump(
             agent,
             targets=(Vector(*targets[0]), Vector(*targets[1])),
@@ -1440,10 +1440,10 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         backwall_rebound = _enemy_backwall_rebound(
             agent, ball_location, ball_slice.physics.velocity
         )
-        if backwall_rebound:
+        if backwall_rebound and not king_first:
             slice_can_jump = False
 
-        if agent.boost_amount != "unlimited" and agent.me.boost <= 0:
+        if not king_first and agent.boost_amount != "unlimited" and agent.me.boost <= 0:
             if ball_location[2] > 105.0:
                 slice_can_ground = False
                 slice_can_jump = False
@@ -1489,7 +1489,8 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             and not bool(shot.get("fast", False))
         )
         if (
-            not normal_aerial_available
+            not king_first
+            and not normal_aerial_available
             and slice_can_aerial
             and (
                 agent.boost_amount == "unlimited"
@@ -1558,7 +1559,8 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             # whose timing only works if the car reaches the ball without
             # actually executing that dodge.
             if (
-                int(shot.get("shot_type", 0)) == 1
+                not king_first
+                and int(shot.get("shot_type", 0)) == 1
                 and agent.boost_amount != "unlimited"
                 and agent.me.boost < 8
             ):
@@ -1576,7 +1578,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 if time_remaining < required_sequence_time:
                     continue
 
-            if not useful_non_aerial_shot(
+            if not king_first and not useful_non_aerial_shot(
                 agent,
                 ball_location,
                 ball_slice.physics.velocity,
@@ -1584,6 +1586,13 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 intercept_time
             ):
                 continue
+
+            if king_first:
+                best_shot = shot
+                best_intercept_time = intercept_time
+                best_ball_z = ball_location[2]
+                best_ball_location = Vector(*ball_location)
+                break
 
             if save_mode:
                 # In a fast own-half threat, choose the first reachable
@@ -1623,7 +1632,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 best_ball_z = ball_location[2]
                 best_ball_location = Vector(*ball_location)
     # Compare Grid's candidate against Volt's best C-parser candidate.
-    if grid_candidate is not None:
+    if grid_candidate is not None and not king_first:
         grid_time = grid_candidate["time"]
         grid_time_remaining = grid_time - agent.time - (1 / 120)
 
