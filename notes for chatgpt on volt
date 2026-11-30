@@ -1306,3 +1306,15 @@ Important validation limits:
 - Emergency DEFEND messages now compare estimated contact times, with a player-index tie-break for near-equal estimates, so teammates can yield rather than all immediately launching at the same emergency ball.
 - Existing Volt action-yield protections, committed shot handling, kickoff assignment, wall-drive/wall-aerial handling, and emergency-clear routines were retained.
 - Static source inspection only. No Python compile, unit test, RLBot launch, RocketSim simulation, or in-game validation has been run. Test in a match before treating the new team strategy as verified.
+
+## 23. Volt-Rust strategy parity port — 2026-11-30
+
+- The user requested replacing Python Volt's normal strategy with the strategy in SifuVolt/Volt, branch full-parity-recovery, retaining the Python routines as the execution/action layer.
+- Replaced Python should_prioritize_ball() with a direct translation of Rust should_prioritize_ball(): same 1v1/2v2/3v3 thresholds, opponent-distance checks, kickoff contest exception, emergency priority, and elected-challenger gate. Removed the Python-only ignore_teammate override.
+- Replaced should_commit_to_shot() with Rust's teammate-ownership comparison: 3v3 goalie yield, WALL_PASS ownership, emergency DEFEND ownership, committed-shot ownership, behind-player rotation, score comparison, and contact-time comparison.
+- Removed the separate 3v3 cover-yield check from find_teamplay_opportunity(). That comparison now happens only in should_commit_to_shot(), matching Rust's single ownership decision point.
+- Aligned boost collection with Rust: route-to-ball pad detours, normal large-pad thresholds (23 boost in 2s, 30 in 3s, 18 in 1s), goalie/deep-defender boost lock, and the five-second recently-released-goalie threat window.
+- Removed the extra Python-only ball_in_goal_danger() override and unused opponent_can_reach_ball_first() helper. Urgent saves now use the same defensive_emergency() definition as Rust.
+- Retained the Python Noob Black challenger/goalie/transition role election, transition bump/receive behaviour, defensive-aerial eligibility, rolling-ball clear, wall-drive path, shot finders, pass fallback, and Grid defence because these correspond to behaviours in Rust's choose_plan() / BotBrain.
+- The Rust decision flow is adapted to existing Python shot-finder results and routine-stack actions; this does not replace the Python controller, CLib parser, jump/aerial execution, or Grid defence implementation with Rust code.
+- Static source inspection only. No Python compile, unit tests, RLBot launch, RocketSim simulation, or in-game validation has been run.
