@@ -1336,3 +1336,12 @@ Important validation limits:
 - No boost thresholds/routing, shot-finder scoring/geometry, wall-drive calculations, controllers, movement, or jump/aerial execution routines were changed. The existing Python transition bump and receive routines were reused rather than rewritten.
 - Source commits: `6b8faa8af8f2a383b19c18f3663cbed3e3affba4` (initial scoped strategy changes), `10323e3b7f30d6eb1875ca1ea7c1124376d7938e` (living-opponent filter and follow-up fallback correction).
 - Static GitHub fetch checks confirm the expected strategy hooks and per-packet refresh are present. No Python compile, unit tests, RLBot launch, RocketSim simulation, or in-game validation has been run. Pull the latest branch before local testing.
+
+
+## 25. Jump-shot ground approach staging restored (2026-11-30)
+
+- Restored the existing ground-shot `_shot_approach_target()` call in the normal grounded/airborne approach phase of `jump_shot`, using the current predicted ball location, the existing hitbox-aware contact target, the unchanged shot vector, and remaining intercept time.
+- The helper now supplies only the steering/drive target. The original `final_target` and `self.offset_target` remain the contact geometry used by launch alignment, reachability, contact timing, flight orientation, and dodge logic.
+- The helper is applied only when `self.targets` is available and the shot is not a wall shot. Wall shots retain their existing 3D surface-relative target and steering path.
+- Existing speed-demand logic already uses the greater of contact distance and drive-target distance, so the drive-out waypoint is included in approach speed planning without changing the contact standoff.
+- Static source edit only. No Python compile, runtime, RocketSim, or in-game test has been run.
