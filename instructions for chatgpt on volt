@@ -1848,6 +1848,18 @@ class Bot(VirxERLU):
             }:
                 return
 
+        # Preserve Volt's immediate goal-line emergency clear. It is only
+        # allowed to replace positioning; committed shots and flips returned
+        # above remain protected, just as King's non-positioning actions do.
+        if self.defensive_emergency() or self.ball_in_goal_danger():
+            if (
+                self.is_clear()
+                or self.stack[0].__class__.__name__ != "emergency_clear"
+            ):
+                self.clear()
+                self.push(routines.emergency_clear())
+            return
+
         own, enemy = self._king_possession()
         own_location = own["location"]
         enemy_location = enemy["location"]
@@ -1986,6 +1998,31 @@ class Bot(VirxERLU):
         shot = tools.find_shot(
             self, self.foe_goal_shot, cap_=6, king_first=True
         )
+
+        # Keep Volt's specialised wall-drive entry, but only when King's
+        # possession comparison says this car owns the challenge. The wall
+        # candidate must arrive no later than the normal first-reachable shot.
+        wall_shot = (
+            tools.find_wall_drive(self, cap_=5.0)
+            if own["has_possession"] else None
+        )
+        if (
+            wall_shot is not None
+            and (
+                shot is None
+                or wall_shot.intercept_time <= shot.intercept_time
+            )
+        ):
+            self._king_apply_action(
+                wall_shot,
+                "shot",
+                path_target=getattr(
+                    wall_shot, "ball_location", self.ball.location
+                ),
+                own_possession=own
+            )
+            return
+
         self._king_apply_action(
             shot, "shot", own_possession=own
         )
