@@ -1332,7 +1332,7 @@ def _parse_shot_with_boost_budget(
     return {"found": 0}
 
 
-def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True, king_first=False, king_mode=None):
+def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_shot was ran")
         return
@@ -1372,35 +1372,16 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
 
     # Only disable single-jump shots when the car is actually inside our net.
     # Being near a post or elsewhere in the goal area is not enough.
-    if can_jump and _in_own_net(agent) and not king_first:
+    if can_jump and _in_own_net(agent):
         can_jump = False
 
     if not can_ground and not can_jump and not can_double_jump and not can_aerial:
         return
 
-    # King FindShot scans the prediction sequentially (starting after the
-    # current slice). Do not apply Volt's 10/20 Hz candidate thinning here:
-    # the first reachable slice is the action's selected intercept.
-    if king_first:
-        prediction = getattr(agent, "ball_prediction_struct", None)
-        prediction_slices = (
-            getattr(prediction, "slices", None)
-            if prediction is not None else None
-        )
-        if not prediction_slices:
-            return
-        slices = [
-            ball_slice for ball_slice in prediction_slices
-            if (
-                1 / 120
-                < ball_slice.game_seconds - agent.time
-                <= cap_
-            )
-        ]
-    else:
-        slices = get_slices(agent, cap_)
+    # Here we get the slices that need to be searched - by defining a cap, we can reduce the number of slices and improve search times
+    slices = get_slices(agent, cap_)
 
-    if not slices:
+    if slices is None:
         return
     best_ball_z = None
     best_shot = None
@@ -1419,7 +1400,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     # Calculate Grid's double-jump candidate ONCE per search.
     grid_candidate = None
 
-    if can_double_jump and not agent.me.airborne and not king_first:
+    if can_double_jump and not agent.me.airborne:
         grid_candidate = grid_find_double_jump(
             agent,
             targets=(Vector(*targets[0]), Vector(*targets[1])),
@@ -1441,28 +1422,6 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             break  # abandon search if ball is scored at/after this point
 
         ball_info = (ball_location, (ball_slice.physics.velocity.x, ball_slice.physics.velocity.y, ball_slice.physics.velocity.z))
-        slice_targets = targets
-        if king_mode == "save":
-            # RedUtils SaveShotCheck aims 2,000 units laterally from the
-            # predicted ball point, with the approach direction clamped to X.
-            ball_vector = Vector(*ball_location)
-            direction = (
-                ball_vector - agent.me.location
-            ).flatten().normalize()
-            team_side = side(agent.team)
-            direction = direction.clamp(
-                Vector(x=-team_side), Vector(x=team_side)
-            ).normalize()
-            if direction.magnitude() < 1:
-                direction = Vector(x=-team_side)
-            save_point = ball_vector + direction * 2000
-            perpendicular = Vector(
-                -direction.y, direction.x, 0
-            ).normalize() * 100
-            slice_targets = (
-                tuple(save_point + perpendicular),
-                tuple(save_point - perpendicular)
-            )
 
         # Check if we can make a shot at this slice
 
@@ -1472,26 +1431,19 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         slice_can_ground = can_ground
         slice_can_jump = can_jump
         slice_can_double_jump = can_double_jump
-        slice_can_aerial = (
-            can_aerial
-            if king_first
-            else can_aerial and (
-                min_aerial_height < ball_location[2] < max_aerial_height
-            )
+        slice_can_aerial = can_aerial and (
+            min_aerial_height < ball_location[2] < max_aerial_height
         )
-        if king_mode == "save":
-            # SaveShotCheck has no GroundShot branch.
-            slice_can_ground = False
 
         # When the ball is rebounding from the opponent's back wall,
         # prefer a double-jump option over a single-jump option.
         backwall_rebound = _enemy_backwall_rebound(
             agent, ball_location, ball_slice.physics.velocity
         )
-        if backwall_rebound and not king_first:
+        if backwall_rebound:
             slice_can_jump = False
 
-        if not king_first and agent.boost_amount != "unlimited" and agent.me.boost <= 0:
+        if agent.boost_amount != "unlimited" and agent.me.boost <= 0:
             if ball_location[2] > 105.0:
                 slice_can_ground = False
                 slice_can_jump = False
@@ -1499,66 +1451,27 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             else:
                 slice_can_double_jump = False
 
-        if king_first:
-            # RedUtils DefaultShotCheck order: Aerial, Ground, Jump, DoubleJump.
-            # Ask the C reachability parser for one routine type at a time so
-            # its internal preference order cannot silently change King's.
-            shot = {"found": 0}
-            shot_order = (
-                (
-                    (False, False, False, slice_can_aerial),
-                    (False, slice_can_jump, False, False),
-                    (False, False, slice_can_double_jump, False)
-                )
-                if king_mode == "save"
-                else (
-                    (False, False, False, slice_can_aerial),
-                    (slice_can_ground, False, False, False),
-                    (False, slice_can_jump, False, False),
-                    (False, False, slice_can_double_jump, False)
-                )
-            )
-            for shot_flags in shot_order:
-                if not any(shot_flags):
-                    continue
-                candidate = virxrlcu.parse_slice_for_shot_with_target(
-                    *shot_flags,
-                    time_remaining,
-                    *game_info,
-                    gravity,
-                    ball_info,
-                    me,
-                    slice_targets
-                )
-                if candidate.get("found") == 1:
-                    shot = candidate
-                    break
-        else:
-            shot = _parse_shot_with_boost_budget(
-                agent,
-                virxrlcu.parse_slice_for_shot_with_target,
-                (
-                    slice_can_ground,
-                    slice_can_jump,
-                    slice_can_double_jump,
-                    slice_can_aerial
-                ),
-                time_remaining,
-                game_info,
-                gravity,
-                ball_info,
-                me,
-                slice_targets
-            )
-
-        if shot.get("found") == 1:
-            shot["targets"] = slice_targets
+        shot = _parse_shot_with_boost_budget(
+            agent,
+            virxrlcu.parse_slice_for_shot_with_target,
+            (
+                slice_can_ground,
+                slice_can_jump,
+                slice_can_double_jump,
+                slice_can_aerial
+            ),
+            time_remaining,
+            game_info,
+            gravity,
+            ball_info,
+            me,
+            targets
+        )
 
         # The threshold applies to the live ball and predicted contact. A
         # later high prediction must not make a grounded ball a fast aerial.
         if (
-            not king_first
-            and shot.get("found") == 1
+            shot.get("found") == 1
             and int(shot.get("shot_type", -1)) == 3
             and bool(shot.get("fast", False))
             and (
@@ -1568,11 +1481,6 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         ):
             shot = {**shot, "found": 0}
 
-        if king_first and shot.get("found") == 1 and int(shot.get("shot_type", -1)) == 3:
-            # King has one AerialShot action; Volt's separate fast-aerial
-            # variant is not part of the King shot-check ordering.
-            shot["fast"] = False
-
         # Use an untargeted fast aerial only for a high ball, and only when
         # this slice did not already produce a reachable normal aerial.
         normal_aerial_available = (
@@ -1581,8 +1489,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             and not bool(shot.get("fast", False))
         )
         if (
-            not king_first
-            and not normal_aerial_available
+            not normal_aerial_available
             and slice_can_aerial
             and (
                 agent.boost_amount == "unlimited"
@@ -1651,8 +1558,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             # whose timing only works if the car reaches the ball without
             # actually executing that dodge.
             if (
-                not king_first
-                and int(shot.get("shot_type", 0)) == 1
+                int(shot.get("shot_type", 0)) == 1
                 and agent.boost_amount != "unlimited"
                 and agent.me.boost < 8
             ):
@@ -1670,7 +1576,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 if time_remaining < required_sequence_time:
                     continue
 
-            if not king_first and not useful_non_aerial_shot(
+            if not useful_non_aerial_shot(
                 agent,
                 ball_location,
                 ball_slice.physics.velocity,
@@ -1678,13 +1584,6 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 intercept_time
             ):
                 continue
-
-            if king_first:
-                best_shot = shot
-                best_intercept_time = intercept_time
-                best_ball_z = ball_location[2]
-                best_ball_location = Vector(*ball_location)
-                break
 
             if save_mode:
                 # In a fast own-half threat, choose the first reachable
@@ -1724,7 +1623,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 best_ball_z = ball_location[2]
                 best_ball_location = Vector(*ball_location)
     # Compare Grid's candidate against Volt's best C-parser candidate.
-    if grid_candidate is not None and not king_first:
+    if grid_candidate is not None:
         grid_time = grid_candidate["time"]
         grid_time_remaining = grid_time - agent.time - (1 / 120)
 
@@ -1825,7 +1724,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             best_targets,
             best_shot["fast"],
         )
-    elif best_shot["shot_type"] == 1 and can_jump:
+    elif best_shot["shot_type"] in (0, 1) and can_jump:
         routine = jump_shot(best_intercept_time, best_targets)
     else:
         shot_routines = [ground_shot, jump_shot, double_jump]
