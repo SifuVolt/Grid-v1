@@ -7164,8 +7164,8 @@ def _king_find_next_surface(start, target):
 def _king_find_target_around_corner(agent, final_target, next_surface):
     car = agent.me
     surface = _king_nearest_surface(car.location)
-    side = 1 if final_target.y >= 0 else -1
-    goal = agent.friend_goal if side(agent.team) == side else agent.foe_goal
+    target_side = 1 if final_target.y >= 0 else -1
+    goal = agent.friend_goal if side(agent.team) == target_side else agent.foe_goal
     distance = car.location.dist(final_target)
     if surface.key == "Ground":
         enter_left = _king_flat_direction(
