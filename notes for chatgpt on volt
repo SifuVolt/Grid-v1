@@ -1291,3 +1291,5 @@ Important validation limits:
 - Corrected the possession scan to classify cars using Volt's separate `friends` and `foes` collections; `car_object` does not expose a `team` property.
 - The wall-drive-to-wall-aerial handoff and defensive-aerial exception are explicitly retained in the King strategy path.
 - These are static source corrections. No Python compile, RLBot launch, RocketSim test or in-game validation has been run.
+
+- Final PathViable/action-lifecycle corrections: boost-pad ETA now uses King's flip-aware backwards-selection flag; the simulated post-pad car retains the original velocity and airborne state while using King's pad-relative Forward/Right/Up and replenished boost. Existing ParkAt is retained, Position is reused when a viable detour remains, and non-interruptible King positioning plus the nested King speedflip are protected from strategy yields.
