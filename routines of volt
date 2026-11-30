@@ -4573,16 +4573,115 @@ class kickoff_boost:
 
 class shot_patience:
     """
-    Grid-inspired shot timing adjustment.
+    Car-aware shot timing adjustment.
 
-    If the selected contact is a poor backboard/goal alignment while the ball
-    is travelling toward the middle, or the ball is high and already falling,
-    move the contact time to the first later prediction slice with a better
-    contact window. Apply once per routine so the target cannot drift forever.
+    Patience may delay a contact only when the later ball position improves
+    the approach/shot geometry, remains reachable with the car's real boost
+    budget and turn-in cost, and is not obviously conceded to an opponent.
     """
 
     def __init__(self):
         self.applied = False
+
+    @staticmethod
+    def _travel_time(car, target, boost_reserve=0.0):
+        """Conservative ground ETA including heading, acceleration and boost."""
+        delta = (target - car.location).flatten()
+        distance = delta.magnitude()
+        if distance <= 1:
+            return 0.0
+
+        direction = delta.normalize()
+        velocity = car.velocity.flatten()
+        speed = velocity.magnitude()
+        forward = car.forward.flatten()
+
+        if forward.magnitude() < 0.001:
+            heading_error = math.pi
+        else:
+            heading_error = math.acos(cap(
+                forward.normalize().dot(direction), -1, 1
+            ))
+
+        # A high-speed car cannot instantly rotate onto a new line.
+        turn_rate = 2.0 if speed > 1400 else 3.2
+        turn_time = heading_error / turn_rate
+        projected_speed = max(0.0, velocity.dot(direction))
+        turn_speed_factor = max(
+            0.45, math.cos(min(math.pi, heading_error) * 0.5)
+        )
+        entry_speed = min(
+            2300.0,
+            max(projected_speed, speed * 0.15)
+        ) * turn_speed_factor
+
+        boost = max(0.0, float(getattr(car, "boost", 0.0)))
+        usable_boost = max(0.0, boost - boost_reserve)
+        boost_time = min(
+            usable_boost / 33.3333333333,
+            max(0.0, (2300.0 - entry_speed) / 991.0)
+        )
+
+        boosted_distance = (
+            entry_speed * boost_time
+            + 0.5 * 991.0 * boost_time * boost_time
+        )
+        if boosted_distance >= distance and boost_time > 0:
+            discriminant = max(
+                0.0,
+                entry_speed * entry_speed + 2.0 * 991.0 * distance
+            )
+            drive_time = (
+                math.sqrt(discriminant) - entry_speed
+            ) / 991.0
+            return turn_time + max(0.0, drive_time) + 0.12
+
+        remaining = max(0.0, distance - boosted_distance)
+        speed_after_boost = min(
+            2300.0, entry_speed + 991.0 * boost_time
+        )
+        # Throttle-only acceleration is deliberately conservative so an
+        # empty-boost car is never treated as if it gained a free speed bonus.
+        base_acceleration = 900.0
+        time_to_cap = max(
+            0.0, (2300.0 - speed_after_boost) / base_acceleration
+        )
+        distance_to_cap = (
+            speed_after_boost * time_to_cap
+            + 0.5 * base_acceleration * time_to_cap * time_to_cap
+        )
+        if remaining <= distance_to_cap:
+            discriminant = max(
+                0.0,
+                speed_after_boost * speed_after_boost
+                + 2.0 * base_acceleration * remaining
+            )
+            drive_time = (
+                math.sqrt(discriminant) - speed_after_boost
+            ) / base_acceleration
+        else:
+            drive_time = (
+                time_to_cap
+                + (remaining - distance_to_cap) / 2300.0
+            )
+
+        return turn_time + boost_time + drive_time + 0.12
+
+    def _approach_eta(self, agent, ball_position, shot_direction, time_left):
+        contact_distance = max(
+            120.0,
+            min(300.0, float(getattr(agent, "best_shot_value", 180.0)))
+        )
+        contact_target = ball_position - shot_direction * contact_distance
+        drive_target = _shot_approach_target(
+            agent, ball_position, contact_target,
+            shot_direction, time_left
+        )
+        # Retain a small boost reserve instead of spending every last unit
+        # just to make a speculative later contact.
+        boost = max(0.0, float(getattr(agent.me, "boost", 0.0)))
+        reserve = min(8.0, boost * 0.5)
+        return self._travel_time(agent.me, drive_target, reserve)
 
     def adjust(self, agent, intercept_time, targets=None):
         if self.applied:
@@ -4594,64 +4693,164 @@ class shot_patience:
             return intercept_time
 
         current_time = max(0.0, intercept_time - agent.time)
-        start = max(0, min(round(current_time * 120) - 1, len(slices) - 1))
+        start = max(
+            0, min(round(current_time * 120) - 1, len(slices) - 1)
+        )
         if start >= len(slices) - 1:
             return intercept_time
 
         current = slices[start]
-        current_pos = current.physics.location
-        current_vel = current.physics.velocity
+        current_pos = Vector(
+            current.physics.location.x,
+            current.physics.location.y,
+            current.physics.location.z
+        )
+        current_vel = Vector(
+            current.physics.velocity.x,
+            current.physics.velocity.y,
+            current.physics.velocity.z
+        )
+        goal = agent.foe_goal.location
+        current_shot_direction = (
+            Vector(goal.x, goal.y, 0) - current_pos.flatten()
+        ).normalize()
+        car_to_ball = (
+            current_pos.flatten() - agent.me.location.flatten()
+        ).normalize()
+        current_alignment = (
+            car_to_ball.dot(current_shot_direction)
+            if current_shot_direction.magnitude() > 0.001 else -1.0
+        )
 
-        goal_y = agent.foe_goal.location.y
         x = current_pos.x
         alignment_wait = (
             abs(x) < 3000
             and abs(x) - 890 + 92.75 * math.sqrt(2)
-                > abs(current_pos.y - goal_y)
+                > abs(current_pos.y - goal.y)
             and current_vel.x * sign(x) < 0
         )
         falling_wait = current_pos.z > 180 and current_vel.z < -80
+        approach_wait = current_alignment < 0.82
 
-        if not alignment_wait and not falling_wait:
+        if not alignment_wait and not falling_wait and not approach_wait:
             return intercept_time
 
-        speed = agent.me.velocity.flatten().magnitude()
-        estimated_speed = max(1000.0, min(2300.0, speed + 650.0))
-        max_index = min(len(slices) - 1, 600)
+        current_eta = self._approach_eta(
+            agent, current_pos, current_shot_direction, current_time
+        )
+        max_wait = 1.5
+        max_future_time = min(
+            5.0, current_time + max_wait
+        )
+        max_index = min(
+            len(slices) - 1,
+            max(start + 1, round(max_future_time * 120) - 1)
+        )
 
+        best_candidate = None
+        best_score = 0.12
         for i in range(start + 1, max_index + 1):
             future = slices[i]
-            pos = future.physics.location
-            vel = future.physics.velocity
+            pos = Vector(
+                future.physics.location.x,
+                future.physics.location.y,
+                future.physics.location.z
+            )
+            vel = Vector(
+                future.physics.velocity.x,
+                future.physics.velocity.y,
+                future.physics.velocity.z
+            )
             future_time = (i + 1) / 120
-            if future_time <= current_time + 0.15:
+            delay = future_time - current_time
+            if delay < 0.15:
                 continue
 
-            # Do not select a later contact the car cannot plausibly reach.
-            distance = agent.me.location.flat_dist(Vector(pos.x, pos.y, pos.z))
-            if distance / estimated_speed > future_time + 0.15:
+            shot_direction = (
+                Vector(goal.x, goal.y, 0) - pos.flatten()
+            ).normalize()
+            if shot_direction.magnitude() < 0.001:
                 continue
+
+            future_car_to_ball = (
+                pos.flatten() - agent.me.location.flatten()
+            ).normalize()
+            future_alignment = future_car_to_ball.dot(shot_direction)
+            alignment_gain = future_alignment - current_alignment
 
             aligned = (
                 alignment_wait
                 and abs(pos.x) - 890 + 92.75 * math.sqrt(2)
-                    <= abs(pos.y - goal_y)
+                    <= abs(pos.y - goal.y)
             )
-            fallen = falling_wait and pos.z <= 180 and vel.z <= 80
+            fallen = (
+                falling_wait and pos.z <= 180 and vel.z <= 80
+            )
+            better_approach = (
+                approach_wait
+                and future_alignment >= max(0.68, current_alignment + 0.12)
+            )
+            if not (aligned or fallen or better_approach):
+                continue
 
-            if aligned or fallen:
-                self.applied = True
-                reason = "goal_alignment" if aligned else "falling_ball"
-                new_time = agent.time + future_time
-                print(
-                    f"[SHOT PATIENCE] reason={reason} "
-                    f"old_T={current_time:.2f} new_T={future_time:.2f} "
-                    f"ball=({pos.x:.0f},{pos.y:.0f},{pos.z:.0f})",
-                    flush=True
+            approach_eta = self._approach_eta(
+                agent, pos, shot_direction, future_time
+            )
+            # Include a reaction/steering margin. If the car cannot get to
+            # the actual approach point, this future slice is not patience;
+            # it is simply a missed contact.
+            if approach_eta + 0.12 > future_time:
+                continue
+
+            # Do not wait for a ball that an opponent can comfortably reach
+            # first. Opponent ETA is intentionally conservative and uses its
+            # observed boost rather than assuming our boost budget.
+            beaten_to_ball = False
+            for foe in getattr(agent, "foes", ()):
+                foe_eta = self._travel_time(
+                    foe, Vector(pos.x, pos.y, 0), 0.0
                 )
-                return new_time
+                if foe_eta + 0.10 < future_time:
+                    beaten_to_ball = True
+                    break
+            if beaten_to_ball:
+                continue
 
-        return intercept_time
+            score = (
+                max(0.0, alignment_gain) * 1.5
+                + (0.16 if aligned else 0.0)
+                + (0.12 if fallen else 0.0)
+                - delay * 0.18
+            )
+            # If the current contact is already reachable, require a
+            # meaningful geometry gain before sacrificing the earlier shot.
+            if current_eta + 0.12 <= current_time:
+                score -= 0.10
+            if score > best_score:
+                best_score = score
+                best_candidate = (
+                    future_time, pos, score,
+                    "approach_angle" if better_approach
+                    else ("goal_alignment" if aligned else "falling_ball"),
+                    approach_eta, future_alignment
+                )
+
+        if best_candidate is None:
+            return intercept_time
+
+        future_time, pos, score, reason, approach_eta, future_alignment = best_candidate
+        self.applied = True
+        new_time = agent.time + future_time
+        print(
+            f"[SHOT PATIENCE] reason={reason} "
+            f"old_T={current_time:.2f} new_T={future_time:.2f} "
+            f"eta={approach_eta:.2f} boost={agent.me.boost:.0f} "
+            f"align={current_alignment:.2f}->{future_alignment:.2f} "
+            f"score={score:.2f} "
+            f"ball=({pos.x:.0f},{pos.y:.0f},{pos.z:.0f})",
+            flush=True
+        )
+        return new_time
 
 
 class WallShot:
