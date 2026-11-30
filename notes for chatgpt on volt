@@ -1355,3 +1355,12 @@ Important validation limits:
 - It rejects candidates the car cannot reach with a reaction margin, and candidates an opponent is estimated to reach first. It scores the remaining candidates for geometry improvement versus the cost of waiting rather than blindly taking the first matching slice.
 - Existing shot vectors, contact geometry, launch checks, jump timing, aerial orientation, boost controller, dodge logic, and shot execution are not modified by this change. Patience still applies at most once per routine.
 - The new ETA is a conservative planning estimate, not a full Rocket League car simulation. It has not been compiled or tested in-game.
+
+
+## 26. Wall-exit wavedash for movement efficiency (2026-11-30)
+
+- Added a wall-exit trigger to the normal `goto` movement routine. It remembers the most recent actual side-wall attachment and detects the first airborne frames after leaving that wall.
+- When the predicted landing plane is the floor, the car is descending, the landing is 0.15–1.20 seconds away, a dodge is still available, horizontal speed exceeds 450, the target is more than 1,500 units away, and momentum is reasonably aligned with the target, `goto` pushes the existing `wave_dash` routine instead of ordinary `recovery`.
+- Reuses the existing jump–release–directional-dodge sequence; it does not add a second wavedash controller. It is disabled for manual/braking movement and for routines with `allow_wall_dash=False`. A 0.75-second per-`goto` cooldown prevents immediate retriggering.
+- Ordinary airborne recovery remains the fallback. Wall-shot planning/execution, jump-shot geometry, aerial control, King strategy selection, and the existing wall-dash routine were not changed.
+- Source commit: routines `400c0cab9cb472c9368b0ccb534c64f48b91a91e`. Static fetch verification confirms the trigger and fallback are present. No Python compile, RLBot runtime, RocketSim, or in-game test has been run.
