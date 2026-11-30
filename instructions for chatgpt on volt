@@ -1827,6 +1827,14 @@ class Bot(VirxERLU):
 
         if not self.is_clear():
             root_name = self.stack[0].__class__.__name__
+            if any(
+                routine.__class__.__name__ in {
+                    "jump_shot", "double_jump", "ground_shot",
+                    "short_shot", "Aerial", "Redirect"
+                }
+                for routine in self.stack
+            ):
+                return
             if root_name in {
                 "jump_shot", "double_jump", "ground_shot", "short_shot",
                 "Aerial", "Redirect", "wall_approach", "emergency_clear",
@@ -1964,7 +1972,8 @@ class Bot(VirxERLU):
                 Vector(3500, 0, 1400)
             )
             shot = tools.find_shot(
-                self, save_target, cap_=6, king_first=True
+                self, save_target, cap_=6,
+                king_first=True, king_mode="save"
             )
             self._king_apply_action(
                 shot, "shot", own_possession=own
