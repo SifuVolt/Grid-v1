@@ -5520,6 +5520,8 @@ class jump_shot:
         self.wall_plan = None
         self.wall_plan_last_update = -1.0
         self.wall_plan_target = None
+        # Keep ordinary jump-shot contact geometry stable between refreshes.
+        self.shot_geometry_last_update = -1.0
         self.wall_dodge_direction = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
@@ -5774,33 +5776,43 @@ class jump_shot:
             self.wall_dodge_direction = wall_plan["dodge_direction"]
             self.needed_jump_time = wall_plan["jump_time"]
         else:
-            goal_shot_direction = (
-                goal_aim - self.ball_location
-            ).flatten().normalize()
-            predicted_shot_direction = (
-                self._contact_aim._party_cannon_shot_direction(
-                    agent, self.ball_location, self.ball_velocity, T
+            # Prediction position/velocity and jump timing are refreshed every
+            # packet above. Keep the more sensitive shot direction/contact
+            # geometry fixed for 0.2s so steering does not chase packet noise.
+            geometry_refresh_due = (
+                self.shot_geometry_last_update < 0
+                or agent.time - self.shot_geometry_last_update >= 0.2
+                or self.wall_shot_active
+            )
+            if geometry_refresh_due:
+                goal_shot_direction = (
+                    goal_aim - self.ball_location
+                ).flatten().normalize()
+                predicted_shot_direction = (
+                    self._contact_aim._party_cannon_shot_direction(
+                        agent, self.ball_location, self.ball_velocity, T
+                    )
+                ).flatten().normalize()
+                if (
+                    goal_shot_direction.magnitude() > 0.001
+                    and predicted_shot_direction.magnitude() > 0.001
+                ):
+                    self.shot_vector = (
+                        goal_shot_direction * 0.65
+                        + predicted_shot_direction * 0.35
+                    ).normalize()
+                else:
+                    self.shot_vector = goal_shot_direction
+                self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
+                    self.ball_location, self.shot_vector
                 )
-            ).flatten().normalize()
-            if (
-                goal_shot_direction.magnitude() > 0.001
-                and predicted_shot_direction.magnitude() > 0.001
-            ):
-                self.shot_vector = (
-                    goal_shot_direction * 0.65
-                    + predicted_shot_direction * 0.35
-                ).normalize()
-            else:
-                self.shot_vector = goal_shot_direction
-            self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
-                self.ball_location, self.shot_vector
-            )
-            self.wall_shot_active = wall_normal is not None
-            self.wall_shot_normal = wall_normal
-            self.wall_dodge_direction = None
-            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
-                agent, self.ball_location, self.shot_vector
-            )
+                self.wall_shot_active = wall_normal is not None
+                self.wall_shot_normal = wall_normal
+                self.wall_dodge_direction = None
+                self.offset_target = self._contact_aim._party_cannon_hitbox_target(
+                    agent, self.ball_location, self.shot_vector
+                )
+                self.shot_geometry_last_update = agent.time
 
         self.contact_approach_target = self.offset_target.copy()
         self.contact_point = self.ball_location - self.shot_vector * 92.75
