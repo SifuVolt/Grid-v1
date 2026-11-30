@@ -1888,7 +1888,13 @@ class Bot(VirxERLU):
             return
 
         if not self.is_clear():
-            root_name = self.stack[0].__class__.__name__
+            root = self.stack[0]
+            root_name = root.__class__.__name__
+            if (
+                root_name in {"king_position", "king_shadow", "king_park_at"}
+                and not getattr(root, "interruptible", True)
+            ):
+                return
             if any(
                 routine.__class__.__name__ in {
                     "jump_shot", "double_jump", "ground_shot",
