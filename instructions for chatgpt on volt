@@ -1791,8 +1791,13 @@ class Bot(VirxERLU):
             root_name = root.__class__.__name__
             if root_name == "king_position" and not getattr(root, "interruptible", True):
                 return
-            if action_kind == "position" and root_name == "king_position":
-                # RedUtils reuses the existing Position/GetBoost action.
+            if (
+                action_kind == "position"
+                and root_name == "king_position"
+                and boost is not None
+            ):
+                # RedUtils reuses the existing Position/GetBoost action when
+                # a viable detour still exists; otherwise it accepts newAction.
                 return
             if action_kind == "shadow" and root_name == "king_shadow":
                 return
