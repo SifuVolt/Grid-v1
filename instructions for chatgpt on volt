@@ -59,6 +59,7 @@ class Bot(VirxERLU):
         self.teamplay_contact_time = 10.0
         self.teamplay_status = "NO_SHOT"
         self.transition_bump_cooldown_until = -999.0
+        self.transition_followup_until = -999.0
         self.kickoff_routine_started = False
         self.last_emergency_clear_time = -999.0
         self.emergency_save_zone_active = False
@@ -232,7 +233,7 @@ class Bot(VirxERLU):
         moved = self.ball.location.dist(self.kickoff_ball_start) > 300
         fast = self.ball.velocity.magnitude() > 350
         return moved or fast
-    def should_prioritize_ball(self, ignore_teammate=False):
+    def should_prioritize_ball(self):
         """
         Mode-specific ball prioritization.
 
@@ -277,7 +278,9 @@ class Bot(VirxERLU):
         ball_in_enemy_half = ball_depth < -500
         ball_near_enemy_goal = ball_depth < -3000
 
-        mode = len(self.friends) + 1
+        living_friends = [friend for friend in self.friends if not getattr(friend, "demolished", False)]
+        foes = [foe for foe in foes if not getattr(foe, "demolished", False)]
+        mode = len(living_friends) + 1
 
         # Genuine defensive emergencies always take priority.
         if self.defensive_emergency():
@@ -322,36 +325,17 @@ class Bot(VirxERLU):
 
         
         teammate_has_ball = False
-        teammate_distance = 99999
-        teammate_angle = 3.14
-
-        if not ignore_teammate:
-
-            if mode == 3:
-                # Grid-style role election already selects one challenger.
-                teammate_has_ball = False
-
-            else:
-                # Preserve the existing 2v2 teammate-awareness behaviour.
-                for friend in self.friends:
-                    friend_distance = friend.location.dist(ball)
-
-                    friend_local = friend.local_location(ball)
-                    friend_angle = abs(
-                        Vector(x=1).angle2D(friend_local)
-                    )
-
-                    if friend_distance < teammate_distance:
-                        teammate_distance = friend_distance
-                        teammate_angle = friend_angle
-
-                    if (
-                        friend_distance + 500 < distance
-                        and friend_angle < 0.85
-                        and friend_local.x > 0
-                    ):
-                        teammate_has_ball = True
-
+        if mode != 3:
+            for friend in living_friends:
+                friend_distance = friend.location.dist(ball)
+                friend_local = friend.local_location(ball)
+                friend_angle = abs(Vector(x=1).angle2D(friend_local))
+                if (
+                    friend_distance + 500 < distance
+                    and friend_angle < 0.85
+                    and friend_local.x > 0
+                ):
+                    teammate_has_ball = True
 
         # --------------------------------------------------
         # 2V2
@@ -377,10 +361,10 @@ class Bot(VirxERLU):
                 return False
 
             # Opponent has a major advantage.
-            if self.foes and not self.in_post_kickoff_contest_window():
+            if foes and not self.in_post_kickoff_contest_window():
                 enemy_distance = min(
                     foe.location.dist(ball)
-                    for foe in self.foes
+                    for foe in foes
                 )
 
                 # Avoid challenging when completely beaten.
@@ -428,10 +412,10 @@ class Bot(VirxERLU):
                 if distance < 1900:
                     return angle < 1.75
 
-                if self.foes and not self.in_post_kickoff_contest_window():
+                if foes and not self.in_post_kickoff_contest_window():
                     enemy_distance = min(
                         foe.location.dist(ball)
-                        for foe in self.foes
+                        for foe in foes
                     )
                     if enemy_distance + 750 < distance:
                         return False
@@ -441,10 +425,10 @@ class Bot(VirxERLU):
             if distance < 1500:
                 return angle < 1.5
 
-            if self.foes and not self.in_post_kickoff_contest_window():
+            if foes and not self.in_post_kickoff_contest_window():
                 enemy_distance = min(
                     foe.location.dist(ball)
-                    for foe in self.foes
+                    for foe in foes
                 )
                 if enemy_distance + 450 < distance:
                     return distance < 650 and angle < 0.7
@@ -645,10 +629,18 @@ class Bot(VirxERLU):
 
         # In the first quarter of our half, favour the earliest
         # reachable touch over a cleaner, later attacking contact.
-        fast_intercept_zone = 0 < ball.y * side <= 1280
+        transition_followup_active = self.is_transition_followup_active()
+        fast_intercept_zone = (
+            transition_followup_active or 0 < ball.y * side <= 1280
+        )
 
         if fast_intercept_zone:
-            shot = routines.fast_intercept_finder().find(self)
+            earliest_time = self.time + (
+                0.03 if transition_followup_active else 0.10
+            )
+            shot = routines.fast_intercept_finder().find(
+                self, earliest_time=earliest_time
+            )
             if shot is not None:
                 shot_type = "ANY_SHOT_FOUND"
 
@@ -742,38 +734,6 @@ class Bot(VirxERLU):
 
         score = max(0.0, min(100.0, score))
         
-        # A genuine goal-directed shot takes priority over a general touch.
-
-        # In 3v3, the designated cover player yields when
-        # second man has a comparable opportunity.
-        if len(self.friends) >= 2 and self.should_hold_cover_role():
-            for friend in self.friends:
-                comms = self.get_teammate_comm(friend.index, max_age=0.5) or {}
-
-                friend_score = comms.get("score", 0.0)
-                friend_type = comms.get("shot_type", "NO_SHOT")
-
-                # Only yield to a teammate who has a real shot/touch.
-                friend_has_opportunity = friend_type in (
-                    "SHOT_FOUND",
-                    "ANY_SHOT_FOUND",
-                    "WALL_PASS"
-                )
-
-                if (
-                    friend_has_opportunity
-                    and friend_score >= score - 8.0
-                ):
-                    print(
-                        f"[TEAMPLAY] Cover player yielding to "
-                        f"teammate {friend.index}: "
-                        f"my_score={score:.1f}, "
-                        f"teammate_score={friend_score:.1f}",
-                        flush=True
-                    )
-
-                    return None, 0.0, 10.0, "NO_SHOT"
-
         # Useful for checking why one teammate wins the comparison.
         print(
             f"[TEAMPLAY] {self.me.index if hasattr(self.me, 'index') else 'ME'} "
@@ -897,7 +857,7 @@ class Bot(VirxERLU):
             self._noob_black_roles_cache = result
             return result
         if len(cars) == 1:
-            result = (cars[0].index, None, None)
+            result = (cars[0].index, cars[0].index, None)
             self._noob_black_roles_time = self.time
             self._noob_black_roles_cache = result
             return result
@@ -1101,14 +1061,22 @@ class Bot(VirxERLU):
                 and abs(location.x) <= 900
                 and forward.y * side > 0
             )
-            closest_score = (
-                location.dist(ball)
-                + 5000.0 * (
+            special_wall_clear = (
+                sidewall_clear or backwall_point is not None
+            )
+            closest_penalty = (
+                facing_own_goal_from_line
+                if special_wall_clear
+                else (
                     facing_badly
                     or falling_without_jump
                     or on_goal_post
                     or facing_own_goal_from_line
                 )
+            )
+            closest_score = (
+                location.dist(ball)
+                + 5000.0 * closest_penalty
             )
 
             if sidewall_clear:
@@ -1210,8 +1178,15 @@ class Bot(VirxERLU):
         self._noob_black_roles_cache = result
         return result
 
+    def is_transition_followup_active(self):
+        return self.time < getattr(
+            self, "transition_followup_until", -999.0
+        )
+
     def get_grid_active_challenger(self):
-        """Noob Black's selected challenger always owns the first challenge."""
+        """Return the elected challenger or this bot during its follow-up window."""
+        if self.is_transition_followup_active():
+            return self.me.index
         attacker, _, _ = self.get_grid_team_roles()
         return attacker
 
@@ -1307,26 +1282,38 @@ class Bot(VirxERLU):
         return goalie == self.me.index and attacker != self.me.index
 
     def should_commit_to_shot(self, my_score, my_contact_time):
-        """Yield only when a teammate has a meaningfully better opportunity."""
-        if not self.friends:
-            return True
-
-        # Don't let normal teamplay logic override an urgent own-goal threat.
+        """Apply Rust Volt's teammate ownership and score/arrival-time yield rules."""
         if self.defensive_emergency():
             return True
+
+        living_friends = [
+            friend for friend in self.friends
+            if not getattr(friend, "demolished", False)
+        ]
+
+        # The elected 3v3 goalie yields to a comparable real teammate opportunity.
+        if len(living_friends) >= 2:
+            attacker, goalie, _ = self.get_grid_team_roles()
+            if goalie == self.me.index and attacker != self.me.index:
+                for friend in living_friends:
+                    message = self.get_teammate_comm(
+                        friend.index, max_age=0.5
+                    )
+                    if message is None:
+                        continue
+                    if (
+                        message["status"] in {
+                            "SHOT_FOUND", "ANY_SHOT_FOUND", "WALL_PASS"
+                        }
+                        and message["score"] >= my_score - 8.0
+                    ):
+                        return False
 
         side = utils.side(self.team)
         ball_is_our_side = self.ball.location.y * side > 640
 
-        # Once role election has handed the defensive player the first-man
-        # challenge on our half, that player must keep its own shot. A teammate's
-        # stale/overlapping shot message must not make it cancel and rotate away.
-        if ball_is_our_side and self.get_grid_active_challenger() == self.me.index:
-            return True
-        
-        for friend in self.friends:
+        for friend in living_friends:
             message = self.get_teammate_comm(friend.index, max_age=0.5)
-
             if message is None:
                 continue
 
@@ -1335,62 +1322,44 @@ class Bot(VirxERLU):
             teammate_time = message["contact_time"]
 
             if status == "WALL_PASS":
-                # The wall attacker owns the first touch; teammates rotate
-                # into the communicated receiving lane.
                 return False
 
-            # A teammate handling a defensive emergency should be allowed
-            # to take responsibility when the ball is in our half.
-            if status == "DEFEND" and ball_is_our_side:
-                # A goalie reporting DEFEND is holding the net, not taking
-                # the challenge. Only yield to the elected challenger.
-                attacker, goalie, transition = self.get_grid_team_roles()
-                if friend.index == attacker:
-                    return False
+            if (
+                status == "DEFEND"
+                and ball_is_our_side
+                and self.get_grid_team_roles()[0] == friend.index
+            ):
+                return False
 
             if status not in {"SHOT_FOUND", "ANY_SHOT_FOUND"}:
                 continue
 
-            # A teammate already executing a shot owns the challenge.
-            # Yield regardless of our own candidate score.
             if message.get("cover_released", False):
                 return False
-            
-            # If our teammate is rotating forward from behind us and has
-            # found a shot, give them priority unless our shot is clearly better.
+
             friend_depth = friend.location.y * side
             my_depth = self.me.location.y * side
-
             teammate_rotating_from_behind = (
-                friend_depth > my_depth + 250
-                and self.ball.location.y * side < 640
+                friend_depth > my_depth + 250.0
+                and self.ball.location.y * side < 640.0
             )
-
             if teammate_rotating_from_behind:
-                my_shot_is_clearly_better = (
+                clearly_better = (
                     my_score >= teammate_score + 12.0
                     and my_contact_time <= teammate_time + 0.35
                 )
-
-                if not my_shot_is_clearly_better:
+                if not clearly_better:
                     return False
-
-                # Our opportunity is clearly better, so keep attacking.
                 continue
 
-            # A clearly better score plus a reasonably similar arrival time.
             teammate_has_better_shot = (
                 teammate_score >= my_score + 8.0
                 and teammate_time <= my_contact_time + 0.80
             )
-
-            # If the teammate can arrive substantially earlier and has
-            # a comparable opportunity, let them take the first challenge.
             teammate_arrives_first = (
                 teammate_time + 0.45 < my_contact_time
                 and teammate_score >= my_score - 8.0
             )
-
             if teammate_has_better_shot or teammate_arrives_first:
                 return False
 
@@ -1448,13 +1417,12 @@ class Bot(VirxERLU):
         self.cover_role_released = active_shot
 
         # Recalculate on the same cadence as your existing shot selection.
-        if self.is_clear() or self.odd_tick == 0:
-            (
-                self.teamplay_shot,
-                self.teamplay_score,
-                self.teamplay_contact_time,
-                self.teamplay_status,
-            ) = self.find_teamplay_opportunity()
+        (
+            self.teamplay_shot,
+            self.teamplay_score,
+            self.teamplay_contact_time,
+            self.teamplay_status,
+        ) = self.find_teamplay_opportunity()
 
         status = self.teamplay_status
         score = self.teamplay_score
@@ -1633,7 +1601,10 @@ class Bot(VirxERLU):
 
         side = utils.side(self.team)
         ball_depth = self.ball.location.y * side
-        fast_intercept_zone = 0 < ball_depth <= 1280
+        transition_followup_active = self.is_transition_followup_active()
+        fast_intercept_zone = (
+            transition_followup_active or 0 < ball_depth <= 1280
+        )
 
         current_name = (
             self.stack[0].__class__.__name__
@@ -1655,7 +1626,12 @@ class Bot(VirxERLU):
         # player. They do not join the attacker's first challenge; they wait
         # for that expected contact, then take the earliest reachable
         # follow-up touch from the ball's updated trajectory.
-        if self.friends and transition is not None and self.me.index == transition:
+        if (
+            self.friends
+            and transition is not None
+            and self.me.index == transition
+            and not transition_followup_active
+        ):
             attacker_message = self.get_teammate_comm(
                 attacker, max_age=0.65
             ) if attacker is not None else None
@@ -2175,206 +2151,76 @@ class Bot(VirxERLU):
             "Redirect"
         }
 
-        if self.is_clear() or self.odd_tick == 0:
-            shot = self.teamplay_shot
+        shot = self.teamplay_shot
 
-            # The cached teamplay candidate may be a later ground shot.
-            # Recheck the live prediction first so a reachable wall touch
-            # can replace it instead of waiting for the ball to fall.
-            wall_allowed = (
-                not self.friends
-                or self.get_grid_active_challenger() == self.me.index
-            )
-            if wall_allowed:
-                wall_drive = tools.find_wall_drive(self)
-                if wall_drive is not None:
-                    shot = wall_drive
-            elif self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5:
-                self._last_wall_drive_gate_debug = self.time
-                print(
-                    f"[WALL DRIVE SKIP] team-role gate | "
-                    f"player={self.me.index} "
-                    f"active_challenger={self.get_grid_active_challenger()} "
-                    f"friends={len(self.friends)}",
-                    flush=True
-                )
-
-            if shot is not None:
-                is_wall_drive = shot.__class__.__name__ == "wall_approach"
-                should_commit = (
-                    is_wall_drive
-                    or self.should_commit_to_shot(
-                        self.teamplay_score,
-                        self.teamplay_contact_time
-                    )
-                )
-
-                if not should_commit:
-                    # Only interrupt an ordinary shot routine.
-                    # Never cancel a flip, aerial, or recovery here.
-                    current_name = (
-                        self.stack[0].__class__.__name__
-                        if not self.is_clear()
-                        else None
-                    )
-
-                    ordinary_shots = {
-                        "double_jump",
-                        "jump_shot",
-                        "elevated_shot",
-                        "ground_shot",
-                        "side_shot",
-                        "Aerial",
-                        "Redirect",
-                        "wall_approach"
-                    }
-
-                    if current_name in ordinary_shots:
-                        self.clear()
-
-                        # Announce once when an active routine is actually
-                        # cancelled; do not resend every packet while yielding.
-                        self.teamplay_shot = None
-                        self.cover_role_released = False
-                        self.last_comms_signature = None
-                        self.last_comms_send_time = -999.0
-                        self.send_teamplay_comm("SHOT_ABANDONED", 0.0, 10.0)
-
-                    # Yield to the teammate's better opportunity.
-                    # Continue to the existing fallback behaviour.
-                else:
-                    if (
-                        not committed_routine_lock
-                        and shot.__class__.__name__ != "wall_approach"
-                        and routines.half_flip_manager.request_for_shot(self, shot)
-                    ):
-                        return
-
-                    
-                    if self.is_clear():
-                        self.push(shot)
-                    else:
-                        current_shot_name = self.stack[0].__class__.__name__
-                        new_shot_name = shot.__class__.__name__
-
-                        if new_shot_name == current_shot_name:
-                            # Keep updating the same routine as predictions change.
-                            self.stack[0].update(shot)
-                        else:
-                            ordinary_shots = {
-                                "ground_shot",
-                                "jump_shot",
-                                "elevated_shot",
-                                "double_jump",
-                                "side_shot",
-                                "Aerial",
-                                "Redirect"
-                            }
-
-                            # Don't cancel an ordinary shot just because a
-                            # different ordinary shot is suggested.
-                            if (
-                                current_shot_name in ordinary_shots
-                                and new_shot_name in ordinary_shots
-                            ):
-                                current_intercept = getattr(
-                                    self.stack[0], "intercept_time", float("inf")
-                                )
-                                # In the fast zone, allow a genuinely earlier
-                                # reachable touch to replace a later planned hit.
-                                if (
-                                    not fast_intercept_zone
-                                    or shot.intercept_time >= current_intercept - 0.05
-                                ):
-                                    return
-
-                            if committed_routine_lock:
-                                return
-                            self.clear()
-                            self.push(shot)
-                    return
-
-
-
-            # TODO we might miss the net, even when using a target - make a pair of targets that are small than the goal so we have a better chance of scoring!
-            # If the ball is on the enemy's side of the field, or slightly on our side
-            
-            ball_depth = (
-                self.ball.location.y * utils.side(self.team)
-            )
-            can_take_first_challenge = (
-                not self.friends
-                or self.get_grid_active_challenger() == self.me.index
-            )
-
-            # Prefer a reachable wall drive over waiting for a later ground shot.
-            wall_drive = (
-                tools.find_wall_drive(self)
-                if can_take_first_challenge
-                else None
-            )
-            if (
-                not can_take_first_challenge
-                and self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5
-            ):
-                self._last_wall_drive_gate_debug = self.time
-                print(
-                    f"[WALL DRIVE SKIP] first-challenge gate | "
-                    f"player={self.me.index} "
-                    f"active_challenger={self.get_grid_active_challenger()} "
-                    f"friends={len(self.friends)}",
-                    flush=True
-                )
-
-            fast_intercept_searched = (
-                fast_intercept_zone and can_take_first_challenge
-            )
-
+        # The cached teamplay candidate may be a later ground shot.
+        # Recheck the live prediction first so a reachable wall touch
+        # can replace it instead of waiting for the ball to fall.
+        wall_allowed = (
+            not self.friends
+            or self.get_grid_active_challenger() == self.me.index
+        )
+        if wall_allowed:
+            wall_drive = tools.find_wall_drive(self)
             if wall_drive is not None:
                 shot = wall_drive
-            elif fast_intercept_searched:
-                shot = routines.fast_intercept_finder().find(self)
+        elif self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5:
+            self._last_wall_drive_gate_debug = self.time
+            print(
+                f"[WALL DRIVE SKIP] team-role gate | "
+                f"player={self.me.index} "
+                f"active_challenger={self.get_grid_active_challenger()} "
+                f"friends={len(self.friends)}",
+                flush=True
+            )
 
-            elif ball_depth < 640 and can_take_first_challenge:
-                shot = tools.find_shot(self, self.foe_goal_shot)
-
-
-
-            # TODO Using an anti-target here could be cool - do to this, pass in a target tuple that's (right_target, left_target) (instead of (left, right)) into tools.find_shot (NOT tools.find_any_shot)
-            # TODO When possible, we might want to take a little bit more time to shot the ball anywhere in the opponent's end - this target should probably be REALLY LONG AND HIGH!
-            # If we're behind the ball and we couldn't find a shot on target
-            if (
-                shot is None
-                and not fast_intercept_searched
-                and (
-                    len(self.friends) < 2
-                    or self.get_grid_active_challenger() == self.me.index
-                    or self.defensive_emergency()
+        if shot is not None:
+            is_wall_drive = shot.__class__.__name__ == "wall_approach"
+            should_commit = (
+                is_wall_drive
+                or self.should_commit_to_shot(
+                    self.teamplay_score,
+                    self.teamplay_contact_time
                 )
-            ):
-                # Find a shot, but without a target - double_jump, jump_shot, and ground_shot are automatically disabled if we're airborne.
-                shot = tools.find_any_shot(self)
+            )
 
-            # Last-resort team option: if neither a goal shot nor a useful
-            # untargeted shot exists, try to send the ball ahead of a teammate.
-            # This is intentionally outside teamplay decision-making and does
-            # not override an existing teamplay shot or the cover-role guard.
-            if (
-                shot is None
-                and self.friends
-                and (
-                    len(self.friends) < 2
-                    or self.get_grid_active_challenger() == self.me.index
-                    or self.defensive_emergency()
+            if not should_commit:
+                # Only interrupt an ordinary shot routine.
+                # Never cancel a flip, aerial, or recovery here.
+                current_name = (
+                    self.stack[0].__class__.__name__
+                    if not self.is_clear()
+                    else None
                 )
-            ):
-                shot = tools.find_pass_shot(self)
 
-            # If we found a shot
-            if shot is not None:
+                ordinary_shots = {
+                    "double_jump",
+                    "jump_shot",
+                    "elevated_shot",
+                    "ground_shot",
+                    "side_shot",
+                    "Aerial",
+                    "Redirect",
+                    "wall_approach"
+                }
 
+                if current_name in ordinary_shots:
+                    self.clear()
+
+                    # Announce once when an active routine is actually
+                    # cancelled; do not resend every packet while yielding.
+                    self.teamplay_shot = None
+                    self.cover_role_released = False
+                    self.last_comms_signature = None
+                    self.last_comms_send_time = -999.0
+                    self.send_teamplay_comm("SHOT_ABANDONED", 0.0, 10.0)
+
+                # Yield to the teammate's better opportunity.
+                # Continue to the existing fallback behaviour.
+            else:
                 if (
                     not committed_routine_lock
+                    and shot.__class__.__name__ != "wall_approach"
                     and routines.half_flip_manager.request_for_shot(self, shot)
                 ):
                     return
@@ -2397,8 +2243,7 @@ class Bot(VirxERLU):
                             "double_jump",
                             "side_shot",
                             "Aerial",
-                            "Redirect",
-                            "wall_approach"
+                            "Redirect"
                         }
 
                         # Don't cancel an ordinary shot just because a
@@ -2406,13 +2251,12 @@ class Bot(VirxERLU):
                         if (
                             current_shot_name in ordinary_shots
                             and new_shot_name in ordinary_shots
-                            and new_shot_name != "wall_approach"
                         ):
                             current_intercept = getattr(
                                 self.stack[0], "intercept_time", float("inf")
                             )
-                            # In the shallow own-half zone, let an earlier
-                            # feasible touch replace a later one.
+                            # In the fast zone, allow a genuinely earlier
+                            # reachable touch to replace a later planned hit.
                             if (
                                 not fast_intercept_zone
                                 or shot.intercept_time >= current_intercept - 0.05
@@ -2426,25 +2270,161 @@ class Bot(VirxERLU):
                 return
 
 
-            # When opponent reachability invalidates every refreshed shot,
-            # don't let a stale jump/dodge routine fire anyway. Clear only
-            # the shot action and fall through into ordinary driving/defence.
-            active_shot_names = {
-                "ground_shot", "jump_shot", "elevated_shot",
-                "double_jump", "Aerial", "Redirect", "side_shot"
-            }
+
+        # TODO we might miss the net, even when using a target - make a pair of targets that are small than the goal so we have a better chance of scoring!
+        # If the ball is on the enemy's side of the field, or slightly on our side
+        
+        ball_depth = (
+            self.ball.location.y * utils.side(self.team)
+        )
+        can_take_first_challenge = (
+            not self.friends
+            or self.get_grid_active_challenger() == self.me.index
+        )
+
+        # Prefer a reachable wall drive over waiting for a later ground shot.
+        wall_drive = (
+            tools.find_wall_drive(self)
+            if can_take_first_challenge
+            else None
+        )
+        if (
+            not can_take_first_challenge
+            and self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5
+        ):
+            self._last_wall_drive_gate_debug = self.time
+            print(
+                f"[WALL DRIVE SKIP] first-challenge gate | "
+                f"player={self.me.index} "
+                f"active_challenger={self.get_grid_active_challenger()} "
+                f"friends={len(self.friends)}",
+                flush=True
+            )
+
+        fast_intercept_searched = (
+            fast_intercept_zone and can_take_first_challenge
+        )
+
+        if wall_drive is not None:
+            shot = wall_drive
+        elif fast_intercept_searched:
+            earliest_time = self.time + (
+                0.03 if transition_followup_active else 0.10
+            )
+            shot = routines.fast_intercept_finder().find(
+                self, earliest_time=earliest_time
+            )
+
+        elif ball_depth < 640 and can_take_first_challenge:
+            shot = tools.find_shot(self, self.foe_goal_shot)
+
+
+
+        # TODO Using an anti-target here could be cool - do to this, pass in a target tuple that's (right_target, left_target) (instead of (left, right)) into tools.find_shot (NOT tools.find_any_shot)
+        # TODO When possible, we might want to take a little bit more time to shot the ball anywhere in the opponent's end - this target should probably be REALLY LONG AND HIGH!
+        # If we're behind the ball and we couldn't find a shot on target
+        if (
+            shot is None
+            and not fast_intercept_searched
+            and (
+                len(self.friends) < 2
+                or self.get_grid_active_challenger() == self.me.index
+                or self.defensive_emergency()
+            )
+        ):
+            # Find a shot, but without a target - double_jump, jump_shot, and ground_shot are automatically disabled if we're airborne.
+            shot = tools.find_any_shot(self)
+
+        # Last-resort team option: if neither a goal shot nor a useful
+        # untargeted shot exists, try to send the ball ahead of a teammate.
+        # This is intentionally outside teamplay decision-making and does
+        # not override an existing teamplay shot or the cover-role guard.
+        if (
+            shot is None
+            and self.friends
+            and (
+                len(self.friends) < 2
+                or self.get_grid_active_challenger() == self.me.index
+                or self.defensive_emergency()
+            )
+        ):
+            shot = tools.find_pass_shot(self)
+
+        # If we found a shot
+        if shot is not None:
+
             if (
-                shot is None
-                and getattr(self, "_opponent_rejected_shot", False)
-                and not self.is_clear()
-                and self.stack[0].__class__.__name__ in active_shot_names
+                not committed_routine_lock
+                and routines.half_flip_manager.request_for_shot(self, shot)
             ):
-                print(
-                    f"[SHOT CANCEL] opponent reaches first; "
-                    f"clearing {self.stack[0].__class__.__name__}",
-                    flush=True
-                )
-                self.clear()
+                return
+
+            
+            if self.is_clear():
+                self.push(shot)
+            else:
+                current_shot_name = self.stack[0].__class__.__name__
+                new_shot_name = shot.__class__.__name__
+
+                if new_shot_name == current_shot_name:
+                    # Keep updating the same routine as predictions change.
+                    self.stack[0].update(shot)
+                else:
+                    ordinary_shots = {
+                        "ground_shot",
+                        "jump_shot",
+                        "elevated_shot",
+                        "double_jump",
+                        "side_shot",
+                        "Aerial",
+                        "Redirect",
+                        "wall_approach"
+                    }
+
+                    # Don't cancel an ordinary shot just because a
+                    # different ordinary shot is suggested.
+                    if (
+                        current_shot_name in ordinary_shots
+                        and new_shot_name in ordinary_shots
+                        and new_shot_name != "wall_approach"
+                    ):
+                        current_intercept = getattr(
+                            self.stack[0], "intercept_time", float("inf")
+                        )
+                        # In the shallow own-half zone, let an earlier
+                        # feasible touch replace a later one.
+                        if (
+                            not fast_intercept_zone
+                            or shot.intercept_time >= current_intercept - 0.05
+                        ):
+                            return
+
+                    if committed_routine_lock:
+                        return
+                    self.clear()
+                    self.push(shot)
+            return
+
+
+        # When opponent reachability invalidates every refreshed shot,
+        # don't let a stale jump/dodge routine fire anyway. Clear only
+        # the shot action and fall through into ordinary driving/defence.
+        active_shot_names = {
+            "ground_shot", "jump_shot", "elevated_shot",
+            "double_jump", "Aerial", "Redirect", "side_shot"
+        }
+        if (
+            shot is None
+            and getattr(self, "_opponent_rejected_shot", False)
+            and not self.is_clear()
+            and self.stack[0].__class__.__name__ in active_shot_names
+        ):
+            print(
+                f"[SHOT CANCEL] opponent reaches first; "
+                f"clearing {self.stack[0].__class__.__name__}",
+                flush=True
+            )
+            self.clear()
 
 
 
