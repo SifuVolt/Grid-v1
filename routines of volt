@@ -5523,8 +5523,6 @@ class jump_shot:
         self.wall_dodge_direction = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
-        self.candidate_ball_location = None
-        self.committed_ball_location = None
 
     def _predict_air_orientation(self, agent, horizon, controls):
         """Integrate Rocket League's measured aerial-control model at 120 Hz."""
@@ -5655,45 +5653,11 @@ class jump_shot:
         return local_shot_direction, hold_s, controls
 
     def update(self, shot):
-        # Match Volt-Rust's committed-intercept refresh: while still driving
-        # to the launch point, accept only a nearby candidate. Once the jump
-        # starts, the intercept is locked and this method becomes a no-op.
-        if self.jumping or self.dodging or self.counter >= 4:
-            return False
-
-        candidate_ball = getattr(shot, "candidate_ball_location", None)
-        if candidate_ball is None:
-            return False
-
-        time_delta = abs(shot.intercept_time - self.intercept_time)
-        if time_delta > 0.28:
-            return False
-
-        reference_ball = (
-            self.committed_ball_location
-            if self.committed_ball_location is not None
-            else self.ball_location
-        )
-        if (
-            reference_ball is not None
-            and (candidate_ball - reference_ball).magnitude() > 450.0
-        ):
-            return False
-
         self.intercept_time = shot.intercept_time
         self.targets = shot.targets
-        self.candidate_ball_location = candidate_ball.copy()
-        # Before the first run, shot_patience may still shift the chosen
-        # timestamp. Establish the King validation baseline from the actual
-        # prediction slice after that one-time adjustment.
-        self.committed_ball_location = (
-            candidate_ball.copy() if self.patience_applied else None
-        )
         self._contact_aim.intercept_time = shot.intercept_time
         self._contact_aim.targets = shot.targets
-        # Do not reset patience_applied: patience is applied once when this
-        # routine first takes ownership, not again on every prediction refresh.
-        return True
+        self.patience_applied = False
     def needs_half_flip(self, agent):
         if self.targets is None:
             return False
@@ -5762,37 +5726,11 @@ class jump_shot:
             slice_n = round(T * 120) - 1
             slice_n = max(0, min(slice_n, len(slices) - 1))
             ball_physics = slices[slice_n].physics
-            predicted_ball_location = Vector(
+            self.ball_location = Vector(
                 ball_physics.location.x,
                 ball_physics.location.y,
                 ball_physics.location.z
             )
-
-            # King/RedUtils validates the committed contact against the
-            # newest prediction every packet (60 uu tolerance). A nearby
-            # Rust-style candidate update replaces the committed point first.
-            if self.committed_ball_location is None:
-                self.committed_ball_location = predicted_ball_location.copy()
-            elif (
-                predicted_ball_location - self.committed_ball_location
-            ).magnitude() > 60.0:
-                drift = (
-                    predicted_ball_location - self.committed_ball_location
-                ).magnitude()
-                print(
-                    f"[JUMP SHOT] committed intercept invalidated "
-                    f"drift={drift:.1f} limit=60.0",
-                    flush=True
-                )
-                agent.pop()
-                agent.shooting = False
-                agent.shot_weight = -1
-                agent.shot_time = -1
-                if agent.me.airborne:
-                    agent.push(recovery())
-                return
-
-            self.ball_location = predicted_ball_location
             self.ball_velocity = Vector(
                 ball_physics.velocity.x,
                 ball_physics.velocity.y,
