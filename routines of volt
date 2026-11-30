@@ -966,46 +966,10 @@ class double_jump:
             self.offset_target.flatten()
         )
 
-        # Driving bearing: signed horizontal angle to the actual (possibly
-        # staged) drive waypoint. Keep this separate from shot geometry.
-        target_bearing = math.atan2(
-            local_target.y, local_target.x
-        )
-        target_distance = final_target.flat_dist(agent.me.location)
-        angle_to_target = (
-            abs(target_bearing) if target_distance > 50 else math.pi
-        )
-
-        # Momentum alignment: positive means the car's current velocity is
-        # helping it travel toward this waypoint. Ignore near-zero velocity.
-        target_direction = (
-            final_target - agent.me.location
-        ).flatten()
-        target_direction_magnitude = target_direction.magnitude()
-        flat_velocity = agent.me.velocity.flatten()
-        flat_speed = flat_velocity.magnitude()
-        velocity_alignment = 0.0
-        if target_direction_magnitude > 50 and flat_speed > 100:
-            velocity_alignment = (
-                flat_velocity.normalize().dot(
-                    target_direction / target_direction_magnitude
-                )
-            )
-
-        # Shot approach alignment is deliberately independent of the staged
-        # drive waypoint: is the car on the correct side of the ball for the
-        # intended shot vector? 1 = behind the ball, -1 = goal-side.
-        car_to_ball = (
-            self.ball_location - agent.me.location
-        ).flatten()
-        car_to_ball_magnitude = car_to_ball.magnitude()
-        shot_approach_alignment = 0.0
-        if car_to_ball_magnitude > 50:
-            shot_approach_alignment = (
-                car_to_ball / car_to_ball_magnitude
-            ).dot(self.shot_vector.flatten().normalize())
-
-        distance_remaining = target_distance - agent.me.hitbox.length / 3
+        angle_to_target = abs(Vector(x=1).angle2D(local_target))
+        distance_remaining = final_target.flat_dist(
+            agent.me.location
+        ) - agent.me.hitbox.length / 3
 
         direction_sign = 1
         local_ball = agent.me.local_location(agent.ball.location)
@@ -1060,7 +1024,6 @@ class double_jump:
                     local_offset.x - agent.me.hitbox.length / 3
                 )
                 and direction_sign * local_offset.x > 0
-                and shot_approach_alignment >= 0.70
             )
 
             close_enough = (
@@ -1106,7 +1069,6 @@ class double_jump:
                 and agent.me.boost < 48
                 and angle_to_target < 0.03
                 and velocity > 600
-                and velocity_alignment > 0.90
                 and time_to_target >= jump_time * 1.15 + 1.75
             ):
                 if agent.gravity.z < -450 and time_to_target < 5:
