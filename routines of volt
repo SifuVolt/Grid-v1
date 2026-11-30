@@ -1115,6 +1115,7 @@ class double_jump:
                 abs(agent.me.location.y) > 4740
                 and abs(agent.me.up.y) > 0.34
                 and agent.me.up.y * agent.me.location.y < 0
+                and (1 if agent.me.location.y >= 0 else -1) != side(agent.team)
             ))
             wall_runtime_reachable = (
                 wall_plan is not None
@@ -5290,12 +5291,20 @@ class WallShot:
         if delta.magnitude() <= 1:
             return 0.0
 
-        car_forward = car.forward - normal * car.forward.dot(normal)
-        if car_forward.magnitude() < 1:
-            car_forward = delta.normalize()
-        else:
-            car_forward = car_forward.normalize()
         car_velocity = car.velocity - normal * car.velocity.dot(normal)
+        if car.airborne:
+            car_forward = (
+                car_velocity.normalize()
+                if car_velocity.magnitude() > 500
+                else delta.normalize()
+            )
+        else:
+            car_forward = car.forward - normal * car.forward.dot(normal)
+            car_forward = (
+                delta.normalize()
+                if car_forward.magnitude() < 1
+                else car_forward.normalize()
+            )
         current_speed = car_velocity.dot(car_forward)
         car_right = car_forward.cross(-normal).normalize()
         if car_right.magnitude() < 0.001:
