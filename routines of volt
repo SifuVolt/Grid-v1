@@ -2865,6 +2865,8 @@ class goto:
         self.wall_dash_active = False
         self.wall_dash_tick = 0
         self.wall_dash_lost_contact_time = -1
+        self.last_side_wall_time = -1
+        self.wall_exit_dash_time = -1
         self.allow_wall_dash = True
         self.speedflip_used = False
     def on_side_wall(self, agent):
@@ -2948,8 +2950,13 @@ class goto:
             )
             return
 
+        # Remember actual side-wall attachment so the first airborne
+        # frames can distinguish a wall exit from an ordinary aerial.
+        wall_attached = self.on_side_wall(agent)
+        if wall_attached:
+            self.last_side_wall_time = agent.time
+
         # Wall dash only when already driving on a side wall.
-        
         # Start wall-dashing only when we're stably on a side wall,
         # moving reasonably quickly, and have a useful route ahead.
         on_side_wall = (
@@ -2999,7 +3006,64 @@ class goto:
             self.rule1_timer = -1
 
         if agent.me.airborne:
-            agent.push(recovery(self.target))
+            car = agent.me
+            wall_exit_age = agent.time - self.last_side_wall_time
+            landing_plane = virxrlcu.find_landing_plane(
+                tuple(car.location), tuple(car.velocity), agent.gravity.z
+            )
+
+            # Estimate time until the car's hitbox reaches the floor. Only
+            # attempt the wall-exit wavedash when the landing is close enough
+            # for the existing wave_dash routine to time its final dodge.
+            gravity_z = agent.gravity.z
+            floor_clearance = max(
+                0.0, car.location.z - car.hitbox.height * 0.5
+            )
+            landing_time = float("inf")
+            discriminant = (
+                car.velocity.z * car.velocity.z
+                - 2 * gravity_z * floor_clearance
+            )
+            if gravity_z < -1 and discriminant >= 0:
+                landing_time = (
+                    -car.velocity.z - math.sqrt(discriminant)
+                ) / gravity_z
+
+            flat_velocity = car.velocity.flatten()
+            flat_target = (final_target - car.location).flatten()
+            target_alignment = 0.0
+            if flat_velocity.magnitude() > 1 and flat_target.magnitude() > 1:
+                target_alignment = flat_velocity.normalize().dot(
+                    flat_target.normalize()
+                )
+
+            can_wall_exit_dash = (
+                not manual
+                and not self.brake
+                and self.allow_wall_dash
+                and 0 <= wall_exit_age <= 0.18
+                and agent.time - self.wall_exit_dash_time > 0.75
+                and landing_plane == 5
+                and 0.15 <= landing_time <= 1.20
+                and not car.doublejumped
+                and car.velocity.z < -80
+                and flat_velocity.magnitude() > 450
+                and distance_remaining > 1500
+                and target_alignment > 0.20
+            )
+
+            if can_wall_exit_dash:
+                self.wall_exit_dash_time = agent.time
+                print(
+                    f"[WALL EXIT DASH] START "
+                    f"landing={landing_time:.2f}s "
+                    f"speed={flat_velocity.magnitude():.0f} "
+                    f"alignment={target_alignment:.2f}",
+                    flush=True
+                )
+                agent.push(wave_dash(local_target))
+            else:
+                agent.push(recovery(self.target))
         elif agent.boost_amount != 'unlimited' and agent.me.boost < 60 and angle_to_target < 0.03 and velocity > 500 and distance_remaining / (velocity + dodge_impulse(agent)) > 1.25:
             agent.push(flip(agent.me.local_location(self.target)))
         elif half_flip_manager.request_for_navigation(
