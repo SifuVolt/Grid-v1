@@ -1724,7 +1724,7 @@ class Bot(VirxERLU):
         proxy.forward = direction
         proxy.right = Vector(direction.y, -direction.x, 0)
         proxy.up = Vector(z=1)
-        proxy.airborne = False
+        proxy.airborne = self.me.airborne
         proxy.boost = max(
             0,
             min(
