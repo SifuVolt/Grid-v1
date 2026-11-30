@@ -696,8 +696,23 @@ class Bot(VirxERLU):
         if not self.friends:
             return True
 
-        # Don't let normal teamplay logic override an urgent own-goal threat.
+        # In an emergency, the closest predicted defensive arrival owns
+        # the first clear. Resolve near-equal estimates by player index so
+        # every bot does not launch at the same ball.
         if self.defensive_emergency():
+            for friend in self.friends:
+                message = self.get_teammate_comm(friend.index, max_age=0.5)
+                if message is None or message["status"] != "DEFEND":
+                    continue
+                teammate_time = message["contact_time"]
+                if (
+                    teammate_time + 0.15 < my_contact_time
+                    or (
+                        abs(teammate_time - my_contact_time) <= 0.15
+                        and friend.index < self.me.index
+                    )
+                ):
+                    return False
             return True
 
         side = utils.side(self.team)
