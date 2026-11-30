@@ -133,6 +133,9 @@ class VirxERLU(Bot):
 
         self.stack = []
         self.time = 0
+        # RedUtils Drive uses packet-to-packet elapsed game time for its
+        # persistent turn/dodge subaction timing.
+        self.delta_time = 0.0
 
         self.ready = False
 
@@ -310,7 +313,9 @@ class VirxERLU(Bot):
         self.me.update(packet)
         self.game.update(self.team, packet)
 
+        previous_time = self.time
         self.time = self.game.time
+        self.delta_time = max(0.0, self.time - previous_time)
         self.gravity = self.game.gravity
 
         # When a new kickoff begins, empty the stack.
