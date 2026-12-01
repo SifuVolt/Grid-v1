@@ -1419,7 +1419,7 @@ Important validation limits:
 
 ## 16. 3D ETA-aware jump-shot contact geometry (2026-12-01)
 
-- The jump-shot contact axis is now 3D: the normalised vector from the predicted ball-centre intercept to the cached goal-centre aim point, blended 65/35 with Party Cannon's predicted post-contact shot direction when both are valid.
+- The jump-shot contact axis is now 3D and follows the user's specified geometry exactly: the normalised vector from the predicted ball-centre intercept to the 3D centre of the opponent goal mouth (goal-post midpoint at z=300). Party Cannon's predicted hitbox target and blended shot direction no longer override this jump-shot axis. The existing wall-specific `WallShot.adjust_jump` correction remains.
 - The standard nose-aligned car-centre standoff is 151 uu: ball radius 91.25 + half car length 59 (118-unit approximate length).
 - Before launch, the routine estimates ground-arrival time from velocity projected toward the arrival point, heading/turn delay, throttle acceleration, available boost acceleration, and the 2300 uu/s speed cap. It separately estimates time to align the car's horizontal forward axis with the shot axis using Volt's turn-curvature model.
 - Ground travel and orientation are treated as concurrent. If orientation fits in the pre-jump window, the target uses the 151 uu nose-aligned standoff. Otherwise it uses the projected half-extent of the approximate 118x84 car footprint: 59*max(0, forward_alignment) + 42*sqrt(1-forward_alignment^2), added to the 91.25 uu ball radius. This yields 133.25 uu when the car is side-on or facing away and 151 uu when nose-aligned.
