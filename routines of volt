@@ -870,11 +870,12 @@ class double_jump:
         direction = (ball_location - agent.me.location).normalize()
         if self.goal_aim_point is None:
             self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
-        shot_vector = (
-            self.goal_aim_point - ball_location
-        ).flatten().normalize()
+        target_point = self._noob_black_target(
+            ball_location, self.goal_aim_point
+        )
+        shot_vector = (target_point - ball_location).normalize()
 
-        offset_target = ball_location - shot_vector * agent.best_shot_value
+        offset_target = ball_location - shot_vector * 134.85
         return agent.me.local_location(offset_target).x < 0
 
     def _finish(self, agent):
@@ -5524,6 +5525,19 @@ class jump_shot:
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
 
+    def _noob_black_target(self, ball_location, goal_aim):
+        """
+        Noob Black's target_func:
+        aim toward the opponent goal line, adding a height offset that grows
+        with the ball's distance from that goal line.
+        """
+        goal_y = goal_aim.y
+        deviation = abs(ball_location.y - goal_y)
+        height_offset = deviation * math.tan(
+            min(deviation / 5120.0, 1.0) * math.pi / 4
+        )
+        return Vector(0, goal_y, height_offset)
+
     def _predict_air_orientation(self, agent, horizon, controls):
         """Integrate Rocket League's measured aerial-control model at 120 Hz."""
         forward = agent.me.forward.normalize()
@@ -5774,32 +5788,26 @@ class jump_shot:
             self.wall_dodge_direction = wall_plan["dodge_direction"]
             self.needed_jump_time = wall_plan["jump_time"]
         else:
-            goal_shot_direction = (
-                goal_aim - self.ball_location
-            ).flatten().normalize()
-            predicted_shot_direction = (
-                self._contact_aim._party_cannon_shot_direction(
-                    agent, self.ball_location, self.ball_velocity, T
-                )
-            ).flatten().normalize()
-            if (
-                goal_shot_direction.magnitude() > 0.001
-                and predicted_shot_direction.magnitude() > 0.001
-            ):
-                self.shot_vector = (
-                    goal_shot_direction * 0.65
-                    + predicted_shot_direction * 0.35
-                ).normalize()
-            else:
-                self.shot_vector = goal_shot_direction
+            # Port Noob Black's target_func and single-jump contact offset.
+            # Its target is a 3D point at the opponent goal line; the height
+            # offset grows with the ball's distance from that line.
+            noob_black_target = self._noob_black_target(
+                self.ball_location, goal_aim
+            )
+            self.shot_vector = (
+                noob_black_target - self.ball_location
+            ).normalize()
             self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
                 self.ball_location, self.shot_vector
             )
             self.wall_shot_active = wall_normal is not None
             self.wall_shot_normal = wall_normal
             self.wall_dodge_direction = None
-            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
-                agent, self.ball_location, self.shot_vector
+            # Noob Black's ordinary single-jump contact point is 134.85 uu
+            # behind the ball along the target direction. Keep the existing
+            # wall correction/plan separate from this ground-shot approach.
+            self.offset_target = (
+                self.ball_location - self.shot_vector * 134.85
             )
 
         self.contact_approach_target = self.offset_target.copy()
