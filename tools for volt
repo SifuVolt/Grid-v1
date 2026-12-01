@@ -9,7 +9,7 @@ def wall_surface_for_ball(loc, max_gap=650.0, team=None):
     Return (axis, side, gap) for a ball close to a vertical arena wall.
     The ceiling and the goal interiors are deliberately not wall surfaces.
     """
-    radius = 92.75
+    radius = 91.25
     # Side walls and the opponent's back wall are driveable. Our own
     # back wall is deliberately excluded so defensive positioning never
     # turns into a wall-drive attack.
@@ -369,7 +369,7 @@ def find_wall_drive(agent, cap_=5.0):
         offset = (shot_target - ball_pos).normalize()
         if offset.magnitude() < 0.001:
             return False
-        contact = ball_pos - offset * 92.75
+        contact = ball_pos - offset * 91.25
         predicted_car = (
             car_location
             + car_velocity * time_value
@@ -717,7 +717,7 @@ def select_ball_contact(agent, ball_location, targets):
 
     label, normal = best
 
-    ball_radius = 92.75
+    ball_radius = 91.25
     approach_distance = max(120, agent.best_shot_value)
 
     return {
@@ -1117,7 +1117,7 @@ def _shot_post_launch_boost_reserve(agent, ball_location, time_remaining, shot_t
     available = max(0.0, float(agent.me.boost))
     ball = Vector(*ball_location)
     flat_distance = agent.me.location.flat_dist(ball)
-    height = max(0.0, ball.z - 92.75 - agent.me.location.z)
+    height = max(0.0, ball.z - 91.25 - agent.me.location.z)
 
     if shot_type in (1, 2):
         # The jump routine starts its launch close to contact. Estimate the
