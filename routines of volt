@@ -5823,12 +5823,23 @@ class jump_shot:
             if not self.wall_shot_active:
                 final_target = cap_in_field(agent, final_target)
 
-            # Drive directly toward the hitbox-aware contact target.
-            # The temporary flank/drive-out stage is intentionally disabled.
+            # Use Volt's calculated drive-out / steep-entry approach for
+            # ordinary ground jump shots. The helper uses this shot's
+            # hitbox-aware contact target and predicted shot direction.
+            # It only changes the steering destination: all speed, velocity,
+            # reachability, and jump-launch calculations remain tied to the
+            # original contact target below.
             drive_target = final_target
-
             if not self.wall_shot_active:
+                drive_target = _shot_approach_target(
+                    agent,
+                    self.ball_location,
+                    final_target,
+                    self.shot_vector,
+                    T
+                )
                 drive_target = cap_in_field(agent, drive_target)
+
             local_final_target = agent.me.local_location(drive_target)
             angle_to_target = abs(
                 math.atan2(local_final_target.y, local_final_target.x)
@@ -5845,7 +5856,9 @@ class jump_shot:
                 drive_distance_remaining = agent.me.location.flat_dist(drive_target)
             else:
                 distance_remaining = agent.me.location.flat_dist(final_target)
-                drive_distance_remaining = agent.me.location.flat_dist(drive_target)
+                # Keep the existing speed estimate based on the direct
+                # contact target, not the temporary staging point.
+                drive_distance_remaining = agent.me.location.flat_dist(final_target)
             distance_remaining -= agent.me.hitbox.length / 3
             speed_distance_remaining = max(
                 distance_remaining, drive_distance_remaining
