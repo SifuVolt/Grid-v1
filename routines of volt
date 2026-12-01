@@ -2,7 +2,7 @@ import virxrlcu
 from util.agent import VirxERLU
 from util.utils import (Vector, almost_equals, cap, cap_in_field, defaultDrive,
                         defaultPD, defaultThrottle, lerp, math,
-                        peek_generator, side, sign, dodge_impulse)
+                        peek_generator, side, sign, dodge_impulse, curvature)
 import random
 from util.grid_double_jump import new_jump_time, new_max_jump_height
 
@@ -5523,6 +5523,10 @@ class jump_shot:
         self.wall_dodge_direction = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
+        self.contact_half_extent = 59.0
+        self.contact_standoff = 151.0
+        self.ground_arrival_eta = 0.0
+        self.orientation_eta = 0.0
 
     def _predict_air_orientation(self, agent, horizon, controls):
         """Integrate Rocket League's measured aerial-control model at 120 Hz."""
@@ -5652,6 +5656,67 @@ class jump_shot:
         )
         return local_shot_direction, hold_s, controls
 
+
+    def _update_contact_geometry(self, agent, time_remaining):
+        """Build the car-centre target from the 3D ball-to-goal axis."""
+        axis = self.shot_vector.normalize()
+        if axis.magnitude() < 0.001:
+            return
+
+        forward_flat = agent.me.forward.flatten().normalize()
+        axis_flat = axis.flatten().normalize()
+        if forward_flat.magnitude() < 0.001 or axis_flat.magnitude() < 0.001:
+            forward_dot = 1.0
+            heading_error = 0.0
+        else:
+            forward_dot = cap(forward_flat.dot(axis_flat), -1.0, 1.0)
+            heading_error = math.acos(forward_dot)
+
+        speed = min(2300.0, agent.me.velocity.flatten().magnitude())
+        turn_rate = max(1.5, min(4.0, speed * curvature(speed)))
+        self.orientation_eta = heading_error / turn_rate
+
+        # Estimate arrival using velocity toward target, turn delay,
+        # throttle acceleration, and available boost acceleration.
+        target = self.ball_location - axis * 151.0
+        to_target = (target - agent.me.location).flatten()
+        distance = to_target.magnitude()
+        target_direction = to_target.normalize() if distance > 1 else Vector()
+        forward_speed = max(0.0, agent.me.velocity.flatten().dot(target_direction))
+        if target_direction.magnitude() > 0.001 and forward_flat.magnitude() > 0.001:
+            approach_angle = math.acos(cap(forward_flat.dot(target_direction), -1.0, 1.0))
+        else:
+            approach_angle = 0.0
+
+        approach_turn_rate = max(1.5, min(4.0, speed * curvature(speed)))
+        turn_time = approach_angle / approach_turn_rate
+        distance = max(0.0, distance - forward_speed * turn_time)
+
+        acceleration = 900.0
+        if agent.me.boost > 0:
+            acceleration += min(800.0, float(agent.boost_accel) * 0.5)
+        time_to_cap = max(0.0, (2300.0 - forward_speed) / acceleration)
+        accel_distance = forward_speed * time_to_cap + 0.5 * acceleration * time_to_cap * time_to_cap
+        if distance <= accel_distance:
+            drive_time = (math.sqrt(forward_speed * forward_speed + 2 * acceleration * distance) - forward_speed) / acceleration
+        else:
+            drive_time = time_to_cap + (distance - accel_distance) / 2300.0
+        self.ground_arrival_eta = turn_time + drive_time
+
+        # Ground travel and orientation happen concurrently. Keep 151 uu
+        # when alignment fits; otherwise project the car's 118x84 footprint.
+        pre_jump_window = max(0.0, time_remaining - max(0.0, self.needed_jump_time) * 1.15)
+        if self.orientation_eta <= pre_jump_window:
+            self.contact_half_extent = 59.0
+        else:
+            alignment = abs(forward_dot)
+            self.contact_half_extent = 59.0 * alignment + 42.0 * math.sqrt(max(0.0, 1.0 - alignment * alignment))
+
+        self.contact_standoff = 91.25 + self.contact_half_extent
+        self.offset_target = self.ball_location - axis * self.contact_standoff
+        self.contact_approach_target = self.offset_target.copy()
+        self.contact_point = self.ball_location - axis * 91.25
+
     def update(self, shot):
         self.intercept_time = shot.intercept_time
         self.targets = shot.targets
@@ -5776,12 +5841,12 @@ class jump_shot:
         else:
             goal_shot_direction = (
                 goal_aim - self.ball_location
-            ).flatten().normalize()
+            ).normalize()
             predicted_shot_direction = (
                 self._contact_aim._party_cannon_shot_direction(
                     agent, self.ball_location, self.ball_velocity, T
                 )
-            ).flatten().normalize()
+            ).normalize()
             if (
                 goal_shot_direction.magnitude() > 0.001
                 and predicted_shot_direction.magnitude() > 0.001
@@ -5798,19 +5863,12 @@ class jump_shot:
             self.wall_shot_active = wall_normal is not None
             self.wall_shot_normal = wall_normal
             self.wall_dodge_direction = None
-            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
-                agent, self.ball_location, self.shot_vector
-            )
-
-        self.contact_approach_target = self.offset_target.copy()
-        self.contact_point = self.ball_location - self.shot_vector * 92.75
+            self._update_contact_geometry(agent, T)
 
         local_ball = agent.me.local_location(self.ball_location).flatten()
         local_target = agent.me.local_location(self.offset_target).flatten()
         contact_distance = agent.me.location.dist(self.offset_target)
-        contact_limit = (
-            92.75 + float(agent.me.hitbox.length)
-        ) * 1.02
+        contact_limit = self.contact_standoff * 1.02
 
         # ------------------------- GROUND APPROACH -------------------------
         if not self.jumping:
@@ -5944,10 +6002,13 @@ class jump_shot:
                 )
                 and local_offset_target.x > 0
             )
-            normal_ready = (
-                (close_enough or aligned)
-                and T <= self.needed_jump_time * 1.08
+            # Launch when the remaining time no longer covers ground arrival,
+            # orientation and the jump flight. CLib reachability is the final gate.
+            launch_due = (
+                T <= max(self.ground_arrival_eta, self.orientation_eta)
+                + self.needed_jump_time * 1.15
             )
+            normal_ready = launch_due
 
             if normal_ready and runtime_reachable:
                 self.quick_shot = T <= 0.45
