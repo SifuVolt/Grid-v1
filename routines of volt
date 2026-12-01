@@ -2,7 +2,7 @@ import virxrlcu
 from util.agent import VirxERLU
 from util.utils import (Vector, almost_equals, cap, cap_in_field, defaultDrive,
                         defaultPD, defaultThrottle, lerp, math,
-                        peek_generator, side, sign, dodge_impulse, curvature)
+                        peek_generator, side, sign, dodge_impulse)
 import random
 from util.grid_double_jump import new_jump_time, new_max_jump_height
 
@@ -67,20 +67,6 @@ def _relative_goal_aim_point(agent, targets=None):
         goal_center.z -= 90
 
     return goal_center
-
-def _jump_shot_goal_center(agent, targets=None):
-    """Return the 3D centre of the opponent goal mouth for jump-shot aim."""
-    if targets is not None and len(targets) >= 2:
-        left = targets[0] if isinstance(targets[0], Vector) else Vector(*targets[0])
-        right = targets[1] if isinstance(targets[1], Vector) else Vector(*targets[1])
-    else:
-        left, right = agent.foe_goal_shot
-        left = left if isinstance(left, Vector) else Vector(*left)
-        right = right if isinstance(right, Vector) else Vector(*right)
-    centre = (left + right) * 0.5
-    centre.z = 300.0
-    return centre
-
 
 def _contact_approach_from_label(ball_location, shot_vector, label, distance):
     """Rebuild a selected contact approach around the latest ball prediction."""
@@ -5537,9 +5523,6 @@ class jump_shot:
         self.wall_dodge_direction = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
-        self.contact_half_extent = 59.0
-        self.contact_standoff = 151.0
-        self.orientation_eta = 0.0
 
     def _predict_air_orientation(self, agent, horizon, controls):
         """Integrate Rocket League's measured aerial-control model at 120 Hz."""
@@ -5669,41 +5652,6 @@ class jump_shot:
         )
         return local_shot_direction, hold_s, controls
 
-
-    def _update_contact_geometry(self, agent, time_remaining):
-        """Build the car-centre target from the 3D ball-to-goal axis."""
-        axis = self.shot_vector.normalize()
-        if axis.magnitude() < 0.001:
-            return
-
-        forward_flat = agent.me.forward.flatten().normalize()
-        axis_flat = axis.flatten().normalize()
-        if forward_flat.magnitude() < 0.001 or axis_flat.magnitude() < 0.001:
-            forward_dot = 1.0
-            heading_error = 0.0
-        else:
-            forward_dot = cap(forward_flat.dot(axis_flat), -1.0, 1.0)
-            heading_error = math.acos(forward_dot)
-
-        speed = min(2300.0, agent.me.velocity.flatten().magnitude())
-        turn_rate = max(1.5, min(4.0, speed * curvature(speed)))
-        self.orientation_eta = heading_error / turn_rate
-
-        # Ground travel and orientation happen concurrently. Keep 151 uu
-        # when alignment fits; otherwise project the car's 118x84 footprint.
-        pre_jump_window = max(0.0, time_remaining - max(0.0, self.needed_jump_time) * 1.15)
-        can_orient = self.orientation_eta <= pre_jump_window
-        if can_orient:
-            self.contact_half_extent = 59.0
-            self.contact_standoff = 151.0
-        else:
-            alignment = max(0.0, forward_dot)
-            self.contact_half_extent = 59.0 * alignment + 42.0 * math.sqrt(max(0.0, 1.0 - alignment * alignment))
-            self.contact_standoff = 91.25 + self.contact_half_extent
-        self.offset_target = self.ball_location - axis * self.contact_standoff
-        self.contact_approach_target = self.offset_target.copy()
-        self.contact_point = self.ball_location - axis * 91.25
-
     def update(self, shot):
         self.intercept_time = shot.intercept_time
         self.targets = shot.targets
@@ -5729,7 +5677,7 @@ class jump_shot:
         direction = (ball_location - agent.me.location).normalize()
 
         if self.goal_aim_point is None:
-            self.goal_aim_point = _jump_shot_goal_center(agent, self.targets)
+            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
         shot_vector = (
             self.goal_aim_point - ball_location
         ).flatten().normalize()
@@ -5758,7 +5706,7 @@ class jump_shot:
 
         # Cache the goal aim point from the live ball on the first frame.
         if self.goal_aim_point is None:
-            self.goal_aim_point = _jump_shot_goal_center(agent, self.targets)
+            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
         goal_aim = self.goal_aim_point
 
         # Refresh the selected prediction slice until the jump begins. Once
@@ -5826,23 +5774,43 @@ class jump_shot:
             self.wall_dodge_direction = wall_plan["dodge_direction"]
             self.needed_jump_time = wall_plan["jump_time"]
         else:
-            # Direct 3D ball-intercept to opponent-goal-centre shot axis.
-            self.shot_vector = (
+            goal_shot_direction = (
                 goal_aim - self.ball_location
-            ).normalize()
+            ).flatten().normalize()
+            predicted_shot_direction = (
+                self._contact_aim._party_cannon_shot_direction(
+                    agent, self.ball_location, self.ball_velocity, T
+                )
+            ).flatten().normalize()
+            if (
+                goal_shot_direction.magnitude() > 0.001
+                and predicted_shot_direction.magnitude() > 0.001
+            ):
+                self.shot_vector = (
+                    goal_shot_direction * 0.65
+                    + predicted_shot_direction * 0.35
+                ).normalize()
+            else:
+                self.shot_vector = goal_shot_direction
             self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
                 self.ball_location, self.shot_vector
             )
             self.wall_shot_active = wall_normal is not None
             self.wall_shot_normal = wall_normal
             self.wall_dodge_direction = None
-            if not self.jumping:
-                self._update_contact_geometry(agent, T)
+            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
+                agent, self.ball_location, self.shot_vector
+            )
+
+        self.contact_approach_target = self.offset_target.copy()
+        self.contact_point = self.ball_location - self.shot_vector * 92.75
 
         local_ball = agent.me.local_location(self.ball_location).flatten()
         local_target = agent.me.local_location(self.offset_target).flatten()
         contact_distance = agent.me.location.dist(self.offset_target)
-        contact_limit = self.contact_standoff * 1.02
+        contact_limit = (
+            92.75 + float(agent.me.hitbox.length)
+        ) * 1.02
 
         # ------------------------- GROUND APPROACH -------------------------
         if not self.jumping:
@@ -5939,82 +5907,46 @@ class jump_shot:
 
             # Keep the existing VirxERLU CLib jump-shot viability check as
             # the Python-side equivalent of Rust's runtime reachability gate.
-            # Party Cannon's ArriveAction.Eta() is backed by RedUtils
-            # Drive.GetEta(): turn-arc distance, speed loss through the turn,
-            # current velocity, boost budget and optional dodge speed.
-            # The existing King wall ETA is the same Drive model unfolded
-            # onto a surface; use the floor normal for ordinary ground shots.
-            approach_eta = (
-                WallShot.king_wall_reachability_eta(
+            wall_runtime_reachable = (
+                wall_plan is not None
+                and WallShot.king_wall_reachability_eta(
                     agent,
                     agent.me.location,
                     self.offset_target,
                     self.wall_shot_normal,
                     allow_dodges=True
-                )
-                if wall_plan is not None
-                else WallShot.king_wall_reachability_eta(
-                    agent,
-                    agent.me.location,
-                    final_target,
-                    Vector(z=1),
-                    allow_dodges=True
-                )
-            )
-            eta_deadline = max(T * 1.05, T + 0.025)
-            wall_runtime_reachable = (
-                wall_plan is not None
-                and approach_eta <= eta_deadline
-            )
-            ground_runtime_reachable = (
-                wall_plan is None
-                and approach_eta <= eta_deadline
+                ) < T
             )
             runtime_reachable = (
                 wall_runtime_reachable
                 or (
-                    ground_runtime_reachable
+                    wall_plan is None
                     and virxrlcu.jump_shot_is_viable(
-                        T,
-                        agent.boost_accel,
-                        tuple(agent.gravity),
-                        agent.me.get_raw(agent),
-                        self.offset_target.z,
-                        tuple((final_target - agent.me.location).normalize()),
-                        distance_remaining
+                    T,
+                    agent.boost_accel,
+                    tuple(agent.gravity),
+                    agent.me.get_raw(agent),
+                    self.offset_target.z,
+                    tuple((final_target - agent.me.location).normalize()),
+                    distance_remaining
                     )
                 )
             )
 
-            # Party Cannon / RedUtils separates drive reachability from
-            # jump timing. Drive.GetEta-style reachability is checked below;
-            # this predicts the car's position if it starts jumping now.
-            surface_normal = (
-                self.wall_shot_normal.normalize()
-                if wall_plan is not None and self.wall_shot_normal is not None
-                else Vector(z=1)
+            close_enough = (
+                abs(velocity) < 100
+                and distance_remaining < agent.me.hitbox.length * 0.5
             )
-            jump_tau = min(max(T, 0.0), jump_max_duration)
-            jump_displacement = agent.me.up * (
-                jump_speed * max(T, 0.0)
-                + jump_acc * jump_tau * (max(T, 0.0) - 0.5 * jump_tau)
+            aligned = (
+                abs(local_offset_target.y) < 92
+                and local_vf.x >= (
+                    local_offset_target.x - agent.me.hitbox.length / 3
+                )
+                and local_offset_target.x > 0
             )
-            predicted_after_jump = (
-                agent.me.location
-                + agent.me.velocity * T
-                + agent.gravity * (0.5 * T * T)
-                + jump_displacement
-                - agent.gravity * (0.5 * T * T)
-            )
-            jump_position_delta = predicted_after_jump - self.offset_target
-            jump_position_delta -= surface_normal * jump_position_delta.dot(surface_normal)
-            jump_position_error = jump_position_delta.magnitude()
-            jump_position_limit = 50.0 - surface_normal.dot(Vector(z=1)) * 20.0
-            vertical_speed = abs(agent.me.velocity.dot(agent.me.up))
             normal_ready = (
-                T < self.needed_jump_time
-                and vertical_speed < 200.0
-                and jump_position_error < jump_position_limit
+                (close_enough or aligned)
+                and T <= self.needed_jump_time * 1.08
             )
 
             if normal_ready and runtime_reachable:
@@ -6025,13 +5957,7 @@ class jump_shot:
                     f"[RUST JUMP SHOT] launch quick={self.quick_shot} "
                     f"T={T:.3f} jump={self.needed_jump_time:.3f} "
                     f"distance={distance_remaining:.1f} "
-                    f"speed={velocity:.1f} "
-                    f"jump_error={jump_position_error:.1f}/"
-                    f"{jump_position_limit:.1f} "
-                    f"vertical_speed={vertical_speed:.1f} "
-                    f"approach_eta={approach_eta:.2f} "
-                    f"orient_eta={self.orientation_eta:.2f} "
-                    f"standoff={self.contact_standoff:.1f}",
+                    f"speed={velocity:.1f} aligned={aligned}",
                     flush=True
                 )
                 return
@@ -6039,13 +5965,12 @@ class jump_shot:
                 print(
                     f"[RUST JUMP SHOT] launch blocked T={T:.3f} "
                     f"distance={distance_remaining:.1f} "
-                    f"speed={velocity:.1f} eta={approach_eta:.2f} "
-                    f"boost={agent.me.boost:.0f}",
+                    f"speed={velocity:.1f} boost={agent.me.boost:.0f}",
                     flush=True
                 )
 
             if (
-                T < self.needed_jump_time - 0.05
+                T <= self.needed_jump_time
                 or (
                     t_j > 0
                     and distance_remaining > 50
@@ -6351,7 +6276,7 @@ class ground_shot:
         direction = (ball_location - agent.me.location).normalize()
 
         if self.goal_aim_point is None:
-            self.goal_aim_point = _jump_shot_goal_center(agent, self.targets)
+            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
         shot_vector = (
             self.goal_aim_point - ball_location
         ).flatten().normalize()
@@ -6394,7 +6319,7 @@ class ground_shot:
 
         direction = (self.ball_location - agent.me.location).normalize()
         if self.goal_aim_point is None:
-            self.goal_aim_point = _jump_shot_goal_center(agent, self.targets)
+            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
         self.shot_vector = (
             self.goal_aim_point - self.ball_location
         ).flatten().normalize()
