@@ -5523,52 +5523,6 @@ class jump_shot:
         self.wall_dodge_direction = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
-        self.contact_half_extent = 59.0
-        self.contact_standoff = 151.0
-        self.orientation_eta = 0.0
-
-    def _update_contact_geometry(self, agent, time_remaining):
-        """Calculate the dynamic car-centre contact target on the 3D shot axis."""
-        axis = self.shot_vector.normalize()
-        if axis.magnitude() < 0.001:
-            return
-
-        forward_flat = agent.me.forward.flatten().normalize()
-        axis_flat = axis.flatten().normalize()
-        if forward_flat.magnitude() < 0.001 or axis_flat.magnitude() < 0.001:
-            forward_dot = 1.0
-            heading_error = 0.0
-        else:
-            forward_dot = cap(forward_flat.dot(axis_flat), -1.0, 1.0)
-            heading_error = math.acos(forward_dot)
-
-        speed = min(2300.0, agent.me.velocity.flatten().magnitude())
-        turn_radius = self._contact_aim._party_cannon_turn_radius(speed)
-        turn_rate = max(1.5, min(4.0, speed / max(turn_radius, 1.0)))
-        self.orientation_eta = heading_error / turn_rate
-
-        # Orientation and the existing ground approach run concurrently.
-        # This estimate selects the contact standoff only; it does not decide
-        # when the jump launches.
-        pre_jump_window = max(
-            0.0,
-            time_remaining - max(0.0, self.needed_jump_time) * 1.15
-        )
-        can_orient = self.orientation_eta <= pre_jump_window
-        if can_orient:
-            self.contact_half_extent = 59.0
-            self.contact_standoff = 151.0
-        else:
-            alignment = cap(forward_dot, 0.0, 1.0)
-            self.contact_half_extent = (
-                59.0 * alignment
-                + 42.0 * math.sqrt(max(0.0, 1.0 - alignment * alignment))
-            )
-            self.contact_standoff = 91.25 + self.contact_half_extent
-
-        self.offset_target = self.ball_location - axis * self.contact_standoff
-        self.contact_approach_target = self.offset_target.copy()
-        self.contact_point = self.ball_location - axis * 91.25
 
     def _predict_air_orientation(self, agent, horizon, controls):
         """Integrate Rocket League's measured aerial-control model at 120 Hz."""
@@ -5820,70 +5774,46 @@ class jump_shot:
             self.wall_dodge_direction = wall_plan["dodge_direction"]
             self.needed_jump_time = wall_plan["jump_time"]
         else:
-            # Use the direct 3D axis from the predicted ball centre to
-            # the opponent goal-mouth centre (z=300). Do not blend in
-            # Party Cannon's velocity-predicted shot direction.
-            if self.targets is not None and len(self.targets) >= 2:
-                post_a = (
-                    self.targets[0] if isinstance(self.targets[0], Vector)
-                    else Vector(*self.targets[0])
+            goal_shot_direction = (
+                goal_aim - self.ball_location
+            ).flatten().normalize()
+            predicted_shot_direction = (
+                self._contact_aim._party_cannon_shot_direction(
+                    agent, self.ball_location, self.ball_velocity, T
                 )
-                post_b = (
-                    self.targets[1] if isinstance(self.targets[1], Vector)
-                    else Vector(*self.targets[1])
-                )
+            ).flatten().normalize()
+            if (
+                goal_shot_direction.magnitude() > 0.001
+                and predicted_shot_direction.magnitude() > 0.001
+            ):
+                self.shot_vector = (
+                    goal_shot_direction * 0.65
+                    + predicted_shot_direction * 0.35
+                ).normalize()
             else:
-                post_a, post_b = agent.foe_goal_shot
-                post_a = (
-                    post_a if isinstance(post_a, Vector) else Vector(*post_a)
-                )
-                post_b = (
-                    post_b if isinstance(post_b, Vector) else Vector(*post_b)
-                )
-            goal_centre = (post_a + post_b) * 0.5
-            goal_centre.z = 300.0
-            self.shot_vector = (
-                goal_centre - self.ball_location
-            ).normalize()
+                self.shot_vector = goal_shot_direction
             self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
                 self.ball_location, self.shot_vector
             )
             self.wall_shot_active = wall_normal is not None
             self.wall_shot_normal = wall_normal
             self.wall_dodge_direction = None
-            if self.wall_shot_active:
-                # Wall plans retain their surface-specific contact geometry.
-                self.offset_target = self._contact_aim._party_cannon_hitbox_target(
-                    agent, self.ball_location, self.shot_vector
-                )
-            else:
-                self._update_contact_geometry(agent, T)
+            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
+                agent, self.ball_location, self.shot_vector
+            )
 
         self.contact_approach_target = self.offset_target.copy()
-        if self.wall_shot_active:
-            self.contact_point = self.ball_location - self.shot_vector * 92.75
-        else:
-            # _update_contact_geometry already set the dynamic contact point.
-            self.contact_point = self.ball_location - self.shot_vector * 91.25
+        self.contact_point = self.ball_location - self.shot_vector * 92.75
 
         local_ball = agent.me.local_location(self.ball_location).flatten()
         local_target = agent.me.local_location(self.offset_target).flatten()
         contact_distance = agent.me.location.dist(self.offset_target)
         contact_limit = (
-            self.contact_standoff * 1.02
-            if not self.wall_shot_active
-            else (92.75 + float(agent.me.hitbox.length)) * 1.02
-        )
+            92.75 + float(agent.me.hitbox.length)
+        ) * 1.02
 
         # ------------------------- GROUND APPROACH -------------------------
         if not self.jumping:
-            if not self.wall_shot_active:
-                self._update_contact_geometry(agent, T)
-                self.contact_approach_target = self.offset_target.copy()
-                self.contact_point = self.ball_location - self.shot_vector * 91.25
-                local_target = agent.me.local_location(self.offset_target).flatten()
-                contact_distance = agent.me.location.dist(self.offset_target)
-                contact_limit = self.contact_standoff * 1.02
             t_j = T - self.needed_jump_time * 1.15
             final_target = (
                 self.offset_target.copy()
@@ -5893,9 +5823,12 @@ class jump_shot:
             if not self.wall_shot_active:
                 final_target = cap_in_field(agent, final_target)
 
-            # Drive directly to the calculated contact geometry.
+            # Drive directly toward the hitbox-aware contact target.
+            # The temporary flank/drive-out stage is intentionally disabled.
             drive_target = final_target
 
+            if not self.wall_shot_active:
+                drive_target = cap_in_field(agent, drive_target)
             local_final_target = agent.me.local_location(drive_target)
             angle_to_target = abs(
                 math.atan2(local_final_target.y, local_final_target.x)
@@ -5912,9 +5845,7 @@ class jump_shot:
                 drive_distance_remaining = agent.me.location.flat_dist(drive_target)
             else:
                 distance_remaining = agent.me.location.flat_dist(final_target)
-                # Keep the existing speed estimate based on the direct
-                # contact target, not the temporary staging point.
-                drive_distance_remaining = agent.me.location.flat_dist(final_target)
+                drive_distance_remaining = agent.me.location.flat_dist(drive_target)
             distance_remaining -= agent.me.hitbox.length / 3
             speed_distance_remaining = max(
                 distance_remaining, drive_distance_remaining
@@ -6026,9 +5957,7 @@ class jump_shot:
                     f"[RUST JUMP SHOT] launch quick={self.quick_shot} "
                     f"T={T:.3f} jump={self.needed_jump_time:.3f} "
                     f"distance={distance_remaining:.1f} "
-                    f"speed={velocity:.1f} aligned={aligned} "
-                    f"orient_eta={self.orientation_eta:.2f} "
-                    f"standoff={self.contact_standoff:.1f}",
+                    f"speed={velocity:.1f} aligned={aligned}",
                     flush=True
                 )
                 return
