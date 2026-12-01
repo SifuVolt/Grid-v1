@@ -1448,3 +1448,12 @@ Important validation limits:
 - Existing wall-plan and wall-surface correction paths remain separate and retained. Noob Black's double-jump offset is not applied because this Volt jump_shot routine executes its existing single-jump sequence.
 - needs_half_flip now evaluates the same Noob Black target/contact point so its approach-side check agrees with the live routine.
 - Static source verification only; no compile or in-game test has been run. Ensure the launcher actually runs Volt rather than src/bot.py Noob Black before testing.
+
+
+## 17. Shot-type selection priority (2026-12-01)
+
+- Both `tools.find_shot` (goal-targeted) and `tools.find_any_shot` (untargeted fallback) now rank viable shot types explicitly: aerial (parser type 3) > ground (type 0) > single jump (type 1) > double jump (type 2).
+- Priority is lexicographic: a higher-priority viable type wins over any lower-priority type; the existing candidate score then chooses the best intercept within that type. This applies to normal parser candidates, fast/untargeted aerial candidates, and Grid double-jump candidates.
+- Urgent defensive-save mode in `find_shot` deliberately bypasses type priority and retains its existing earliest-reachable-contact score, with only its existing small shot-type penalties. This avoids preferring an attacking aerial over an immediate save.
+- Shot feasibility filters, aerial height/boost limits, own-net restrictions, reachability and per-type mechanics are unchanged.
+- Static source checks only; no compile or in-game test has been run.
