@@ -5543,7 +5543,8 @@ class jump_shot:
             heading_error = math.acos(forward_dot)
 
         speed = min(2300.0, agent.me.velocity.flatten().magnitude())
-        turn_rate = max(1.5, min(4.0, speed * curvature(speed)))
+        turn_radius = self._contact_aim._party_cannon_turn_radius(speed)
+        turn_rate = max(1.5, min(4.0, speed / max(turn_radius, 1.0)))
         self.orientation_eta = heading_error / turn_rate
 
         # Orientation and the existing ground approach run concurrently.
