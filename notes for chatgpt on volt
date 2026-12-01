@@ -1462,3 +1462,11 @@ Important validation limits:
 
 - Use **91.25 units** as the Rocket League ball radius in contact geometry, hitbox standoff, wall-gap calculations, and ball-surface clearance. Do not use 92.75 for the ball radius.
 - Keep unrelated tolerances and contact-gap thresholds separate; only change values that explicitly represent the ball radius or derive from it.
+
+## 2026-12-02 — Restore Noob Black wall-shot planning
+
+- Wall-shot candidate reachability now follows Noob Black's original 120 Hz ground travel profile and wall-specific jump-time calculation, using its floor-to-wall unfolded distance rather than King's RedUtils ETA plan.
+- The wall approach and the wall-enabled jump-shot both use the Noob-style goal-directed standoff and vertical jump compensation. The existing Volt jump-shot controller remains responsible for launch/orientation/dodge after handoff.
+- The wall-distance qualification intentionally permits near-wall balls; it does not require the ball centre to be exactly on the collision plane. This is the jump-shot extension for balls close to, but not fully settled against, the wall.
+- The wall-shot contact radius is 91.25 units. Other unrelated shot tolerances are not changed by this wall-shot restoration.
+- No compile or in-game validation has been run.
