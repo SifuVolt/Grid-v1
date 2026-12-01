@@ -383,8 +383,8 @@ class wall_approach:
                 and T > self.wall_plan["jump_time"] + 0.2
             )
         ):
-            self.wall_plan = WallShot.king_wall_plan(
-                agent, ball, ball_velocity, T, shot_target,
+            self.wall_plan = WallShot.noob_wall_plan(
+                agent, ball, shot_target,
                 double_jump=self.selected_mode == "double"
             )
             self.wall_plan_update_time = agent.time
@@ -1445,7 +1445,7 @@ class Aerial:
         # half the Octane hitbox length. Use Volt's actual hitbox dimensions.
         hitbox = agent.me.hitbox
         half_length = float(getattr(hitbox, "length", 118.01)) * 0.5
-        ball_radius = 92.75
+        ball_radius = 91.25
 
         # RLBot exposes the hitbox offset separately on some packet wrappers.
         # If Volt's wrapper provides it, convert its local offset to world space.
@@ -5121,6 +5121,50 @@ class WallShot:
             "jump_time": jump_time
         }
 
+    @classmethod
+    def noob_wall_plan(cls, agent, ball, shot_target, double_jump=False):
+        """
+        Noob Black wall-shot contact plan.
+
+        The target is offset along the goal shot vector, jump time is derived
+        from distance to the wall, and the vertical jump displacement is
+        applied before the existing floor/wall unfolding route is used.
+        """
+        surface = wall_approach._wall_surface(ball, agent.team)
+        if surface is None:
+            return None
+
+        axis, wall_side, _ = surface
+        normal = (
+            Vector(-wall_side, 0, 0)
+            if axis == "x" else Vector(0, -wall_side, 0)
+        )
+        shot_direction = (shot_target - ball).normalize()
+        if shot_direction.magnitude() < 0.001:
+            return None
+
+        # Noob's single-jump standoff is 134.85; the double-jump
+        # contact point is one ball radius from the ball centre.
+        standoff = 91.25 if double_jump else 134.85
+        target = ball - shot_direction * standoff
+        wall_distance = min(
+            4096.0 - abs(target.x),
+            5120.0 - abs(target.y)
+        )
+        jump_time, _ = wall_approach._jump_time_wall(
+            wall_distance, 1 if double_jump else 0
+        )
+        target += Vector(z=325.0 * jump_time * jump_time)
+
+        return {
+            "surface_name": "side_wall" if axis == "x" else "back_wall",
+            "surface_normal": normal,
+            "shot_direction": shot_direction,
+            "dodge_direction": shot_direction,
+            "target_location": target,
+            "jump_time": jump_time
+        }
+
     @staticmethod
     def nearest_wall(point):
         candidates = [
@@ -5460,8 +5504,8 @@ class jump_shot:
                     and T > self.wall_plan["jump_time"] + 0.2
                 )
             ):
-                wall_plan = WallShot.king_wall_plan(
-                    agent, self.ball_location, self.ball_velocity, T,
+                wall_plan = WallShot.noob_wall_plan(
+                    agent, self.ball_location,
                     self.wall_plan_target or goal_aim,
                     double_jump=self.wall_plan_mode == "double"
                 )
@@ -5511,7 +5555,7 @@ class jump_shot:
             )
 
         self.contact_approach_target = self.offset_target.copy()
-        self.contact_point = self.ball_location - self.shot_vector * 92.75
+        self.contact_point = self.ball_location - self.shot_vector * 91.25
 
         local_ball = agent.me.local_location(self.ball_location).flatten()
         local_target = agent.me.local_location(self.offset_target).flatten()
