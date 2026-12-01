@@ -5709,7 +5709,7 @@ class jump_shot:
         if self.orientation_eta <= pre_jump_window:
             self.contact_half_extent = 59.0
         else:
-            alignment = abs(forward_dot)
+            alignment = max(0.0, forward_dot)
             self.contact_half_extent = 59.0 * alignment + 42.0 * math.sqrt(max(0.0, 1.0 - alignment * alignment))
 
         self.contact_standoff = 91.25 + self.contact_half_extent
@@ -5863,7 +5863,8 @@ class jump_shot:
             self.wall_shot_active = wall_normal is not None
             self.wall_shot_normal = wall_normal
             self.wall_dodge_direction = None
-            self._update_contact_geometry(agent, T)
+            if not self.jumping:
+                self._update_contact_geometry(agent, T)
 
         local_ball = agent.me.local_location(self.ball_location).flatten()
         local_target = agent.me.local_location(self.offset_target).flatten()
