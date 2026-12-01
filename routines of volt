@@ -5539,7 +5539,6 @@ class jump_shot:
         self._last_air_prediction_debug = -1.0
         self.contact_half_extent = 59.0
         self.contact_standoff = 151.0
-        self.ground_arrival_eta = 0.0
         self.orientation_eta = 0.0
 
     def _predict_air_orientation(self, agent, horizon, controls):
@@ -5689,33 +5688,6 @@ class jump_shot:
         speed = min(2300.0, agent.me.velocity.flatten().magnitude())
         turn_rate = max(1.5, min(4.0, speed * curvature(speed)))
         self.orientation_eta = heading_error / turn_rate
-
-        # Estimate arrival using velocity toward target, turn delay,
-        # throttle acceleration, and available boost acceleration.
-        target = self.ball_location - axis * 151.0
-        to_target = (target - agent.me.location).flatten()
-        distance = to_target.magnitude()
-        target_direction = to_target.normalize() if distance > 1 else Vector()
-        forward_speed = max(0.0, agent.me.velocity.flatten().dot(target_direction))
-        if target_direction.magnitude() > 0.001 and forward_flat.magnitude() > 0.001:
-            approach_angle = math.acos(cap(forward_flat.dot(target_direction), -1.0, 1.0))
-        else:
-            approach_angle = 0.0
-
-        approach_turn_rate = max(1.5, min(4.0, speed * curvature(speed)))
-        turn_time = approach_angle / approach_turn_rate
-        distance = max(0.0, distance - forward_speed * turn_time)
-
-        acceleration = 900.0
-        if agent.me.boost > 0:
-            acceleration += min(800.0, float(agent.boost_accel) * 0.5)
-        time_to_cap = max(0.0, (2300.0 - forward_speed) / acceleration)
-        accel_distance = forward_speed * time_to_cap + 0.5 * acceleration * time_to_cap * time_to_cap
-        if distance <= accel_distance:
-            drive_time = (math.sqrt(forward_speed * forward_speed + 2 * acceleration * distance) - forward_speed) / acceleration
-        else:
-            drive_time = time_to_cap + (distance - accel_distance) / 2300.0
-        self.ground_arrival_eta = turn_time + drive_time
 
         # Ground travel and orientation happen concurrently. Keep 151 uu
         # when alignment fits; otherwise project the car's 118x84 footprint.
@@ -5967,50 +5939,82 @@ class jump_shot:
 
             # Keep the existing VirxERLU CLib jump-shot viability check as
             # the Python-side equivalent of Rust's runtime reachability gate.
-            wall_runtime_reachable = (
-                wall_plan is not None
-                and WallShot.king_wall_reachability_eta(
+            # Party Cannon's ArriveAction.Eta() is backed by RedUtils
+            # Drive.GetEta(): turn-arc distance, speed loss through the turn,
+            # current velocity, boost budget and optional dodge speed.
+            # The existing King wall ETA is the same Drive model unfolded
+            # onto a surface; use the floor normal for ordinary ground shots.
+            approach_eta = (
+                WallShot.king_wall_reachability_eta(
                     agent,
                     agent.me.location,
                     self.offset_target,
                     self.wall_shot_normal,
                     allow_dodges=True
-                ) < T
+                )
+                if wall_plan is not None
+                else WallShot.king_wall_reachability_eta(
+                    agent,
+                    agent.me.location,
+                    final_target,
+                    Vector(z=1),
+                    allow_dodges=True
+                )
+            )
+            wall_runtime_reachable = (
+                wall_plan is not None
+                and approach_eta + 0.12 <= T
+            )
+            ground_runtime_reachable = (
+                wall_plan is None
+                and approach_eta + 0.12 <= T
             )
             runtime_reachable = (
                 wall_runtime_reachable
                 or (
-                    wall_plan is None
+                    ground_runtime_reachable
                     and virxrlcu.jump_shot_is_viable(
-                    T,
-                    agent.boost_accel,
-                    tuple(agent.gravity),
-                    agent.me.get_raw(agent),
-                    self.offset_target.z,
-                    tuple((final_target - agent.me.location).normalize()),
-                    distance_remaining
+                        T,
+                        agent.boost_accel,
+                        tuple(agent.gravity),
+                        agent.me.get_raw(agent),
+                        self.offset_target.z,
+                        tuple((final_target - agent.me.location).normalize()),
+                        distance_remaining
                     )
                 )
             )
 
-            close_enough = (
-                abs(velocity) < 100
-                and distance_remaining < agent.me.hitbox.length * 0.5
+            # Party Cannon / RedUtils separates drive reachability from
+            # jump timing. Drive.GetEta-style reachability is checked below;
+            # this predicts the car's position if it starts jumping now.
+            surface_normal = (
+                self.wall_shot_normal.normalize()
+                if self.wall_shot_active and self.wall_shot_normal is not None
+                else Vector(z=1)
             )
-            aligned = (
-                abs(local_offset_target.y) < 92
-                and local_vf.x >= (
-                    local_offset_target.x - agent.me.hitbox.length / 3
-                )
-                and local_offset_target.x > 0
+            jump_tau = min(max(T, 0.0), jump_max_duration)
+            jump_displacement = agent.me.up * (
+                jump_speed * max(T, 0.0)
+                + jump_acc * jump_tau * (max(T, 0.0) - 0.5 * jump_tau)
             )
-            # Launch when the remaining time no longer covers ground arrival,
-            # orientation and the jump flight. CLib reachability is the final gate.
-            launch_due = (
-                T <= max(self.ground_arrival_eta, self.orientation_eta)
-                + self.needed_jump_time * 1.15
+            predicted_after_jump = (
+                agent.me.location
+                + agent.me.velocity * T
+                + agent.gravity * (0.5 * T * T)
+                + jump_displacement
+                - agent.gravity * (0.5 * T * T)
             )
-            normal_ready = launch_due
+            jump_position_delta = predicted_after_jump - self.offset_target
+            jump_position_delta -= surface_normal * jump_position_delta.dot(surface_normal)
+            jump_position_error = jump_position_delta.magnitude()
+            jump_position_limit = 50.0 - surface_normal.dot(Vector(z=1)) * 20.0
+            vertical_speed = abs(agent.me.velocity.dot(agent.me.up))
+            normal_ready = (
+                T < self.needed_jump_time
+                and vertical_speed < 200.0
+                and jump_position_error < jump_position_limit
+            )
 
             if normal_ready and runtime_reachable:
                 self.quick_shot = T <= 0.45
@@ -6020,8 +6024,11 @@ class jump_shot:
                     f"[RUST JUMP SHOT] launch quick={self.quick_shot} "
                     f"T={T:.3f} jump={self.needed_jump_time:.3f} "
                     f"distance={distance_remaining:.1f} "
-                    f"speed={velocity:.1f} aligned={aligned} "
-                    f"ground_eta={self.ground_arrival_eta:.2f} "
+                    f"speed={velocity:.1f} "
+                    f"jump_error={jump_position_error:.1f}/"
+                    f"{jump_position_limit:.1f} "
+                    f"vertical_speed={vertical_speed:.1f} "
+                    f"approach_eta={approach_eta:.2f} "
                     f"orient_eta={self.orientation_eta:.2f} "
                     f"standoff={self.contact_standoff:.1f}",
                     flush=True
@@ -6031,7 +6038,8 @@ class jump_shot:
                 print(
                     f"[RUST JUMP SHOT] launch blocked T={T:.3f} "
                     f"distance={distance_remaining:.1f} "
-                    f"speed={velocity:.1f} boost={agent.me.boost:.0f}",
+                    f"speed={velocity:.1f} eta={approach_eta:.2f} "
+                    f"boost={agent.me.boost:.0f}",
                     flush=True
                 )
 
