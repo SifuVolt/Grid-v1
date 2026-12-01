@@ -1415,3 +1415,14 @@ Important validation limits:
 - The stronger low-boost penalty is intended to let a teammate with a slightly later intercept but a usable boost reserve win the team comparison, while still allowing a substantially earlier/better-angle opportunity to win.
 - Contact-time, facing-angle, distance, shooting-line weights, defensive-emergency bonus, shot selection, and commit/yield thresholds were not changed.
 - Static GitHub source verification only; no Python compile, unit tests, RocketSim, or in-game test has been run.
+
+
+## 16. 3D ETA-aware jump-shot contact geometry (2026-12-01)
+
+- The jump-shot contact axis is now 3D: the normalised vector from the predicted ball-centre intercept to the cached goal-centre aim point, blended 65/35 with Party Cannon's predicted post-contact shot direction when both are valid.
+- The standard nose-aligned car-centre standoff is 151 uu: ball radius 91.25 + half car length 59 (118-unit approximate length).
+- Before launch, the routine estimates ground-arrival time from velocity projected toward the arrival point, heading/turn delay, throttle acceleration, available boost acceleration, and the 2300 uu/s speed cap. It separately estimates time to align the car's horizontal forward axis with the shot axis using Volt's turn-curvature model.
+- Ground travel and orientation are treated as concurrent. If orientation fits in the pre-jump window, the target uses the 151 uu nose-aligned standoff. Otherwise it uses the projected half-extent of the approximate 118x84 car footprint: 59*max(0, forward_alignment) + 42*sqrt(1-forward_alignment^2), added to the 91.25 uu ball radius. This yields 133.25 uu when the car is side-on or facing away and 151 uu when nose-aligned.
+- The jump launch deadline now considers max(ground-arrival ETA, orientation ETA) plus the required jump time, with the existing VirxERLU CLib jump-shot reachability check retained as the final feasibility gate.
+- Contact geometry is frozen once the jump begins so orientation changes during flight cannot move the target underneath the car. The existing jump hold, aerial orientation, boost controller, dodge sequence, wall-shot branch, intercept selection, and shot priority are otherwise retained.
+- This is an initial ETA model using a simplified constant-acceleration ground estimate and curvature-derived turn-rate estimate; it is not a full RedUtils Drive simulation. It has not been compiled or tested in-game. Validate fast intercepts, opposite-direction approaches, high/low boost, and elevated contacts before tuning.
