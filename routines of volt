@@ -5726,7 +5726,9 @@ class jump_shot:
             alignment = max(0.0, forward_dot)
             self.contact_half_extent = 59.0 * alignment + 42.0 * math.sqrt(max(0.0, 1.0 - alignment * alignment))
 
-        self.contact_standoff = 91.25 + self.contact_half_extent
+        self.contact_standoff = (
+            151.0 if can_orient else 91.25 + self.contact_half_extent
+        )
         self.offset_target = self.ball_location - axis * self.contact_standoff
         self.contact_approach_target = self.offset_target.copy()
         self.contact_point = self.ball_location - axis * 91.25
