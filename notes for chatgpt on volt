@@ -1438,3 +1438,13 @@ Important validation limits:
 - This geometry uses orientation ETA only to choose the contact standoff. It does NOT introduce the ground-arrival ETA or ETA-aware launch trigger. The existing jump-shot launch checks, CLib reachability gate, speed/velocity logic, jump sequence, flight controller, and fast-dodge behaviour remain responsible for their existing functions.
 - Wall shots retain their existing wall-specific contact target and orientation.
 - No compile or in-game test has been run for this change.
+
+
+## 16. Noob Black jump-shot target port (2026-12-01)
+
+- The live Python src/bot.py Noob Black implementation defines target_func(pos) as Vec3(0, goal_y, dev * tan(min(dev / 5120, 1) * pi / 4)), where dev = abs(pos.y - goal_y). Its ordinary single-jump contact point is ball - normalize(target_func(ball) - ball) * 134.85; its double-jump contact offset is 92.75.
+- Volt's jump_shot now uses that exact 3D target curve and the 134.85-unit single-jump contact offset for its non-wall approach. This replaces the blended Party Cannon direction and Party Cannon hitbox standoff in the ordinary ground jump-shot path.
+- The current Volt jump-shot launch timing, speed/velocity calculations, VirxERLU reachability gate, jump sequence, flight orientation, dodge, and quick-intercept behavior are intentionally unchanged.
+- Existing wall-plan and wall-surface correction paths remain separate and retained. Noob Black's double-jump offset is not applied because this Volt jump_shot routine executes its existing single-jump sequence.
+- needs_half_flip now evaluates the same Noob Black target/contact point so its approach-side check agrees with the live routine.
+- Static source verification only; no compile or in-game test has been run. Ensure the launcher actually runs Volt rather than src/bot.py Noob Black before testing.
