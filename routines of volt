@@ -210,7 +210,7 @@ class wall_approach:
     """
     Noob Black wall-shot geometry with Volt's unfolded floor-to-wall route.
 
-    The routine refreshes King's surface-relative contact and jump plan,
+    The routine refreshes Noob Black's wall-relative contact and jump plan,
     drives to the corresponding unfolded floor/wall point, then hands the
     validated plan to Volt's jump-shot or aerial controller.
     """
@@ -5143,9 +5143,10 @@ class WallShot:
         if shot_direction.magnitude() < 0.001:
             return None
 
-        # Noob's single-jump standoff is 134.85; the double-jump
-        # contact point is one ball radius from the ball centre.
-        standoff = 91.25 if double_jump else 134.85
+        # Noob's wall routine uses a 134.85-unit single-jump standoff.
+        # Its double-jump execution drives to the ball centre; the 91.25
+        # radius is used separately by the finder for the reachability test.
+        standoff = 0.0 if double_jump else 134.85
         target = ball - shot_direction * standoff
         wall_distance = min(
             4096.0 - abs(target.x),
