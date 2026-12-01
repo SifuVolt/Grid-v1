@@ -1437,3 +1437,13 @@ Important validation limits:
 - The calculated approach changes only the steering destination. The jump shot's speed-distance estimate remains based on the original direct contact target, and its existing velocity checks, CLib reachability, launch timing, jump sequence, and fast-intercept/fast-dodge path are left unchanged.
 - Wall-shot plans continue to use their existing surface-relative target and are not routed through the ground staging helper.
 - No compile or in-game test has been run for this integration.
+
+
+## Jump-shot dynamic goal-centre contact geometry (2026-12-01)
+
+- Jump-shot ground aiming now uses the direct 3D vector from the predicted ball centre to the opponent goal-mouth centre at z=300, with no blend from Party Cannon's velocity-predicted shot direction. The existing `WallShot.adjust_jump` correction remains.
+- Contact standoff is recalculated during the ground approach. If the current heading can be corrected within the pre-jump window, use 151 uu. Otherwise project the 118x84 car footprint along the shot axis: `h = 59*a + 42*sqrt(1-a*a)`, where `a` is the forward alignment clamped to [0,1], then use `D = 91.25 + h`.
+- The contact target is `ball - shot_axis * D`; it is refreshed while grounded and left unchanged after `self.jumping` becomes true.
+- This geometry uses orientation ETA only to choose the contact standoff. It does NOT introduce the ground-arrival ETA or ETA-aware launch trigger. The existing jump-shot launch checks, CLib reachability gate, speed/velocity logic, jump sequence, flight controller, and fast-dodge behaviour remain responsible for their existing functions.
+- Wall shots retain their existing wall-specific contact target and orientation.
+- No compile or in-game test has been run for this change.
