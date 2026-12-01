@@ -1430,15 +1430,6 @@ Important validation limits:
 - This is an initial ETA model using a simplified constant-acceleration ground estimate and curvature-derived turn-rate estimate; it is not a full RedUtils Drive simulation. It has not been compiled or tested in-game. Validate fast intercepts, opposite-direction approaches, high/low boost, and elevated contacts before tuning.
 
 
-## Jump-shot calculated approach integration (2026-12-01)
-
-- The jump-shot ground approach reuses the existing `_shot_approach_target()` calculation already used by `ground_shot`.
-- It uses the jump shot's predicted ball location, hitbox-aware contact target, and computed shot direction to choose a side staging point, then commits to the direct contact target for the steep final approach.
-- The calculated approach changes only the steering destination. The jump shot's speed-distance estimate remains based on the original direct contact target, and its existing velocity checks, CLib reachability, launch timing, jump sequence, and fast-intercept/fast-dodge path are left unchanged.
-- Wall-shot plans continue to use their existing surface-relative target and are not routed through the ground staging helper.
-- No compile or in-game test has been run for this integration.
-
-
 ## Jump-shot dynamic goal-centre contact geometry (2026-12-01)
 
 - Jump-shot ground aiming now uses the direct 3D vector from the predicted ball centre to the opponent goal-mouth centre at z=300, with no blend from Party Cannon's velocity-predicted shot direction. The existing `WallShot.adjust_jump` correction remains.
