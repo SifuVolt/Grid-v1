@@ -5961,13 +5961,14 @@ class jump_shot:
                     allow_dodges=True
                 )
             )
+            eta_deadline = max(T * 1.05, T + 0.025)
             wall_runtime_reachable = (
                 wall_plan is not None
-                and approach_eta + 0.12 <= T
+                and approach_eta <= eta_deadline
             )
             ground_runtime_reachable = (
                 wall_plan is None
-                and approach_eta + 0.12 <= T
+                and approach_eta <= eta_deadline
             )
             runtime_reachable = (
                 wall_runtime_reachable
@@ -5990,7 +5991,7 @@ class jump_shot:
             # this predicts the car's position if it starts jumping now.
             surface_normal = (
                 self.wall_shot_normal.normalize()
-                if self.wall_shot_active and self.wall_shot_normal is not None
+                if wall_plan is not None and self.wall_shot_normal is not None
                 else Vector(z=1)
             )
             jump_tau = min(max(T, 0.0), jump_max_duration)
@@ -6044,7 +6045,7 @@ class jump_shot:
                 )
 
             if (
-                T <= self.needed_jump_time
+                T < self.needed_jump_time - 0.05
                 or (
                     t_j > 0
                     and distance_remaining > 50
