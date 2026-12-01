@@ -1457,3 +1457,8 @@ Important validation limits:
 - Urgent defensive-save mode in `find_shot` deliberately bypasses type priority and retains its existing earliest-reachable-contact score, with only its existing small shot-type penalties. This avoids preferring an attacking aerial over an immediate save.
 - Shot feasibility filters, aerial height/boost limits, own-net restrictions, reachability and per-type mechanics are unchanged.
 - Static source checks only; no compile or in-game test has been run.
+
+## 2026-12-01 — Canonical ball radius
+
+- Use **91.25 units** as the Rocket League ball radius in contact geometry, hitbox standoff, wall-gap calculations, and ball-surface clearance. Do not use 92.75 for the ball radius.
+- Keep unrelated tolerances and contact-gap thresholds separate; only change values that explicitly represent the ball radius or derive from it.
