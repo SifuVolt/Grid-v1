@@ -1307,6 +1307,19 @@ def _parse_shot_with_boost_budget(
     return {"found": 0}
 
 
+def _shot_priority_rank(shot, urgent_save=False):
+    """Lower rank wins: aerial > ground > single jump > double jump."""
+    if urgent_save:
+        # Preserve the urgent-save finder’s earliest-contact scoring.
+        return 0
+    return {
+        3: 0,  # Aerial
+        0: 1,  # Ground
+        1: 2,  # Single jump
+        2: 3,  # Double jump
+    }.get(int(shot.get("shot_type", -1)), 99)
+
+
 def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_shot was ran")
@@ -1362,6 +1375,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     best_shot = None
     best_intercept_time = None
     best_score = float("inf")
+    best_priority = 99
     best_ball_location = None
     save_mode = _urgent_save_state(agent)
     if save_mode:
@@ -1509,7 +1523,18 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                     if is_fast_aerial:
                         fast_aerial_score -= 0.45
 
-                if fast_aerial_score < best_score:
+                fast_aerial_priority = _shot_priority_rank(
+                    fast_aerial, urgent_save=save_mode
+                )
+                if (
+                    best_shot is None
+                    or fast_aerial_priority < best_priority
+                    or (
+                        fast_aerial_priority == best_priority
+                        and fast_aerial_score < best_score
+                    )
+                ):
+                    best_priority = fast_aerial_priority
                     best_score = fast_aerial_score
                     best_shot = fast_aerial
                     best_intercept_time = intercept_time
@@ -1591,7 +1616,15 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 ):
                     score += 0.25
 
-            if score < best_score:
+            shot_priority = _shot_priority_rank(
+                shot, urgent_save=save_mode
+            )
+            if (
+                best_shot is None
+                or shot_priority < best_priority
+                or (shot_priority == best_priority and score < best_score)
+            ):
+                best_priority = shot_priority
                 best_score = score
                 best_shot = shot
                 best_intercept_time = intercept_time
@@ -1660,7 +1693,15 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                     if agent.me.boost > 0:
                         grid_score += 0.25
 
-                if grid_score < best_score:
+                grid_priority = _shot_priority_rank(
+                    grid_shot, urgent_save=save_mode
+                )
+                if (
+                    best_shot is None
+                    or grid_priority < best_priority
+                    or (grid_priority == best_priority and grid_score < best_score)
+                ):
+                    best_priority = grid_priority
                     best_score = grid_score
                     best_shot = grid_shot
                     best_intercept_time = grid_time
@@ -1777,6 +1818,7 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
     best_shot = None
     best_intercept_time = None
     best_score = float("inf")
+    best_priority = 99
     best_ball_location = None
     grid_candidate = None
 
@@ -1913,7 +1955,16 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
                 )
                 if is_fast_aerial:
                     fast_aerial_score -= 0.45
-                if fast_aerial_score < best_score:
+                fast_aerial_priority = _shot_priority_rank(fast_aerial)
+                if (
+                    best_shot is None
+                    or fast_aerial_priority < best_priority
+                    or (
+                        fast_aerial_priority == best_priority
+                        and fast_aerial_score < best_score
+                    )
+                ):
+                    best_priority = fast_aerial_priority
                     best_score = fast_aerial_score
                     best_shot = {
                         **fast_aerial,
@@ -1960,7 +2011,13 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
         ):
             score += 0.25
 
-        if score < best_score:
+        shot_priority = _shot_priority_rank(shot)
+        if (
+            best_shot is None
+            or shot_priority < best_priority
+            or (shot_priority == best_priority and score < best_score)
+        ):
+            best_priority = shot_priority
             best_score = score
             best_shot = shot
             best_intercept_time = intercept_time
@@ -2027,7 +2084,13 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
                 if agent.me.boost > 0:
                     grid_score += 0.25
 
-                if grid_score < best_score:
+                grid_priority = _shot_priority_rank(grid_shot)
+                if (
+                    best_shot is None
+                    or grid_priority < best_priority
+                    or (grid_priority == best_priority and grid_score < best_score)
+                ):
+                    best_priority = grid_priority
                     best_score = grid_score
                     best_shot = grid_shot
                     best_intercept_time = grid_time
