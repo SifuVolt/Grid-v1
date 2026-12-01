@@ -5720,15 +5720,14 @@ class jump_shot:
         # Ground travel and orientation happen concurrently. Keep 151 uu
         # when alignment fits; otherwise project the car's 118x84 footprint.
         pre_jump_window = max(0.0, time_remaining - max(0.0, self.needed_jump_time) * 1.15)
-        if self.orientation_eta <= pre_jump_window:
+        can_orient = self.orientation_eta <= pre_jump_window
+        if can_orient:
             self.contact_half_extent = 59.0
+            self.contact_standoff = 151.0
         else:
             alignment = max(0.0, forward_dot)
             self.contact_half_extent = 59.0 * alignment + 42.0 * math.sqrt(max(0.0, 1.0 - alignment * alignment))
-
-        self.contact_standoff = (
-            151.0 if can_orient else 91.25 + self.contact_half_extent
-        )
+            self.contact_standoff = 91.25 + self.contact_half_extent
         self.offset_target = self.ball_location - axis * self.contact_standoff
         self.contact_approach_target = self.offset_target.copy()
         self.contact_point = self.ball_location - axis * 91.25
