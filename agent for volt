@@ -141,7 +141,7 @@ class VirxERLU(Bot):
         self.kickoff_flag = False
         self.kickoff_done = True
         self.shooting = False
-        self.best_shot_value = 92.75
+        self.best_shot_value = 91.25
         self.odd_tick = -1
 
         self.future_ball_location_slice = 180
