@@ -91,6 +91,7 @@ This file is the project handoff and change checklist. Read it before every code
 - Clamp prediction slice indices; prior double-jump code indexed `slices[round(T*120)-1]` and could go out of range.
 - Aerial state fields must be initialized in `__init__` before use (past error: missing `aerial_started`).
 - Avoid undefined helper names such as `_centered_shot_vector` and unbound locals such as `vf`.
+- When using a geometry decision such as `can_orient`, assign the boolean in the same scope before branching or using it later; keep the chosen standoff assignment inside the matching branch.
 - Be careful with VirxERLU Vector3 iteration/constructor assumptions.
 - Do not add unsupported car fields such as `on_ground` or `has_wheel_contact`.
 - Changes to aerial finder/selection must not accidentally make jump_shot start aerialing.
