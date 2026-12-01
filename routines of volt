@@ -68,6 +68,20 @@ def _relative_goal_aim_point(agent, targets=None):
 
     return goal_center
 
+def _jump_shot_goal_center(agent, targets=None):
+    """Return the 3D centre of the opponent goal mouth for jump-shot aim."""
+    if targets is not None and len(targets) >= 2:
+        left = targets[0] if isinstance(targets[0], Vector) else Vector(*targets[0])
+        right = targets[1] if isinstance(targets[1], Vector) else Vector(*targets[1])
+    else:
+        left, right = agent.foe_goal_shot
+        left = left if isinstance(left, Vector) else Vector(*left)
+        right = right if isinstance(right, Vector) else Vector(*right)
+    centre = (left + right) * 0.5
+    centre.z = 300.0
+    return centre
+
+
 def _contact_approach_from_label(ball_location, shot_vector, label, distance):
     """Rebuild a selected contact approach around the latest ball prediction."""
     shot_direction = shot_vector.copy().flatten().normalize()
@@ -5742,7 +5756,7 @@ class jump_shot:
         direction = (ball_location - agent.me.location).normalize()
 
         if self.goal_aim_point is None:
-            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+            self.goal_aim_point = _jump_shot_goal_center(agent, self.targets)
         shot_vector = (
             self.goal_aim_point - ball_location
         ).flatten().normalize()
@@ -5771,7 +5785,7 @@ class jump_shot:
 
         # Cache the goal aim point from the live ball on the first frame.
         if self.goal_aim_point is None:
-            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+            self.goal_aim_point = _jump_shot_goal_center(agent, self.targets)
         goal_aim = self.goal_aim_point
 
         # Refresh the selected prediction slice until the jump begins. Once
@@ -5839,24 +5853,10 @@ class jump_shot:
             self.wall_dodge_direction = wall_plan["dodge_direction"]
             self.needed_jump_time = wall_plan["jump_time"]
         else:
-            goal_shot_direction = (
+            # Direct 3D ball-intercept to opponent-goal-centre shot axis.
+            self.shot_vector = (
                 goal_aim - self.ball_location
             ).normalize()
-            predicted_shot_direction = (
-                self._contact_aim._party_cannon_shot_direction(
-                    agent, self.ball_location, self.ball_velocity, T
-                )
-            ).normalize()
-            if (
-                goal_shot_direction.magnitude() > 0.001
-                and predicted_shot_direction.magnitude() > 0.001
-            ):
-                self.shot_vector = (
-                    goal_shot_direction * 0.65
-                    + predicted_shot_direction * 0.35
-                ).normalize()
-            else:
-                self.shot_vector = goal_shot_direction
             self.shot_vector, wall_normal, wall_clearance = WallShot.adjust_jump(
                 self.ball_location, self.shot_vector
             )
@@ -6019,7 +6019,10 @@ class jump_shot:
                     f"[RUST JUMP SHOT] launch quick={self.quick_shot} "
                     f"T={T:.3f} jump={self.needed_jump_time:.3f} "
                     f"distance={distance_remaining:.1f} "
-                    f"speed={velocity:.1f} aligned={aligned}",
+                    f"speed={velocity:.1f} aligned={aligned} "
+                    f"ground_eta={self.ground_arrival_eta:.2f} "
+                    f"orient_eta={self.orientation_eta:.2f} "
+                    f"standoff={self.contact_standoff:.1f}",
                     flush=True
                 )
                 return
@@ -6338,7 +6341,7 @@ class ground_shot:
         direction = (ball_location - agent.me.location).normalize()
 
         if self.goal_aim_point is None:
-            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+            self.goal_aim_point = _jump_shot_goal_center(agent, self.targets)
         shot_vector = (
             self.goal_aim_point - ball_location
         ).flatten().normalize()
@@ -6381,7 +6384,7 @@ class ground_shot:
 
         direction = (self.ball_location - agent.me.location).normalize()
         if self.goal_aim_point is None:
-            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
+            self.goal_aim_point = _jump_shot_goal_center(agent, self.targets)
         self.shot_vector = (
             self.goal_aim_point - self.ball_location
         ).flatten().normalize()
