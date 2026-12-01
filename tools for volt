@@ -247,7 +247,7 @@ def _noob_wall_car_ywall(pos):
 
 def find_wall_drive(agent, cap_=5.0):
     """
-    King/RedUtils wall-shot reachability with the existing wall-surface scan.
+    Noob Black wall-shot reachability with the existing wall-surface scan.
 
     The ball-surface qualification and unfolded floor/wall route remain the
     existing wall finder; candidate reachability is decided by the King plan
@@ -263,7 +263,7 @@ def find_wall_drive(agent, cap_=5.0):
         agent._last_noob_wall_debug = agent.time
         attached = car_wall_surface(car, agent.team)
         print(
-            f"[KING WALL SCAN] airborne={car.airborne} wall={attached} "
+            f"[NOOB WALL SCAN] airborne={car.airborne} wall={attached} "
             f"car=({car.location.x:.0f},{car.location.y:.0f},"
             f"{car.location.z:.0f}) speed={car.velocity.magnitude():.0f} "
             f"boost={car.boost:.0f}",
@@ -274,7 +274,7 @@ def find_wall_drive(agent, cap_=5.0):
         return None
     if not slices:
         if debug_due:
-            print("[KING WALL FIND] no prediction", flush=True)
+            print("[NOOB WALL FIND] no prediction", flush=True)
         return None
 
     max_t = min(5.0, max(0.5, float(cap_)))
@@ -448,7 +448,7 @@ def find_wall_drive(agent, cap_=5.0):
     if not jump_options:
         if debug_due:
             print(
-                f"[KING WALL FIND] no reachable wall contact "
+                f"[NOOB WALL FIND] no reachable wall contact "
                 f"mode={transform_name} single={target_t[0]:.2f} "
                 f"double={target_t[1]:.2f} aerial={target_t[3]:.2f}",
                 flush=True
@@ -478,7 +478,7 @@ def find_wall_drive(agent, cap_=5.0):
     raw = selected_ball.physics.location
     selected_pos = Vector(raw.x, raw.y, raw.z)
     print(
-        f"[KING WALL FIND] reachable mode={selected_mode} "
+        f"[NOOB WALL FIND] reachable mode={selected_mode} "
         f"surface={transform_name} T={selected_time:.2f} "
         f"ball=({selected_pos.x:.0f},{selected_pos.y:.0f},"
         f"{selected_pos.z:.0f}) boost={car.boost:.0f}",
@@ -709,7 +709,7 @@ def select_ball_contact(agent, ball_location, targets):
 
     label, normal = best
 
-    ball_radius = 92.75
+    ball_radius = 91.25
     approach_distance = max(120, agent.best_shot_value)
 
     return {
@@ -1109,7 +1109,7 @@ def _shot_post_launch_boost_reserve(agent, ball_location, time_remaining, shot_t
     available = max(0.0, float(agent.me.boost))
     ball = Vector(*ball_location)
     flat_distance = agent.me.location.flat_dist(ball)
-    height = max(0.0, ball.z - 92.75 - agent.me.location.z)
+    height = max(0.0, ball.z - 91.25 - agent.me.location.z)
 
     if shot_type in (1, 2):
         # The jump routine starts its launch close to contact. Estimate the
