@@ -92,6 +92,7 @@ This file is the project handoff and change checklist. Read it before every code
 - Aerial state fields must be initialized in `__init__` before use (past error: missing `aerial_started`).
 - Avoid undefined helper names such as `_centered_shot_vector` and unbound locals such as `vf`.
 - When using a geometry decision such as `can_orient`, assign the boolean in the same scope before branching or using it later; keep the chosen standoff assignment inside the matching branch.
+- Jump-shot launch timing must not be driven by a simple `ground_eta + orientation_eta + jump_time` threshold. Party Cannon/RedUtils uses `ArriveAction.Eta()` (turn-aware Drive.GetEta with current speed, turn loss, boost and optional dodge) for reachability, then `ReadyToJump()` predicts the car's position after starting the jump now and launches only when that prediction is close to the contact target, vertical velocity is small, and remaining time is below the jump time. Keep those two tests separate.
 - Be careful with VirxERLU Vector3 iteration/constructor assumptions.
 - Do not add unsupported car fields such as `on_ground` or `has_wheel_contact`.
 - Changes to aerial finder/selection must not accidentally make jump_shot start aerialing.
