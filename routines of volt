@@ -257,7 +257,7 @@ class wall_approach:
 
     @staticmethod
     def _wall_surface(ball, team):
-        radius = 91.25
+        radius = 92.75
         candidates = [
             ("x", 1 if ball.x >= 0 else -1, 4096.0 - abs(ball.x) - radius),
             ("y", 1 if ball.y >= 0 else -1, 5120.0 - abs(ball.y) - radius),
@@ -765,7 +765,7 @@ class double_jump:
             return direction.clamp2D(left, right)
 
         def double_jump_reachable(ball_location, direction):
-            contact_z = ball_location.z - direction.z * 91.25
+            contact_z = ball_location.z - direction.z * 92.75
             required_height = max(
                 0.0,
                 contact_z - agent.me.location.z
@@ -814,7 +814,7 @@ class double_jump:
 
         needs_alignment_delay = (
             abs(selected_ball.x) < 3000
-            and abs(selected_ball.x) - 890 + 91.25 * math.sqrt(2)
+            and abs(selected_ball.x) - 890 + 92.75 * math.sqrt(2)
                 > abs(selected_ball.y - goal_y)
             and selected_velocity.x * sign(selected_ball.x) < 0
         )
@@ -831,7 +831,7 @@ class double_jump:
                 direction = shot_direction(ball_location)
 
                 aligned = (
-                    abs(ball.x) - 890 + 91.25 * math.sqrt(2)
+                    abs(ball.x) - 890 + 92.75 * math.sqrt(2)
                     <= abs(ball.y - goal_y)
                 )
                 if aligned and double_jump_reachable(ball_location, direction):
@@ -929,11 +929,11 @@ class double_jump:
             self.offset_target = refreshed_contact
             self.contact_point = (
                 self.ball_location
-                + (refreshed_contact - self.ball_location).normalize() * 91.25
+                + (refreshed_contact - self.ball_location).normalize() * 92.75
             )
             self.contact_approach_target = refreshed_contact.copy()
 
-        agent.sphere(self.ball_location, 91.25)
+        agent.sphere(self.ball_location, 92.75)
 
         # Grid's jump model determines when the first jump must begin.
         required_height = max(
@@ -1411,7 +1411,7 @@ class Aerial:
 
         # Reserve the ball radius plus room for post collision and prediction
         # error. The target itself must remain inside this safe corridor.
-        post_clearance = 91.25 + 85.0
+        post_clearance = 92.75 + 85.0
         safe_half_width = max(0.0, half_width - post_clearance)
         if safe_half_width <= 1.0:
             return centre
@@ -1445,7 +1445,7 @@ class Aerial:
         # half the Octane hitbox length. Use Volt's actual hitbox dimensions.
         hitbox = agent.me.hitbox
         half_length = float(getattr(hitbox, "length", 118.01)) * 0.5
-        ball_radius = 91.25
+        ball_radius = 92.75
 
         # RLBot exposes the hitbox offset separately on some packet wrappers.
         # If Volt's wrapper provides it, convert its local offset to world space.
@@ -1965,7 +1965,7 @@ class Aerial:
         # A side-wall aerial only makes sense when the predicted contact is
         # genuinely close to one of the two side walls and above the floor.
         wall_side = 1 if ball.x >= 0 else -1
-        wall_gap = 4096.0 - abs(ball.x) - 91.25
+        wall_gap = 4096.0 - abs(ball.x) - 92.75
         if not (-5 <= wall_gap <= 700) or ball.z < 300:
             self.side_wall_route = False
             return False
@@ -2289,7 +2289,7 @@ class Aerial:
             WallShot.adjust_aerial(
                 self.ball,
                 self.shot_vector,
-                approach_distance=91.25 + hitbox_half_length
+                approach_distance=92.75 + hitbox_half_length
             )
         )
         self.wall_shot_active = wall_normal is not None
@@ -2302,7 +2302,7 @@ class Aerial:
         )
 
 
-        agent.sphere(self.ball, 91.25)
+        agent.sphere(self.ball, 92.75)
 
         if self.ceiling:
             self.target -= Vector(z=92)
@@ -3116,7 +3116,7 @@ class shadow:
         index = max(0, min(len(slices) - 1, round(agent.future_ball_location_slice * 1.1)))
         ball_slice = slices[index].physics.location
         ball_loc = Vector(ball_slice.x, ball_slice.y)
-        if render: agent.sphere(ball_loc + Vector(z=93), 91.25, color=agent.renderer.black)
+        if render: agent.sphere(ball_loc + Vector(z=93), 92.75, color=agent.renderer.black)
         ball_loc.y *= side(agent.team)
 
         if ball_loc.y < -2560 or (ball_loc.y < agent.ball.location.y * side(agent.team)):
@@ -4444,7 +4444,7 @@ class retreat:
     def get_ball_loc(self, agent: VirxERLU, render=False):
         ball_slice = agent.ball_prediction_struct.slices[agent.future_ball_location_slice].physics.location
         ball = Vector(ball_slice.x, cap(ball_slice.y, -5120, 5120))
-        if render: agent.sphere(ball + Vector(z=93), 91.25, color=agent.renderer.black)
+        if render: agent.sphere(ball + Vector(z=93), 92.75, color=agent.renderer.black)
         ball.y *= side(agent.team)
 
         if ball.y < agent.ball.location.y * side(agent.team):
@@ -4789,7 +4789,7 @@ class shot_patience:
         x = current_pos.x
         alignment_wait = (
             abs(x) < 3000
-            and abs(x) - 890 + 91.25 * math.sqrt(2)
+            and abs(x) - 890 + 92.75 * math.sqrt(2)
                 > abs(current_pos.y - goal.y)
             and current_vel.x * sign(x) < 0
         )
@@ -4844,7 +4844,7 @@ class shot_patience:
 
             aligned = (
                 alignment_wait
-                and abs(pos.x) - 890 + 91.25 * math.sqrt(2)
+                and abs(pos.x) - 890 + 92.75 * math.sqrt(2)
                     <= abs(pos.y - goal.y)
             )
             fallen = (
@@ -5511,13 +5511,13 @@ class jump_shot:
             )
 
         self.contact_approach_target = self.offset_target.copy()
-        self.contact_point = self.ball_location - self.shot_vector * 91.25
+        self.contact_point = self.ball_location - self.shot_vector * 92.75
 
         local_ball = agent.me.local_location(self.ball_location).flatten()
         local_target = agent.me.local_location(self.offset_target).flatten()
         contact_distance = agent.me.location.dist(self.offset_target)
         contact_limit = (
-            91.25 + float(agent.me.hitbox.length)
+            92.75 + float(agent.me.hitbox.length)
         ) * 1.02
 
         # ------------------------- GROUND APPROACH -------------------------
@@ -6030,7 +6030,7 @@ class ground_shot:
             self.offset_target = refreshed_contact
             self.contact_point = (
                 self.ball_location
-                + (refreshed_contact - self.ball_location).normalize() * 91.25
+                + (refreshed_contact - self.ball_location).normalize() * 92.75
             )
             self.contact_approach_target = refreshed_contact.copy()
             print(
@@ -6038,13 +6038,13 @@ class ground_shot:
                 f"point={self.contact_point} approach={self.offset_target}",
                 flush=True
             )
-        agent.sphere(self.ball_location, 91.25)
+        agent.sphere(self.ball_location, 92.75)
 
         l_ball = agent.me.local(agent.ball.location)
         car_to_ball = agent.ball.location - agent.me.location
         drive_target = self.offset_target.copy().flatten()
         drive_distance_remaining = drive_target.flat_dist(agent.me.location)
-        if abs(l_ball.y) < 91.25 + agent.me.hitbox.width / 2 and abs(l_ball.z) < 91.25 + agent.me.hitbox.height / 2:
+        if abs(l_ball.y) < 92.75 + agent.me.hitbox.width / 2 and abs(l_ball.z) < 92.75 + agent.me.hitbox.height / 2:
             drive_target = (
                 agent.ball.location
                 - (self.shot_vector * agent.best_shot_value)
