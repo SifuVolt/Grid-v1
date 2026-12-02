@@ -4929,7 +4929,7 @@ class jump_shot:
             )
             self.wall_shot_active = wall_normal is not None
             self.wall_shot_normal = wall_normal
-                self.offset_target = self._contact_aim._party_cannon_hitbox_target(
+            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
                 agent, self.ball_location, self.shot_vector
             )
 
