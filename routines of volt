@@ -5943,7 +5943,6 @@ class ground_shot:
         self.intercept_time = intercept_time
         self.targets = targets
         self.goal_aim_point = None
-        self.patience = shot_patience()
         self.contact_point = None
         self.contact_approach_target = None
         self.contact_normal = None
@@ -5986,9 +5985,8 @@ class ground_shot:
         if not agent.shooting:
             agent.shooting = True
 
-        self.intercept_time = self.patience.adjust(
-            agent, self.intercept_time, self.targets
-        )
+        # Use the shot finder's intercept directly; ground shots do not wait
+        # for a later contact through shot_patience.
         T = self.intercept_time - agent.time
         # Capping T above 0 to prevent division problems
         time_remaining = cap(T, 0.000001, 6)
