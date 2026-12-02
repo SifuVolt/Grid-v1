@@ -494,8 +494,8 @@ class wall_approach:
                     self.intercept_time, self.targets, fast_aerial=True
                 )
             elif self.selected_mode == "double":
-                next_routine = double_jump(
-                    self.intercept_time, self.targets
+                next_routine = Aerial(
+                    self.intercept_time, self.targets, fast_aerial=True
                 )
             else:
                 next_routine = jump_shot(
@@ -3981,12 +3981,13 @@ class fast_intercept_finder:
 
             constructors = {
                 0: ground_shot,
-                1: jump_shot,
-                2: double_jump
+                1: jump_shot
             }
             constructor = constructors.get(shot_type)
             if constructor is not None:
                 return constructor(intercept_time)
+            if shot_type == 2:
+                return Aerial(intercept_time, fast_aerial=True)
 
         return None
 
