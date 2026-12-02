@@ -1,7 +1,7 @@
 import virxrlcu
 from util.agent import VirxERLU
-from util.utils import (Vector, almost_equals, cap, cap_in_field, defaultDrive,
-                        defaultPD, lerp, math, peek_generator, side, sign,
+from util.utils import (Vector, almost_equals, cap, cap_in_field, defaultDrive, defaultPD, defaultThrottle,
+                        lerp, math, peek_generator, side, sign,
                         dodge_impulse)
 import random
 
@@ -433,217 +433,6 @@ class wall_dash:
         ):
             self.stop(agent, "failed to regain wall contact", manual)
             return
-
-class double_jump:
-    # Hits a target point at a target time towards a target direction
-    def __init__(self, intercept_time, targets=None):
-        self.ball_location = None
-        self.shot_vector = None
-        self.offset_target = None
-        self.intercept_time = intercept_time
-        self.targets = targets
-        # Flags for what part of the routine we are in
-        self.jumping = False
-        self.dodged = False
-        self.jump_time = -1
-        self.needed_jump_time = -1
-        self.counter = 0
-
-    def update(self, shot):
-        self.intercept_time = shot.intercept_time
-        self.targets = shot.targets
-    def needs_half_flip(self, agent):
-        if self.targets is None:
-            return False
-
-        if self.intercept_time <= agent.time:
-            return False
-
-        slice_n = round((self.intercept_time - agent.time) * 120) - 1
-
-        if slice_n < 0:
-            slice_n = 0
-
-        ball = agent.ball_prediction_struct.slices[slice_n].physics.location
-        ball_location = Vector(ball.x, ball.y, ball.z)
-
-        direction = (ball_location - agent.me.location).normalize()
-
-        shot_vector = direction.clamp2D(
-            (self.targets[0] - ball_location).normalize(),
-            (self.targets[1] - ball_location).normalize()
-        )
-
-        offset_target = ball_location - shot_vector * agent.best_shot_value
-
-        local_target = agent.me.local_location(offset_target)
-
-        return local_target.x < 0
-
-
-    def run(self, agent: VirxERLU):
-        # This routine is the same as jump_shot, but it's designed to hit the ball above 300uus and below 450uus without requiring boost
-        if not agent.shooting:
-            agent.shooting = True
-
-        T = self.intercept_time - agent.time
-        # Capping T above 0 to prevent division problems
-        time_remaining = cap(T, 0.000001, 6)
-
-        if not self.jumping or self.ball_location is None:
-            slice_n = round(T * 120) - 1
-            agent.dbg_2d(f"Shot slice #: {slice_n}")
-
-            ball = agent.ball_prediction_struct.slices[slice_n].physics.location
-            self.ball_location = Vector(ball.x, ball.y, ball.z)
-            self.needed_jump_time = virxrlcu.get_double_jump_time(ball.z - agent.me.location.z, agent.me.velocity.z, agent.gravity.z)
-
-        direction = (self.ball_location - agent.me.location).normalize()
-        self.shot_vector = direction if self.targets is None else direction.clamp2D((self.targets[0] - self.ball_location).normalize(), (self.targets[1] - self.ball_location).normalize())
-        self.offset_target = self.ball_location - (self.shot_vector * agent.best_shot_value)
-        agent.sphere(self.ball_location, 92.75)
-
-        car_to_ball = self.ball_location - agent.me.location
-        final_target = self.offset_target.copy().flatten()
-        Tj = T - self.needed_jump_time * 1.15
-        agent.dbg_2d(f"Needed jump time: {round(self.needed_jump_time, 2)}")
-
-        if Tj > 0 and self.targets is not None:
-            # whether we are to the left or right of the shot vector
-            side_of_shot = sign(self.shot_vector.cross(Vector(z=1)).dot(car_to_ball))
-            car_to_offset_target = final_target - agent.me.location
-            car_to_dodge_perp = car_to_offset_target.cross(Vector(z=side_of_shot))  # perpendicular
-
-            # The adjustment causes the car to circle around the dodge point in an effort to line up with the shot vector
-            # The adjustment slowly decreases to 0 as the bot nears the time to jump
-            adjustment = car_to_offset_target.angle2D(self.shot_vector) * Tj * 500  # size of adjustment
-            # we don't adjust the final target if we are already jumping
-            final_target += car_to_dodge_perp.normalize() * adjustment
-
-        distance_remaining = final_target.flat_dist(agent.me.location)
-
-        # Some adjustment to the final target to ensure it's inside the field and we don't try to drive through any goalposts or walls to reach it
-        final_target = cap_in_field(agent, final_target)
-        local_final_target = agent.me.local_location(final_target)
-
-        # whether we should go forwards or backwards
-        angle_to_target = abs(Vector(x=1).angle2D(local_final_target))
-        local_ball = agent.me.local_location(agent.ball.location)
-
-        direction = 1
-
-        if (
-            angle_to_target >= 1.6
-            and agent.me.local_velocity().x <= 1000
-            and local_ball.x < -250
-        ):
-            direction = -1
-
-        # drawing debug lines to show the dodge point and final target (which differs due to the adjustment)
-        agent.line(agent.me.location, self.offset_target, agent.renderer.white)
-        agent.line(self.offset_target-Vector(z=100), self.offset_target+Vector(z=100), agent.renderer.green)
-        agent.line(final_target-Vector(z=100), final_target+Vector(z=100), agent.renderer.purple)
-
-        vf = agent.me.velocity + agent.gravity * T
-
-        distance_remaining = agent.me.local_location(self.offset_target).x if agent.me.airborne else distance_remaining
-        distance_remaining -= agent.me.hitbox.length / 3
-        speed_required = distance_remaining / time_remaining
-        agent.dbg_2d(f"Speed required: {round(speed_required, 2)}")
-
-        ball_speed_toward_shot = agent.ball.velocity.dot(self.shot_vector)
-
-        if (
-            speed_required < 1900
-            and agent.me.boost > 50
-            and T > 2
-            and distance_remaining > 2560
-            and ball_speed_toward_shot > 600    
-        ):
-            agent.dbg_2d(
-                f"Building speed | Ball speed toward shot: {round(ball_speed_toward_shot)}"
-            )
-            speed_required *= 0.75
-
-        if not self.jumping:
-            velocity = defaultDrive(agent, speed_required * direction, local_final_target)[1]
-            if velocity == 0: velocity = 1
-
-            local_offset_target = agent.me.local_location(self.offset_target.flatten())
-            local_vf = agent.me.local(vf.flatten())
-            time = distance_remaining / (velocity + dodge_impulse(agent))
-
-            if ((abs(velocity) < 100 and distance_remaining < agent.me.hitbox.length / 2) or (abs(local_offset_target.y) < 92 and direction * local_vf.x >= direction * (local_offset_target.x - agent.me.hitbox.length / 3) and direction * local_offset_target.x > 0)) and T <= self.needed_jump_time * 1.025:
-                self.jumping = True
-            elif agent.me.airborne:
-                agent.push(recovery(final_target if Tj > 0 else None))
-            elif T <= self.needed_jump_time or (Tj > 0 and distance_remaining > 50 and (not virxrlcu.double_jump_shot_is_viable(T, agent.boost_accel, tuple(agent.gravity), agent.me.get_raw(agent), self.offset_target.z, tuple((final_target - agent.me.location).normalize()), distance_remaining))):
-                # If we're out of time or the ball was hit away or we just can't get enough speed, pop
-                agent.pop()
-                agent.shooting = False
-                if agent.me.airborne:
-                    agent.push(ball_recovery())
-            elif agent.boost_amount != 'unlimited' and agent.me.boost < 48 and angle_to_target < 0.03 and velocity > 600 and time >= self.needed_jump_time * 1.15 + 1.75:
-                if agent.gravity.z < -450 and time < 5:
-                    agent.push(wave_dash(agent.me.local_location(self.offset_target)))
-                else:
-                    agent.push(flip(agent.me.local_location(self.offset_target)))
-            elif agent.boost_amount != 'unlimited' and angle_to_target >= 2 and velocity < 200 and time >= self.needed_jump_time * 1.15 + 2 and distance_remaining > 1280:
-                agent.push(flip(agent.me.local_location(self.offset_target), True))
-        else:
-            # Mark the time we started jumping so we know when to dodge
-            if self.jump_time == -1:
-                self.jump_time = agent.time
-
-            jump_elapsed = agent.time - self.jump_time
-            tau = jump_max_duration - jump_elapsed
-
-            xf = agent.me.location + agent.me.velocity * T + 0.5 * agent.gravity * T * T
-
-            if jump_elapsed == 0:
-                vf += agent.me.up * jump_speed
-                xf += agent.me.up * jump_speed * T
-
-            hf = vf
-            vf += agent.me.up * jump_acc * tau
-            xf += agent.me.up * jump_acc * tau * (T - 0.5 * tau)
-
-            hf += agent.me.up * jump_speed
-            vf += agent.me.up * jump_speed
-            xf += agent.me.up * jump_speed * (T - tau)
-
-            delta_x = self.offset_target - xf
-            d_direction = delta_x.normalize()
-
-            if direction == 1 and abs(agent.me.forward.dot(d_direction)) > 0.5:
-                delta_v = delta_x.dot(agent.me.forward) / T
-                if agent.me.boost > 0 and delta_v >= agent.boost_accel * min_boost_time:
-                    agent.controller.boost = True
-                else:
-                    agent.controller.throttle = cap(delta_v / (throttle_accel * min_boost_time), -1, 1)
-
-            if T <= -0.4 or (not agent.me.airborne and self.counter == 4):
-                agent.pop()
-                agent.shooting = False
-                agent.shot_weight = -1
-                agent.shot_time = -1
-                agent.push(ball_recovery())
-            elif jump_elapsed < jump_max_duration and hf.z <= self.offset_target.z:
-                agent.controller.jump = True
-            elif self.counter < 4:
-                self.counter += 1
-
-            if self.counter == 3:
-                agent.controller.jump = True
-            elif self.counter == 4:
-                defaultPD(agent, agent.me.local_location(self.offset_target) * direction, upside_down=True)
-
-            if self.counter < 3:
-                defaultPD(agent, agent.me.local_location(self.offset_target.flatten()) * direction)
-
-        l_vf = vf + agent.me.location
-        agent.line(l_vf-Vector(z=100), l_vf+Vector(z=100), agent.renderer.red)
-
 
 class Aerial:
     def __init__(self, intercept_time, targets=None, fast_aerial=True):
@@ -4453,8 +4242,8 @@ class wall_approach:
                     self.intercept_time, self.targets, fast_aerial=True
                 )
             elif self.selected_mode == "double":
-                next_routine = double_jump(
-                    self.intercept_time, self.targets
+                next_routine = Aerial(
+                    self.intercept_time, self.targets, fast_aerial=True
                 )
             else:
                 next_routine = jump_shot(
