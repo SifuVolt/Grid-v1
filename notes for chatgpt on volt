@@ -1479,3 +1479,14 @@ Important validation limits:
 - Wall jump launch timing now uses the Noob wall-specific `jump_time` plus confirmation that the car's up vector still points sufficiently along the selected wall normal. It no longer uses the ordinary ground-shot `close_enough/aligned` gate, whose local velocity-versus-position comparison is not appropriate for wall coordinates.
 - Ordinary non-wall jump shots retain their existing launch gate.
 - Static source inspection only; no compile or in-game validation has been run. When testing, inspect the `[NOOB WALL SHOT]` handoff line and `[RUST JUMP SHOT] launch` line to confirm the handoff occurs before the wall jump deadline.
+
+
+## 17. Restore original Noob Black wall-shot path; remove shot patience (2026-12-02)
+
+- User requested the wall shot be the original Noob Black implementation, with no extra wall-jump-shot extension and no shot patience.
+- Restored `wall_approach` from the recorded pre-wall-jump baseline commit `8a93d39bfba8ac640f7bc181267f4dfa44f5bf89`. It again uses Noob's dynamic goalward target height, wall jump-time equation, unfolded floor/wall route, wall driving, and original handoff to the normal `jump_shot`, `double_jump`, or `Aerial` routine. Its own original jump fallback is retained.
+- Restored `find_wall_drive` from the same baseline: Noob's dynamic target-height formula, reachability scan, original single-jump preference, double-jump fallback, and aerial boost budget. Kept the project's corrected ball radius of 91.25 in place of historical 92.75 constants.
+- Removed the extra `WallShot.noob_wall_plan` / King wall-plan methods and the wall-plan injection into `jump_shot`. The wall approach no longer modifies the normal jump-shot instance with a second wall-specific contact/launch controller. The ordinary Party Cannon wall-contact adjustment already present in the baseline jump-shot path remains.
+- Removed the `shot_patience` class and all of its calls/instance state from both `jump_shot` and `ground_shot`; selected intercept times are no longer delayed by that feature.
+- Static GitHub source inspection and re-fetch verification only. No local Python compile or in-game validation has been run. Confirm the Volt bot config is the one being launched before testing.
+- Commits: routines `ec567e0c9b7e74f87a3cb85b8f097554c172a776` (restore Noob baseline and remove patience), tools `0b295ec09dbcb33e26619eb542cd053c6a44d002` (restore original finder selection), routines `5580f52de8f3dfa916a3ae8b192dcff0a3230a35` (remove custom wall-dodge extension), routines `2497fa3c5072edc932fef5719cabbaa6385b6328` (indentation correction).
