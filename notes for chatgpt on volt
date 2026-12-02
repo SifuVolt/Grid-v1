@@ -1470,3 +1470,12 @@ Important validation limits:
 - The wall-distance qualification intentionally permits near-wall balls; it does not require the ball centre to be exactly on the collision plane. This is the jump-shot extension for balls close to, but not fully settled against, the wall.
 - The wall-shot contact radius is 91.25 units. Other unrelated shot tolerances are not changed by this wall-shot restoration.
 - No compile or in-game validation has been run.
+
+
+## 16. Wall-shot contact and launch timing correction (2026-12-02)
+
+- The Noob wall plan now keeps two distinct positions: `target_location` is the vertically compensated point used by the unfolded floor/wall route; `contact_target` is the actual physical car-centre contact target (ball minus the shot-direction standoff).
+- The jump-shot controller must aim at `contact_target`, not the route-compensated `target_location`. Using the latter as the physical contact target shifts the car's aim upward by `325 * jump_time^2` and can cause the car to miss the ball.
+- Wall jump launch timing now uses the Noob wall-specific `jump_time` plus confirmation that the car's up vector still points sufficiently along the selected wall normal. It no longer uses the ordinary ground-shot `close_enough/aligned` gate, whose local velocity-versus-position comparison is not appropriate for wall coordinates.
+- Ordinary non-wall jump shots retain their existing launch gate.
+- Static source inspection only; no compile or in-game validation has been run. When testing, inspect the `[NOOB WALL SHOT]` handoff line and `[RUST JUMP SHOT] launch` line to confirm the handoff occurs before the wall jump deadline.
