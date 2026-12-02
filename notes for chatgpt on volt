@@ -806,3 +806,13 @@ This file is the project handoff and change checklist. Read it before every code
 - Added eight unit tests for own-wall/goal-mouth exclusion, side/opponent-back-wall acceptance, jump-time branches, unfolding transforms, boost-aware 120 Hz travel profile, a full reachable single-jump scan, and airborne wall-attachment gating.
 - Rust commits: initial planner `39cb9041960ee46c02bc89bddf5a6a10a276d95c`; scan edge-case corrections `0e18a1d8bbd2aa3c31f0fd3d8cdb7d1b6ce490fb`, `c3f67c23560989356c5dd373d520d39e20df2448`, `6d937901e1c202ddd7cad3cab68dab9c2df9d3ac`; module registration `c1b62636b18bbf57b275ba0214ffedc5c89f5db6`; prediction cadence documentation `1ff5bcc618b45b8c14254a3737224e3efee7fbf0`.
 - Static source review and GitHub re-fetch only. This file has not been compiled or run locally. Expected test count after pulling: 40 (32 previous + 8 new).
+
+
+## Main branch — replace the standalone double-jump shot with Aerial (2026-12-03)
+
+- The requested source is the `main` branch file `new routines for bot`. Its full `Aerial` class is the source of truth for this migration; it is substantially more complete than the older `Aerial` implementation previously present in `util/routines.py`.
+- Ported that complete `Aerial` class into the active runtime module `util/routines.py`, including its Party Cannon launch/reachability, fast-aerial second-jump sequence, wall takeoff, hitbox contact, shot direction, boost and flight control. Added the existing `defaultThrottle` utility import required by its wall-drive path.
+- Removed the standalone `double_jump` shot routine from both `new routines for bot` and `util/routines.py`. Parser shot type 2 is still detected as a double-jump-height candidate, but both targeted and untargeted shot finders now execute it through `Aerial(..., fast_aerial=True)`. Parser shot type 3 retains its parser-selected fast/normal Aerial mode.
+- The wall-approach `double` mode now hands off to the fast Aerial controller in both routine files. Its King's wall-plan double-jump reachability flag is retained as planning data; it no longer dispatches the removed standalone routine.
+- `util/agent.py` and `main.py` no longer classify a standalone `double_jump` class as an active stack routine. The shot finder keeps the parser's double-jump candidate flag because it now selects Aerial's fast second-jump option.
+- These edits target `main` only. They do not change `partycannon-python-port`. Static source checks only; no Python compile or in-game test has been run.
