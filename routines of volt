@@ -5147,7 +5147,30 @@ class WallShot:
         # Its double-jump execution drives to the ball centre; the 91.25
         # radius is used separately by the finder for the reachability test.
         standoff = 0.0 if double_jump else 134.85
-plan
+        contact_target = ball - shot_direction * standoff
+        target = contact_target.copy()
+        wall_distance = min(
+            4096.0 - abs(target.x),
+            5120.0 - abs(target.y)
+        )
+        jump_time, _ = wall_approach._jump_time_wall(
+            wall_distance, 1 if double_jump else 0
+        )
+
+        # This vertical compensation belongs only to Noob's unfolded
+        # floor-to-wall route. It is not the physical contact point for the
+        # jump controller; using it there shifts the car's aim above the ball.
+        target += Vector(z=325.0 * jump_time * jump_time)
+
+        return {
+            "surface_name": "side_wall" if axis == "x" else "back_wall",
+            "surface_normal": normal,
+            "shot_direction": shot_direction,
+            "dodge_direction": shot_direction,
+            "contact_target": contact_target,
+            "target_location": target,
+            "jump_time": jump_time
+        }
 
     @staticmethod
     def nearest_wall(point):
@@ -5503,7 +5526,11 @@ class jump_shot:
                 wall_plan = self.wall_plan
 
         if wall_plan is not None and self.wall_plan_enabled:
-contact target
+            self.shot_vector = wall_plan["shot_direction"]
+            self.offset_target = wall_plan.get(
+                "contact_target", wall_plan["target_location"]
+            )
+            self.wall_shot_active = True
             self.wall_shot_normal = wall_plan["surface_normal"]
             self.wall_dodge_direction = wall_plan["dodge_direction"]
             self.needed_jump_time = wall_plan["jump_time"]
@@ -5665,7 +5692,23 @@ contact target
                 )
                 and local_offset_target.x > 0
             )
-wall launch gate
+            if self.wall_shot_active:
+                # Wall launch timing comes from Noob's wall-normal jump model.
+                # The ground-shot velocity/position alignment gate is not
+                # valid for this different surface coordinate frame.
+                wall_surface_ready = (
+                    self.wall_shot_normal is not None
+                    and agent.me.up.dot(self.wall_shot_normal) > 0.34
+                )
+                normal_ready = (
+                    wall_surface_ready
+                    and T <= self.needed_jump_time * 1.08
+                )
+            else:
+                normal_ready = (
+                    (close_enough or aligned)
+                    and T <= self.needed_jump_time * 1.08
+                )
 
             if normal_ready and runtime_reachable:
                 self.quick_shot = T <= 0.45
