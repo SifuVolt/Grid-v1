@@ -1735,16 +1735,18 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         best_targets
     )
 
-    if best_shot["shot_type"] == 3:
+    if best_shot["shot_type"] in (2, 3):
+        # Double-jump candidates use the same Aerial controller as aerial
+        # candidates, with fast mode explicitly enabled for shot type 2.
         routine = Aerial(
             best_intercept_time,
             best_targets,
-            best_shot["fast"],
+            True if best_shot["shot_type"] == 2 else best_shot["fast"],
         )
     elif best_shot["shot_type"] in (0, 1) and can_jump:
         routine = jump_shot(best_intercept_time, best_targets)
     else:
-        shot_routines = [ground_shot, jump_shot, double_jump]
+        shot_routines = [ground_shot, jump_shot]
         routine = shot_routines[best_shot["shot_type"]](
             best_intercept_time,
             best_targets
@@ -2108,10 +2110,14 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
     if best_shot is None:
         return None
     time_to_intercept = best_intercept_time - agent.time
-    if best_shot['shot_type'] == 3:
+    if best_shot['shot_type'] in (2, 3):
+        # Double-jump candidates share Aerial's fast-jump execution path.
         routine = Aerial(
             best_intercept_time,
-            fast_aerial=best_shot['fast'],
+            fast_aerial=(
+                True if best_shot['shot_type'] == 2
+                else best_shot['fast']
+            ),
         )
         contact = select_ball_contact(
             agent,
@@ -2126,8 +2132,7 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
 
     shot_switch = [
         ground_shot,
-        jump_shot,
-        double_jump
+        jump_shot
     ]
 
     return shot_switch[best_shot['shot_type']](
