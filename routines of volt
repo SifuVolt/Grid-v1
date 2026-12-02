@@ -208,11 +208,12 @@ class wave_dash:
 
 class wall_approach:
     """
-    Noob Black wall-shot geometry with Volt's unfolded floor-to-wall route.
+    Noob Black wall-shot execution adapted to Volt's routine stack.
 
-    The routine refreshes Noob Black's wall-relative contact and jump plan,
-    drives to the corresponding unfolded floor/wall point, then hands the
-    validated plan to Volt's jump-shot or aerial controller.
+    The finder supplies a contact that passed Noob's wall transforms and
+    120 Hz reachability test. This routine drives to the corresponding
+    unfolded floor/wall point, then hands the contact to Volt's existing
+    jump-shot or aerial controller.
     """
 
     def __init__(
@@ -226,8 +227,6 @@ class wall_approach:
         self.start_time = -1.0
         self.last_debug_time = -1.0
         self.handed_off = False
-        self.wall_plan = None
-        self.wall_plan_update_time = -1.0
 
     def update(self, shot):
         self.intercept_time = shot.intercept_time
@@ -371,44 +370,29 @@ class wall_approach:
             return
 
         goal = agent.foe_goal.location
-        target_height = (
-            470.0 if ball.y * side(agent.team) <= 0 else 300.0
+        deviation = abs(ball.y - goal.y)
+        target_height = deviation * math.tan(
+            min(deviation / 5120.0, 1.0) * math.pi / 4.0
         )
         shot_target = Vector(goal.x, goal.y, target_height)
-        if (
-            self.wall_plan is None
-            or self.wall_plan_update_time < 0
-            or (
-                agent.time - self.wall_plan_update_time >= 0.2
-                and T > self.wall_plan["jump_time"] + 0.2
-            )
-        ):
-            self.wall_plan = WallShot.noob_wall_plan(
-                agent, ball, shot_target,
-                double_jump=self.selected_mode == "double"
-            )
-            self.wall_plan_update_time = agent.time
-        wall_plan = self.wall_plan
-        if wall_plan is None:
+        shot_direction = (shot_target - ball).normalize()
+        if shot_direction.magnitude() < 0.001:
             agent.pop()
             agent.shooting = False
-            print("[NOOB WALL SHOT] Abort: no valid wall surface plan", flush=True)
             return
-        expected_normal = (
-            Vector(-wall_side, 0, 0)
-            if axis == "x" else Vector(0, -wall_side, 0)
+
+        contact_offset = (
+            91.25 if self.selected_mode in {"double", "aerial"}
+            else 134.85
         )
-        if wall_plan["surface_normal"].dot(expected_normal) < 0.75:
-            agent.pop()
-            agent.shooting = False
-            print(
-                f"[NOOB WALL SHOT] Abort: surface mismatch {wall_plan['surface_name']}",
-                flush=True
-            )
-            return
-        shot_direction = wall_plan["shot_direction"]
-        target_og_pos = wall_plan["target_location"]
-        jump_time = wall_plan["jump_time"]
+        target_og_pos = ball - shot_direction * contact_offset
+        jump_index = 1 if self.selected_mode == "double" else 0
+        jump_time, _ = self._jump_time_wall(
+            min(4096.0 - abs(target_og_pos.x),
+                5120.0 - abs(target_og_pos.y)),
+            jump_index
+        )
+        target_og_pos += Vector(z=325.0 * jump_time * jump_time)
 
         # Noob Black unfolds the floor-to-wall and wall-to-corner geometry
         # before measuring distance. This is the key part of its wall-shot
@@ -501,11 +485,6 @@ class wall_approach:
                 next_routine = jump_shot(
                     self.intercept_time, self.targets
                 )
-                next_routine.wall_plan_enabled = True
-                next_routine.wall_plan_mode = self.selected_mode
-                next_routine.wall_plan_target = shot_target
-                next_routine.approach_stage = 1
-                next_routine.approach_initialized = True
             agent.push(next_routine)
             print(
                 f"[NOOB WALL SHOT] Handoff mode={self.selected_mode} "
@@ -514,6 +493,9 @@ class wall_approach:
                 flush=True
             )
             return
+
+        if not car.airborne and T <= jump_time and local_angle <= math.pi / 2:
+            agent.controller.jump = True
 
         if car.airborne:
             # Track the ball from the car's nose while the wall shot is
@@ -4635,287 +4617,6 @@ class kickoff_boost:
         agent.controller.boost = False
 
 
-class shot_patience:
-    """
-    Car-aware shot timing adjustment.
-
-    Patience may delay a contact only when the later ball position improves
-    the approach/shot geometry, remains reachable with the car's real boost
-    budget and turn-in cost, and is not obviously conceded to an opponent.
-    """
-
-    def __init__(self):
-        self.applied = False
-
-    @staticmethod
-    def _travel_time(car, target, boost_reserve=0.0):
-        """Conservative ground ETA including heading, acceleration and boost."""
-        delta = (target - car.location).flatten()
-        distance = delta.magnitude()
-        if distance <= 1:
-            return 0.0
-
-        direction = delta.normalize()
-        velocity = car.velocity.flatten()
-        speed = velocity.magnitude()
-        forward = car.forward.flatten()
-
-        if forward.magnitude() < 0.001:
-            heading_error = math.pi
-        else:
-            heading_error = math.acos(cap(
-                forward.normalize().dot(direction), -1, 1
-            ))
-
-        # A high-speed car cannot instantly rotate onto a new line.
-        turn_rate = 2.0 if speed > 1400 else 3.2
-        turn_time = heading_error / turn_rate
-        projected_speed = max(0.0, velocity.dot(direction))
-        turn_speed_factor = max(
-            0.45, math.cos(min(math.pi, heading_error) * 0.5)
-        )
-        entry_speed = min(
-            2300.0,
-            max(projected_speed, speed * 0.15)
-        ) * turn_speed_factor
-
-        boost = max(0.0, float(getattr(car, "boost", 0.0)))
-        usable_boost = max(0.0, boost - boost_reserve)
-        boost_time = min(
-            usable_boost / 33.3333333333,
-            max(0.0, (2300.0 - entry_speed) / 991.0)
-        )
-
-        boosted_distance = (
-            entry_speed * boost_time
-            + 0.5 * 991.0 * boost_time * boost_time
-        )
-        if boosted_distance >= distance and boost_time > 0:
-            discriminant = max(
-                0.0,
-                entry_speed * entry_speed + 2.0 * 991.0 * distance
-            )
-            drive_time = (
-                math.sqrt(discriminant) - entry_speed
-            ) / 991.0
-            return turn_time + max(0.0, drive_time) + 0.12
-
-        remaining = max(0.0, distance - boosted_distance)
-        speed_after_boost = min(
-            2300.0, entry_speed + 991.0 * boost_time
-        )
-        # Throttle-only acceleration is deliberately conservative so an
-        # empty-boost car is never treated as if it gained a free speed bonus.
-        base_acceleration = 900.0
-        time_to_cap = max(
-            0.0, (2300.0 - speed_after_boost) / base_acceleration
-        )
-        distance_to_cap = (
-            speed_after_boost * time_to_cap
-            + 0.5 * base_acceleration * time_to_cap * time_to_cap
-        )
-        if remaining <= distance_to_cap:
-            discriminant = max(
-                0.0,
-                speed_after_boost * speed_after_boost
-                + 2.0 * base_acceleration * remaining
-            )
-            drive_time = (
-                math.sqrt(discriminant) - speed_after_boost
-            ) / base_acceleration
-        else:
-            drive_time = (
-                time_to_cap
-                + (remaining - distance_to_cap) / 2300.0
-            )
-
-        return turn_time + boost_time + drive_time + 0.12
-
-    def _approach_eta(self, agent, ball_position, shot_direction, time_left):
-        contact_distance = max(
-            120.0,
-            min(300.0, float(getattr(agent, "best_shot_value", 180.0)))
-        )
-        contact_target = ball_position - shot_direction * contact_distance
-        drive_target = _shot_approach_target(
-            agent, ball_position, contact_target,
-            shot_direction, time_left
-        )
-        # Retain a small boost reserve instead of spending every last unit
-        # just to make a speculative later contact.
-        boost = max(0.0, float(getattr(agent.me, "boost", 0.0)))
-        reserve = min(8.0, boost * 0.5)
-        return self._travel_time(agent.me, drive_target, reserve)
-
-    def adjust(self, agent, intercept_time, targets=None):
-        if self.applied:
-            return intercept_time
-
-        prediction = getattr(agent, "ball_prediction_struct", None)
-        slices = getattr(prediction, "slices", None) if prediction is not None else None
-        if not slices:
-            return intercept_time
-
-        current_time = max(0.0, intercept_time - agent.time)
-        start = max(
-            0, min(round(current_time * 120) - 1, len(slices) - 1)
-        )
-        if start >= len(slices) - 1:
-            return intercept_time
-
-        current = slices[start]
-        current_pos = Vector(
-            current.physics.location.x,
-            current.physics.location.y,
-            current.physics.location.z
-        )
-        current_vel = Vector(
-            current.physics.velocity.x,
-            current.physics.velocity.y,
-            current.physics.velocity.z
-        )
-        goal = agent.foe_goal.location
-        current_shot_direction = (
-            Vector(goal.x, goal.y, 0) - current_pos.flatten()
-        ).normalize()
-        car_to_ball = (
-            current_pos.flatten() - agent.me.location.flatten()
-        ).normalize()
-        current_alignment = (
-            car_to_ball.dot(current_shot_direction)
-            if current_shot_direction.magnitude() > 0.001 else -1.0
-        )
-
-        x = current_pos.x
-        alignment_wait = (
-            abs(x) < 3000
-            and abs(x) - 890 + 91.25 * math.sqrt(2)
-                > abs(current_pos.y - goal.y)
-            and current_vel.x * sign(x) < 0
-        )
-        falling_wait = current_pos.z > 180 and current_vel.z < -80
-        approach_wait = current_alignment < 0.82
-
-        if not alignment_wait and not falling_wait and not approach_wait:
-            return intercept_time
-
-        current_eta = self._approach_eta(
-            agent, current_pos, current_shot_direction, current_time
-        )
-        max_wait = 1.5
-        max_future_time = min(
-            5.0, current_time + max_wait
-        )
-        max_index = min(
-            len(slices) - 1,
-            max(start + 1, round(max_future_time * 120) - 1)
-        )
-
-        best_candidate = None
-        best_score = 0.12
-        for i in range(start + 1, max_index + 1):
-            future = slices[i]
-            pos = Vector(
-                future.physics.location.x,
-                future.physics.location.y,
-                future.physics.location.z
-            )
-            vel = Vector(
-                future.physics.velocity.x,
-                future.physics.velocity.y,
-                future.physics.velocity.z
-            )
-            future_time = (i + 1) / 120
-            delay = future_time - current_time
-            if delay < 0.15:
-                continue
-
-            shot_direction = (
-                Vector(goal.x, goal.y, 0) - pos.flatten()
-            ).normalize()
-            if shot_direction.magnitude() < 0.001:
-                continue
-
-            future_car_to_ball = (
-                pos.flatten() - agent.me.location.flatten()
-            ).normalize()
-            future_alignment = future_car_to_ball.dot(shot_direction)
-            alignment_gain = future_alignment - current_alignment
-
-            aligned = (
-                alignment_wait
-                and abs(pos.x) - 890 + 91.25 * math.sqrt(2)
-                    <= abs(pos.y - goal.y)
-            )
-            fallen = (
-                falling_wait and pos.z <= 180 and vel.z <= 80
-            )
-            better_approach = (
-                approach_wait
-                and future_alignment >= max(0.68, current_alignment + 0.12)
-            )
-            if not (aligned or fallen or better_approach):
-                continue
-
-            approach_eta = self._approach_eta(
-                agent, pos, shot_direction, future_time
-            )
-            # Include a reaction/steering margin. If the car cannot get to
-            # the actual approach point, this future slice is not patience;
-            # it is simply a missed contact.
-            if approach_eta + 0.12 > future_time:
-                continue
-
-            # Do not wait for a ball that an opponent can comfortably reach
-            # first. Opponent ETA is intentionally conservative and uses its
-            # observed boost rather than assuming our boost budget.
-            beaten_to_ball = False
-            for foe in getattr(agent, "foes", ()):
-                foe_eta = self._travel_time(
-                    foe, Vector(pos.x, pos.y, 0), 0.0
-                )
-                if foe_eta + 0.10 < future_time:
-                    beaten_to_ball = True
-                    break
-            if beaten_to_ball:
-                continue
-
-            score = (
-                max(0.0, alignment_gain) * 1.5
-                + (0.16 if aligned else 0.0)
-                + (0.12 if fallen else 0.0)
-                - delay * 0.18
-            )
-            # If the current contact is already reachable, require a
-            # meaningful geometry gain before sacrificing the earlier shot.
-            if current_eta + 0.12 <= current_time:
-                score -= 0.10
-            if score > best_score:
-                best_score = score
-                best_candidate = (
-                    future_time, pos, score,
-                    "approach_angle" if better_approach
-                    else ("goal_alignment" if aligned else "falling_ball"),
-                    approach_eta, future_alignment
-                )
-
-        if best_candidate is None:
-            return intercept_time
-
-        future_time, pos, score, reason, approach_eta, future_alignment = best_candidate
-        self.applied = True
-        new_time = agent.time + future_time
-        print(
-            f"[SHOT PATIENCE] reason={reason} "
-            f"old_T={current_time:.2f} new_T={future_time:.2f} "
-            f"eta={approach_eta:.2f} boost={agent.me.boost:.0f} "
-            f"align={current_alignment:.2f}->{future_alignment:.2f} "
-            f"score={score:.2f} "
-            f"ball=({pos.x:.0f},{pos.y:.0f},{pos.z:.0f})",
-            flush=True
-        )
-        return new_time
-
 
 class WallShot:
     """
@@ -4923,254 +4624,6 @@ class WallShot:
     The arena wall planes are used only to identify nearby vertical surfaces;
     normal floor and ceiling contacts keep their existing handling.
     """
-
-    @staticmethod
-    def _king_wall_surface(point):
-        root_half = math.sqrt(0.5)
-        candidates = []
-        for wall_side in (-1, 1):
-            normal = Vector(-wall_side, 0, 0)
-            projected = Vector(
-                wall_side * 4096,
-                cap(point.y, -5120, 5120),
-                cap(point.z, 0, 1950)
-            )
-            candidates.append((point.dist(projected), "side_wall", normal, projected))
-        for wall_side in (-1, 1):
-            normal = Vector(0, -wall_side, 0)
-            if abs(point.x) <= 890 and point.z >= 640:
-                projected = Vector(
-                    cap(point.x, -890, 890), wall_side * 5120,
-                    cap(point.z, 640, 1950)
-                )
-                candidates.append((point.dist(projected), "backboard", normal, projected))
-            else:
-                for x_side in (-1, 1):
-                    centre_x = x_side * 1986
-                    projected = Vector(
-                        cap(point.x, centre_x - 1027, centre_x + 1027),
-                        wall_side * 5120,
-                        cap(point.z, 0, 1950)
-                    )
-                    candidates.append((point.dist(projected), "back_wall", normal, projected))
-        # RedUtils' finite diagonal corner planes. The current wall-drive
-        # unfolding route cannot traverse a corner, so these are rejected.
-        corner_data = [
-            (1, 1, Vector(-root_half, -root_half, 0), Vector(-root_half, root_half, 0)),
-            (-1, 1, Vector(root_half, -root_half, 0), Vector(root_half, root_half, 0)),
-            (-1, -1, Vector(root_half, root_half, 0), Vector(root_half, -root_half, 0)),
-            (1, -1, Vector(-root_half, root_half, 0), Vector(-root_half, -root_half, 0))
-        ]
-        for xs, ys, normal, tangent in corner_data:
-            centre = Vector(xs * 3520, ys * 4544, 975)
-            relative = point - centre
-            projected = (
-                centre
-                + tangent * cap(tangent.dot(relative), -814.5, 814.5)
-                + Vector(0, 0, cap(relative.z, -975, 975))
-            )
-            candidates.append((point.dist(projected), "corner", normal, projected))
-        best = min(candidates, key=lambda item: item[0])
-        return best[1], best[2], best[3]
-
-    @staticmethod
-    def _king_shot_power(value):
-        value = cap(value, 0, 4600)
-        if value <= 500:
-            return 0.65
-        if value <= 2300:
-            return 0.65 + (0.55 - 0.65) * ((value - 500) / 1800)
-        return 0.55 + (0.3 - 0.55) * ((value - 2300) / 4600)
-
-    @staticmethod
-    def _king_time_to_jump(normal, height, gravity_world, double_jump=False):
-        gravity = normal.dot(gravity_world)
-        if abs(gravity) < 0.001:
-            gravity = -0.001
-        duration = 0.2
-        jump_velocity = 291.667
-        jump_acceleration = 1458.333
-        sticky_acceleration = 325.0
-        base_height = (
-            jump_velocity * duration
-            + jump_acceleration * duration * duration / 2
-            - sticky_acceleration * 0.05 * (duration - 0.025)
-            + gravity * duration * duration / 2
-        )
-        multiplier = 2 if double_jump else 1
-        velocity_after_jump = (
-            jump_velocity * multiplier - 16.25
-            + (gravity + jump_acceleration) * duration
-        )
-        final_velocity = math.sqrt(max(
-            velocity_after_jump * velocity_after_jump
-            + 2 * gravity * (height - base_height), 0
-        ))
-        if height < base_height:
-            low_velocity = math.sqrt(max(
-                (jump_velocity - 16.25) ** 2
-                + 2 * (gravity + jump_acceleration) * height, 0
-            ))
-            return (low_velocity - jump_velocity + 16.25) / (
-                gravity + jump_acceleration
-            )
-        return duration + (final_velocity - velocity_after_jump) / gravity
-
-    @staticmethod
-    def _king_predict_rotation(acceleration, time):
-        maximum = 5.5
-        if acceleration * time > maximum:
-            ramp = maximum / acceleration
-            return acceleration * 0.5 * ramp * ramp + maximum * (time - ramp)
-        return acceleration * 0.5 * time * time
-
-    @classmethod
-    def king_wall_plan(
-        cls, agent, ball, ball_velocity, time_remaining, shot_target,
-        double_jump=False
-    ):
-        """Noob Black wall-shot target and jump-time calculation for wall contacts."""
-        if time_remaining <= 0.05:
-            return None
-        car_to_ball = (ball - agent.me.location).flatten()
-        if car_to_ball.magnitude() < 1:
-            return None
-        car_final_velocity = (
-            (ball - agent.me.location) / time_remaining
-            + car_to_ball.normalize() * 500
-        ).cap(0, 2300)
-        velocity_for_power = (car_final_velocity * 6 + ball_velocity) / 7
-        goal_direction = (shot_target - ball).flatten().normalize()
-        velocity_difference = (car_final_velocity - ball_velocity).magnitude()
-        scoring_speed = cap(
-            velocity_difference * cls._king_shot_power(velocity_difference)
-            + velocity_for_power.dot(goal_direction), 500, 6000
-        )
-        time_to_score = ball.flatten().dist(shot_target.flatten()) / scoring_speed
-        predicted_ball_velocity = (car_final_velocity + ball_velocity * 2) / 3
-        predicted_after_hit = (
-            ball + predicted_ball_velocity * time_to_score
-            + agent.gravity * (0.5 * time_to_score * time_to_score)
-        )
-        shot_direction = (shot_target - predicted_after_hit).normalize()
-
-        surface_name, normal, ball_surface = cls._king_wall_surface(ball)
-        if surface_name == "corner":
-            return None
-        target = ball - shot_direction * 165
-        target_surface_name, target_surface_normal, target_surface = cls._king_wall_surface(target)
-        if target_surface_normal.dot(normal) < 0.75:
-            return None
-        target_height = (target - target_surface).dot(normal)
-        shot_angle = math.asin(cap(shot_direction.dot(normal), -1, 1))
-        jump_time_for_angle = cls._king_time_to_jump(
-            normal, max(target_height, 50) - 17, agent.gravity, double_jump
-        )
-        dodge_angle = min(
-            shot_angle + 0.25,
-            math.pi * 0.4,
-            max(cls._king_predict_rotation(12.46, jump_time_for_angle) + 0.2, 0.6)
-        )
-        flat_direction = shot_direction - normal * shot_direction.dot(normal)
-        if flat_direction.magnitude() < 0.001:
-            return None
-        flat_direction = flat_direction.normalize()
-        shot_direction = (
-            flat_direction * math.cos(dodge_angle - 0.25)
-            + normal * math.sin(dodge_angle - 0.25)
-        ).normalize()
-        dodge_direction = (
-            flat_direction * math.cos(dodge_angle)
-            + normal * math.sin(dodge_angle)
-        ).normalize()
-
-        target = ball - shot_direction * 165
-        _, _, target_surface = cls._king_wall_surface(target)
-        ball_height = (ball - ball_surface).dot(normal)
-        target_height = (target - target_surface).dot(normal)
-        if target_height < 40:
-            angle = math.asin(cap((ball_height - 40) / 165, -1, 1))
-            shot_direction = (
-                flat_direction * math.cos(angle) + normal * math.sin(angle)
-            ).normalize()
-            dodge_direction = (
-                flat_direction * math.cos(angle + 0.25)
-                + normal * math.sin(angle + 0.25)
-            ).normalize()
-            target = ball - shot_direction * 165
-            target_surface_name, target_surface_normal, target_surface = cls._king_wall_surface(target)
-            if target_surface_normal.dot(normal) < 0.75:
-                return None
-            target_height = (target - target_surface).dot(normal)
-
-        jump_time = cls._king_time_to_jump(
-            normal, max(target_height, 40) - 17, agent.gravity, double_jump
-        )
-        if normal.dot(Vector(z=1)) < 0.95:
-            target = target.flatten() + Vector(
-                z=ball.z + cap(target.z - ball.z, -120, 120)
-            )
-            target -= agent.gravity * (0.5 * jump_time * jump_time)
-
-        return {
-            "surface_name": surface_name,
-            "surface_normal": normal,
-            "shot_direction": shot_direction,
-            "dodge_direction": dodge_direction,
-            "target_location": target,
-            "jump_time": jump_time
-        }
-
-    @classmethod
-    def noob_wall_plan(cls, agent, ball, shot_target, double_jump=False):
-        """
-        Noob Black wall-shot contact plan.
-
-        The target is offset along the goal shot vector, jump time is derived
-        from distance to the wall, and the vertical jump displacement is
-        applied before the existing floor/wall unfolding route is used.
-        """
-        surface = wall_approach._wall_surface(ball, agent.team)
-        if surface is None:
-            return None
-
-        axis, wall_side, _ = surface
-        normal = (
-            Vector(-wall_side, 0, 0)
-            if axis == "x" else Vector(0, -wall_side, 0)
-        )
-        shot_direction = (shot_target - ball).normalize()
-        if shot_direction.magnitude() < 0.001:
-            return None
-
-        # Noob's wall routine uses a 134.85-unit single-jump standoff.
-        # Its double-jump execution drives to the ball centre; the 91.25
-        # radius is used separately by the finder for the reachability test.
-        standoff = 0.0 if double_jump else 134.85
-        contact_target = ball - shot_direction * standoff
-        target = contact_target.copy()
-        wall_distance = min(
-            4096.0 - abs(target.x),
-            5120.0 - abs(target.y)
-        )
-        jump_time, _ = wall_approach._jump_time_wall(
-            wall_distance, 1 if double_jump else 0
-        )
-
-        # This vertical compensation belongs only to Noob's unfolded
-        # floor-to-wall route. It is not the physical contact point for the
-        # jump controller; using it there shifts the car's aim above the ball.
-        target += Vector(z=325.0 * jump_time * jump_time)
-
-        return {
-            "surface_name": "side_wall" if axis == "x" else "back_wall",
-            "surface_normal": normal,
-            "shot_direction": shot_direction,
-            "dodge_direction": shot_direction,
-            "contact_target": contact_target,
-            "target_location": target,
-            "jump_time": jump_time
-        }
 
     @staticmethod
     def nearest_wall(point):
@@ -5270,15 +4723,8 @@ class jump_shot:
         self.needed_jump_time = -1
         self._orientation_logged = False
         self.quick_shot = False
-        self.patience = shot_patience()
-        self.patience_applied = False
         self.wall_shot_active = False
         self.wall_shot_normal = None
-        self.wall_plan_enabled = False
-        self.wall_plan_mode = "single"
-        self.wall_plan = None
-        self.wall_plan_last_update = -1.0
-        self.wall_plan_target = None
         self.wall_dodge_direction = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
@@ -5416,7 +4862,6 @@ class jump_shot:
         self.targets = shot.targets
         self._contact_aim.intercept_time = shot.intercept_time
         self._contact_aim.targets = shot.targets
-        self.patience_applied = False
     def needs_half_flip(self, agent):
         if self.targets is None:
             return False
@@ -5451,14 +4896,6 @@ class jump_shot:
     def run(self, agent: VirxERLU):
         if not agent.shooting:
             agent.shooting = True
-
-        # Rust applies shot_patience once when the routine first owns the
-        # intercept. Do not keep moving the committed intercept every packet.
-        if not getattr(self, "patience_applied", False):
-            self.intercept_time = self.patience.adjust(
-                agent, self.intercept_time, self.targets
-            )
-            self.patience_applied = True
 
         T = self.intercept_time - agent.time
         time_remaining = cap(T, 0.000001, 6)
@@ -5501,40 +4938,6 @@ class jump_shot:
                 agent.gravity.z
             )
 
-        wall_plan = self.wall_plan
-        if self.wall_plan_enabled and not self.jumping:
-            if (
-                self.wall_plan is None
-                or self.wall_plan_last_update < 0
-                or (
-                    agent.time - self.wall_plan_last_update >= 0.2
-                    and T > self.wall_plan["jump_time"] + 0.2
-                )
-            ):
-                wall_plan = WallShot.noob_wall_plan(
-                    agent, self.ball_location,
-                    self.wall_plan_target or goal_aim,
-                    double_jump=self.wall_plan_mode == "double"
-                )
-                self.wall_plan_last_update = agent.time
-                if wall_plan is None:
-                    self.wall_plan_enabled = False
-                    self.wall_plan = None
-                else:
-                    self.wall_plan = wall_plan
-            else:
-                wall_plan = self.wall_plan
-
-        if wall_plan is not None and self.wall_plan_enabled:
-            self.shot_vector = wall_plan["shot_direction"]
-            self.offset_target = wall_plan.get(
-                "contact_target", wall_plan["target_location"]
-            )
-            self.wall_shot_active = True
-            self.wall_shot_normal = wall_plan["surface_normal"]
-            self.wall_dodge_direction = wall_plan["dodge_direction"]
-            self.needed_jump_time = wall_plan["jump_time"]
-        else:
             goal_shot_direction = (
                 goal_aim - self.ball_location
             ).flatten().normalize()
@@ -5561,8 +4964,7 @@ class jump_shot:
             self.wall_dodge_direction = None
             self.offset_target = self._contact_aim._party_cannon_hitbox_target(
                 agent, self.ball_location, self.shot_vector
-            )
-
+            
         self.contact_approach_target = self.offset_target.copy()
         self.contact_point = self.ball_location - self.shot_vector * 91.25
 
@@ -5668,17 +5070,14 @@ class jump_shot:
 
             # Keep the existing VirxERLU CLib jump-shot viability check as
             # the Python-side equivalent of Rust's runtime reachability gate.
-            runtime_reachable = (
-                wall_plan is not None
-                or virxrlcu.jump_shot_is_viable(
-                    T,
-                    agent.boost_accel,
-                    tuple(agent.gravity),
-                    agent.me.get_raw(agent),
-                    self.offset_target.z,
-                    tuple((final_target - agent.me.location).normalize()),
-                    distance_remaining
-                )
+            runtime_reachable = virxrlcu.jump_shot_is_viable(
+                T,
+                agent.boost_accel,
+                tuple(agent.gravity),
+                agent.me.get_raw(agent),
+                self.offset_target.z,
+                tuple((final_target - agent.me.location).normalize()),
+                distance_remaining
             )
 
             close_enough = (
@@ -6009,7 +5408,6 @@ class ground_shot:
         self.intercept_time = intercept_time
         self.targets = targets
         self.goal_aim_point = None
-        self.patience = shot_patience()
         self.contact_point = None
         self.contact_approach_target = None
         self.contact_normal = None
@@ -6052,9 +5450,6 @@ class ground_shot:
         if not agent.shooting:
             agent.shooting = True
 
-        self.intercept_time = self.patience.adjust(
-            agent, self.intercept_time, self.targets
-        )
         T = self.intercept_time - agent.time
         # Capping T above 0 to prevent division problems
         time_remaining = cap(T, 0.000001, 6)
