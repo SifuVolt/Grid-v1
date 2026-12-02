@@ -1492,3 +1492,10 @@ Important validation limits:
 - Removed the `shot_patience` class and all of its calls/instance state from both `jump_shot` and `ground_shot`; selected intercept times are no longer delayed by that feature.
 - Static GitHub source inspection and re-fetch verification only. No local Python compile or in-game validation has been run. Confirm the Volt bot config is the one being launched before testing.
 - Commits: routines `ec567e0c9b7e74f87a3cb85b8f097554c172a776` (restore Noob baseline and remove patience), tools `0b295ec09dbcb33e26619eb542cd053c6a44d002` (restore original finder selection), routines `5580f52de8f3dfa916a3ae8b192dcff0a3230a35` (remove custom wall-dodge extension), routines `2497fa3c5072edc932fef5719cabbaa6385b6328` (indentation correction).
+
+## 8. Wall finder ETA fix (2026-12-02)
+
+- `tools for volt` previously called `WallShot.king_wall_reachability_eta()` from `reachable_ground()`, but that method does not exist in the live `WallShot` class. This caused an AttributeError every time `find_wall_drive()` evaluated a grounded single- or double-jump candidate.
+- Replaced the stale call with the existing module-level `_wall_drive_eta()`. It measures travel to the transformed/unfolded standoff, uses flat distance on the ground and 3D distance when attached to a wall, and includes heading/turn loss, acceleration, boost budget, and its arrival margin. The jump duration remains a separate check.
+- Do not reintroduce calls to `king_wall_reachability_eta` unless that method is actually implemented and verified in `WallShot`.
+- Commit: `9bf4eb0e05236096a254f63d5e79d34c9f8c287e`. Static source verification confirmed the missing-method reference is gone and the helper call is present; no local compile or in-game test was run.
