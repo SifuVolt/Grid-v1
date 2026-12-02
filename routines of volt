@@ -4725,7 +4725,6 @@ class jump_shot:
         self.quick_shot = False
         self.wall_shot_active = False
         self.wall_shot_normal = None
-        self.wall_dodge_direction = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
 
@@ -4801,37 +4800,7 @@ class jump_shot:
                 self.ball_location - agent.me.location
             ).flatten()
 
-        if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
-            dodge_direction = self.wall_dodge_direction.normalize()
-            roof_direction = dodge_direction.cross(
-                dodge_direction.cross(-self.wall_shot_normal)
-            ).normalize()
-            local_target = agent.me.local(dodge_direction)
-            local_up = agent.me.local(roof_direction)
-            target_angles = (
-                math.atan2(local_target.z, local_target.x),
-                math.atan2(local_target.y, local_target.x),
-                math.atan2(local_up.y, local_up.z)
-            )
-            angular_velocity = agent.me.angular_velocity
-            agent.controller.steer = cap(
-                (35 * (target_angles[1] - angular_velocity.z * 0.01)) ** 3 / 10,
-                -1, 1
-            )
-            agent.controller.pitch = cap(
-                (35 * (target_angles[0] + angular_velocity.y * 0.2)) ** 3 / 10,
-                -1, 1
-            )
-            agent.controller.yaw = cap(
-                (35 * (target_angles[1] - angular_velocity.z * 0.15)) ** 3 / 10,
-                -1, 1
-            )
-            agent.controller.roll = cap(
-                (35 * (target_angles[2] + angular_velocity.x * 0.25)) ** 3 / 10,
-                -1, 1
-            )
-        else:
-            defaultPD(agent, local_shot_direction.flatten())
+        defaultPD(agent, local_shot_direction.flatten())
 
         ball_is_airborne = self.ball_location.z > 130
         ball_is_above_car = self.ball_location.z > agent.me.location.z + 65
@@ -4839,7 +4808,6 @@ class jump_shot:
             ball_is_airborne
             and ball_is_above_car
             and not self.quick_shot
-            and self.wall_dodge_direction is None
         )
 
         if hold_s:
@@ -4961,10 +4929,10 @@ class jump_shot:
             )
             self.wall_shot_active = wall_normal is not None
             self.wall_shot_normal = wall_normal
-            self.wall_dodge_direction = None
-            self.offset_target = self._contact_aim._party_cannon_hitbox_target(
+                self.offset_target = self._contact_aim._party_cannon_hitbox_target(
                 agent, self.ball_location, self.shot_vector
-            
+            )
+
         self.contact_approach_target = self.offset_target.copy()
         self.contact_point = self.ball_location - self.shot_vector * 91.25
 
@@ -5213,51 +5181,21 @@ class jump_shot:
             local_aim = agent.me.local(self.shot_vector.flatten())
 
         if self.counter < 3 and not self.dodging:
-            if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
-                dodge_aim = self.wall_dodge_direction.normalize()
-                roof_aim = dodge_aim.cross(
-                    dodge_aim.cross(-self.wall_shot_normal)
-                ).normalize()
-                local_dodge_aim = agent.me.local(dodge_aim)
-                local_roof_aim = agent.me.local(roof_aim)
-                aim_angles = (
-                    math.atan2(local_dodge_aim.z, local_dodge_aim.x),
-                    math.atan2(local_dodge_aim.y, local_dodge_aim.x),
-                    math.atan2(local_roof_aim.y, local_roof_aim.z)
+            defaultPD(agent, local_aim, upside_down=False)
+            agent.controller.pitch = max(
+                agent.controller.pitch, -0.35
+            )
+            if (
+                self.ball_location.z > 130
+                and self.ball_location.z > agent.me.location.z + 65
+                and not self.quick_shot
+            ):
+                agent.controller.pitch = 1.0
+                agent.controller.roll = (
+                    -0.20 * sign(agent.controller.yaw)
+                    if abs(agent.controller.yaw) > 0.08
+                    else 0.0
                 )
-                angular_velocity = agent.me.angular_velocity
-                agent.controller.steer = cap(
-                    (35 * (aim_angles[1] - angular_velocity.z * 0.01)) ** 3 / 10,
-                    -1, 1
-                )
-                agent.controller.pitch = cap(
-                    (35 * (aim_angles[0] + angular_velocity.y * 0.2)) ** 3 / 10,
-                    -1, 1
-                )
-                agent.controller.yaw = cap(
-                    (35 * (aim_angles[1] - angular_velocity.z * 0.15)) ** 3 / 10,
-                    -1, 1
-                )
-                agent.controller.roll = cap(
-                    (35 * (aim_angles[2] + angular_velocity.x * 0.25)) ** 3 / 10,
-                    -1, 1
-                )
-            else:
-                defaultPD(agent, local_aim, upside_down=False)
-                agent.controller.pitch = max(
-                    agent.controller.pitch, -0.35
-                )
-                if (
-                    self.ball_location.z > 130
-                    and self.ball_location.z > agent.me.location.z + 65
-                    and not self.quick_shot
-                ):
-                    agent.controller.pitch = 1.0
-                    agent.controller.roll = (
-                        -0.20 * sign(agent.controller.yaw)
-                        if abs(agent.controller.yaw) > 0.08
-                        else 0.0
-                    )
 
         if (
             self.counter < 3
@@ -5282,24 +5220,11 @@ class jump_shot:
             )
 
         if self.counter == 3:
-            if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
-                shot_tangent = (
-                    self.shot_vector
-                    - self.wall_shot_normal
-                    * self.shot_vector.dot(self.wall_shot_normal)
-                ).normalize()
-                forward_tangent = (
-                    agent.me.forward
-                    - self.wall_shot_normal
-                    * agent.me.forward.dot(self.wall_shot_normal)
-                ).normalize()
-                shot_alignment = forward_tangent.dot(shot_tangent)
-            else:
-                shot_alignment = (
-                    agent.me.forward.flatten().normalize().dot(
-                        self.shot_vector.flatten().normalize()
-                    )
+            shot_alignment = (
+                agent.me.forward.flatten().normalize().dot(
+                    self.shot_vector.flatten().normalize()
                 )
+            )
             close_contact = contact_distance < contact_limit
             aligned_contact = (
                 contact_distance < contact_limit + 65
@@ -5311,21 +5236,12 @@ class jump_shot:
                 (close_contact or aligned_contact)
                 and dodge_window_open
                 and local_target.x > 0
-                and (self.wall_dodge_direction is None or T <= 0.05)
             ):
-                if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
-                    wall_tangent = (
-                        self.shot_vector
-                        - self.wall_shot_normal
-                        * self.shot_vector.dot(self.wall_shot_normal)
-                    ).normalize()
-                    dodge_direction = agent.me.local(wall_tangent)
-                else:
-                    dodge_direction = (
-                        local_ball.normalize()
-                        if local_ball.magnitude() > 1
-                        else Vector(x=1)
-                    )
+                dodge_direction = (
+                    local_ball.normalize()
+                    if local_ball.magnitude() > 1
+                    else Vector(x=1)
+                )
                 self.dodge_direction = dodge_direction
                 self.counter = 4
                 agent.last_flip_time = agent.time
@@ -5367,13 +5283,7 @@ class jump_shot:
             return
 
         if self.counter < 3:
-            if self.wall_dodge_direction is not None:
-                if T > 0.075 or jump_elapsed < 0.05:
-                    agent.controller.jump = True
-                else:
-                    agent.controller.jump = False
-                    self.counter += 1
-            elif (
+            if (
                 jump_elapsed <= jump_max_duration
                 and (
                     jump_elapsed <= 0.10
