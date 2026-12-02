@@ -1505,3 +1505,11 @@ Important validation limits:
 
 - `ground_shot` no longer constructs or calls `shot_patience`. It uses the intercept time supplied/refreshed by the shot finder directly, so it does not delay contact to seek a later slice.
 - This change is scoped to `ground_shot`; `shot_patience` remains available to `jump_shot` and was not changed. Contact geometry, target selection, and execution timing logic were left intact.
+
+
+## Double-jump shot execution now uses Aerial fast mode (2026-12-03)
+
+- Keep shot type 2 / Grid double-jump candidate generation and intercept selection, but route its execution through the existing `Aerial` controller with `fast_aerial=True`.
+- Applied to targeted `tools.find_shot`, untargeted `tools.find_any_shot`, the internal routine finder in `routines of volt`, and the `wall_approach` double-mode handoff.
+- The standalone `double_jump` class remains in the source for compatibility, but these shot-selection and wall-handoff paths no longer instantiate it.
+- Aerial's existing fast-mode safety gate and jump/boost/contact controller remain authoritative; this change does not port the separate Grid double-jump controller.
