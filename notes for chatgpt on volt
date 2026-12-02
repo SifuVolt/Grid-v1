@@ -1499,3 +1499,9 @@ Important validation limits:
 - Replaced the stale call with the existing module-level `_wall_drive_eta()`. It measures travel to the transformed/unfolded standoff, uses flat distance on the ground and 3D distance when attached to a wall, and includes heading/turn loss, acceleration, boost budget, and its arrival margin. The jump duration remains a separate check.
 - Do not reintroduce calls to `king_wall_reachability_eta` unless that method is actually implemented and verified in `WallShot`.
 - Commit: `9bf4eb0e05236096a254f63d5e79d34c9f8c287e`. Static source verification confirmed the missing-method reference is gone and the helper call is present; no local compile or in-game test was run.
+
+
+## Ground-shot patience disabled (2026-12-03)
+
+- `ground_shot` no longer constructs or calls `shot_patience`. It uses the intercept time supplied/refreshed by the shot finder directly, so it does not delay contact to seek a later slice.
+- This change is scoped to `ground_shot`; `shot_patience` remains available to `jump_shot` and was not changed. Contact geometry, target selection, and execution timing logic were left intact.
