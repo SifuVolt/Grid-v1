@@ -249,9 +249,9 @@ def find_wall_drive(agent, cap_=5.0):
     """
     Noob Black wall-shot reachability with the existing wall-surface scan.
 
-    The ball-surface qualification and unfolded floor/wall route remain the
-    existing wall finder; candidate reachability is decided by the King plan
-    and RedUtils Drive.GetEta port. wall_approach remains the stack adapter.
+    Candidate reachability uses Noob's wall-specific jump time, unfolded
+    floor/wall route, and 120 Hz travel profile. wall_approach remains the
+    stack adapter and hands the selected intercept to the contact controller.
     """
     car = agent.me
     prediction = getattr(agent, "ball_prediction_struct", None)
