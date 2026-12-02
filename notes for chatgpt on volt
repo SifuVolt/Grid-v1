@@ -1507,9 +1507,11 @@ Important validation limits:
 - This change is scoped to `ground_shot`; `shot_patience` remains available to `jump_shot` and was not changed. Contact geometry, target selection, and execution timing logic were left intact.
 
 
-## Double-jump shot execution now uses Aerial fast mode (2026-12-03)
+## Double-jump shot execution change (2026-12-03)
 
-- Keep shot type 2 / Grid double-jump candidate generation and intercept selection, but route its execution through the existing `Aerial` controller with `fast_aerial=True`.
-- Applied to targeted `tools.find_shot`, untargeted `tools.find_any_shot`, the internal routine finder in `routines of volt`, and the `wall_approach` double-mode handoff.
-- The standalone `double_jump` class remains in the source for compatibility, but these shot-selection and wall-handoff paths no longer instantiate it.
-- Aerial's existing fast-mode safety gate and jump/boost/contact controller remain authoritative; this change does not port the separate Grid double-jump controller.
+- The user clarified that the reference is the `new routines for bot` file on `main`: replace the selected double-jump shot's execution routine with the reference bot's `Aerial` in fast mode, while retaining Volt's existing shot finding and intercept selection.
+- Compared the complete `Aerial` class in `new routines for bot` against `routines of volt`: they are byte-for-byte identical. No Aerial class port or rewrite is needed.
+- Both targeted and untargeted shot finders in `tools for volt` construct `Aerial(..., fast_aerial=True)` for shot type 2; shot type 3 keeps its selected fast/normal mode. Grid double-jump candidate generation and intercept selection remain unchanged.
+- Reverted the prior edits to `routines of volt`: its `wall_approach` selected-mode handoff and internal shot-type-2 finder are restored to their original `double_jump` calls. Do not claim those legacy routine paths were converted by the tools dispatch change.
+- The standalone `double_jump` class and its legacy wall-approach callsites remain in source. The normal targeted/untargeted shot-finder dispatch for type 2 is the path converted to Aerial fast mode.
+- Aerial's existing fast-mode safety gate, jump sequence, boost and contact controller remain unchanged.
