@@ -335,26 +335,27 @@ def find_wall_drive(agent, cap_=5.0):
         jump_height = plan.get("jump_height", 0.0)
         transformed_target = used_ball_transform(car_location, approach)
 
-        if car.location.z <= 50:
-            start_normal = Vector(z=1)
+        # Estimate travel to the unfolded standoff on the current surface.
+        # The previous call referenced a removed WallShot method and crashed
+        # every time the wall finder evaluated a grounded jump candidate.
+        travel_delta = transformed_target - car_surface
+        on_wall = car.location.z > 50
+        if on_wall:
+            travel_distance = travel_delta.magnitude()
+            travel_direction = travel_delta
         else:
-            current_wall = car_wall_surface(car, agent.team)
-            if current_wall is None:
-                return False, jump_time
-            if current_wall[0] == "x":
-                start_normal = Vector(-current_wall[1], 0, 0)
-            else:
-                start_normal = Vector(0, -current_wall[1], 0)
+            travel_delta = travel_delta.flatten()
+            travel_distance = travel_delta.magnitude()
+            travel_direction = travel_delta
 
-        # RedUtils JumpShot.IsValid uses Drive.GetEta(car, TargetLocation)
-        # and checks jump time separately; arrival ETA is not reduced by the
-        # jump duration because the jump starts after reaching the standoff.
-        drive_eta = WallShot.king_wall_reachability_eta(
-            agent,
-            car_surface,
-            transformed_target,
-            start_normal,
-            allow_dodges=True
+        # Reach the standoff first, then spend the separately calculated
+        # jump_time on the jump. _wall_drive_eta includes heading/turn loss,
+        # acceleration, current boost and a small arrival margin.
+        drive_eta = _wall_drive_eta(
+            travel_distance,
+            car,
+            travel_direction,
+            on_wall=on_wall
         )
         height_limit = 510.0 if double else 270.0
         return (
