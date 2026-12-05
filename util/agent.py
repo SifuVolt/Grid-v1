@@ -357,6 +357,7 @@ class VirxERLU(Bot):
                 if stack_routine_name in {
                     "Aerial",
                     "jump_shot",
+                    "double_jump",
                     "ground_shot",
                     "short_shot"
                 }:
@@ -559,6 +560,7 @@ class VirxERLU(Bot):
                                 "Aerial",
                                 "jump_shot",
                                 "ground_shot",
+                                "double_jump"
                             }
                         ):
                             self.dbg_2d(
