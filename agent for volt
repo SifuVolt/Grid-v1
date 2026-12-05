@@ -150,10 +150,14 @@ class VirxERLU(Bot):
         self.ball_prediction_struct = None
 
     def retire(self):
-        # RLBot v5 handles its own connection shutdown.
+        # RLBot v5 handles its own connection shutdown. The runtime may call
+        # retire before initialize(), so tournament/gui are not guaranteed to
+        # exist yet. Older Gui versions also do not expose a stop() method.
+        gui = getattr(self, "gui", None)
+        stop_gui = getattr(gui, "stop", None)
 
-        if not getattr(self, "tournament", False) and hasattr(self, "gui"):
-            self.gui.stop()
+        if callable(stop_gui):
+            stop_gui()
 
     def get_ready(self, packet: GamePacket):
         field_info = self.field_info
