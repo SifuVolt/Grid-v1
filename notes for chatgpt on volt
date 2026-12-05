@@ -1566,3 +1566,10 @@ Important validation limits:
 - The imported Gui implementation used by the local runtime may not expose stop(). Only call GUI shutdown when a callable stop method actually exists; do not call the private Thread._stop() method as a substitute.
 - RLBot v5 owns the bot connection shutdown. This guard prevents cleanup-time AttributeErrors without changing normal bot logic.
 - Static source verification only; no local RLBot runtime or GUI lifecycle test has been run.
+## 16. Ground-shot dispatch and low-boost jump-shot timing (2026-12-06)
+
+- Targeted `find_shot()` previously dispatched both shot types 0 (ground) and 1 (single jump) to `jump_shot` whenever `can_jump` was enabled. This made the normal ground-shot candidate execute the jump-shot routine. Targeted dispatch now maps type 0 to `ground_shot`, type 1 to `jump_shot`, type 2 to `double_jump`, and type 3 to `Aerial`.
+- `jump_shot.run()` no longer applies shot patience when boost is 12 or less (unless boost is unlimited). At low boost, preserve the current reachable intercept instead of intentionally moving it later for improved alignment/falling-ball geometry.
+- The low-boost jump-shot approach can now use its existing forward flip speed-build when its ETA leaves a 0.35-second margin beyond the jump-time estimate, instead of requiring the normal 1.5-second margin. It does not use the wave-dash branch in this low-boost mode. The existing close/alignment and forward-speed gates remain in place.
+- This is not a blanket force-jump rule: ground candidates now use the ground routine, which already has its own late pre-flip/contact logic. Actual jump candidates retain the jump-shot launch viability and contact checks.
+- Static source verification only; no local compile or in-game test has been run.
