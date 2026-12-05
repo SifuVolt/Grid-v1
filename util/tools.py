@@ -1,4 +1,4 @@
-from util.routines import Aerial, ground_shot, jump_shot, virxrlcu
+from util.routines import Aerial, double_jump, ground_shot, jump_shot, virxrlcu
 from util.utils import Vector, math, side, cap
 
 
@@ -35,7 +35,7 @@ def find_any_aerial(agent, cap_=6):
 
 def useful_non_aerial_shot(agent, ball_location, ball_velocity, shot, intercept_time):
     # Aerials are handled separately.
-    if shot['shot_type'] in (2, 3):
+    if shot['shot_type'] == 3:
         return True
 
     ball_pos = Vector(*ball_location)
@@ -150,21 +150,20 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             ):
                 continue
 
-            if shot['shot_type'] in (2, 3):
+            if shot['shot_type'] == 3:
                 return Aerial(
                     intercept_time,
                     (
                         Vector(*shot['targets'][0]),
                         Vector(*shot['targets'][1])
                     ),
-                    fast_aerial=(
-                        True if shot['shot_type'] == 2 else shot['fast']
-                    )
+                    shot['fast']
                 )
 
             shot_switch = [
                 ground_shot,
-                jump_shot
+                jump_shot,
+                double_jump
             ]
 
             return shot_switch[shot['shot_type']](
@@ -231,17 +230,13 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True, can_jump
         shot = virxrlcu.parse_slice_for_shot(can_ground, can_jump, can_double_jump, can_aerial and (min_aerial_height < ball_location[2] < max_aerial_height), time_remaining, *game_info, gravity, ball_info, me)
 
         if shot['found'] == 1:
-            if shot['shot_type'] in (2, 3):
-                return Aerial(
-                    intercept_time,
-                    fast_aerial=(
-                        True if shot['shot_type'] == 2 else shot['fast']
-                    )
-                )
+            if shot['shot_type'] == 3:
+                return Aerial(intercept_time, fast_aerial=shot['fast'])
 
             shot_switch = [
                 ground_shot,
-                jump_shot
+                jump_shot,
+                double_jump
             ]
             return shot_switch[shot['shot_type']](intercept_time)
 
