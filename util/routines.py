@@ -1,7 +1,7 @@
 import virxrlcu
 from util.agent import VirxERLU
-from util.utils import (Vector, almost_equals, cap, cap_in_field, defaultDrive, defaultPD, defaultThrottle,
-                        lerp, math, peek_generator, side, sign,
+from util.utils import (Vector, almost_equals, cap, cap_in_field, defaultDrive,
+                        defaultPD, lerp, math, peek_generator, side, sign,
                         dodge_impulse)
 import random
 
@@ -434,6 +434,217 @@ class wall_dash:
             self.stop(agent, "failed to regain wall contact", manual)
             return
 
+class double_jump:
+    # Hits a target point at a target time towards a target direction
+    def __init__(self, intercept_time, targets=None):
+        self.ball_location = None
+        self.shot_vector = None
+        self.offset_target = None
+        self.intercept_time = intercept_time
+        self.targets = targets
+        # Flags for what part of the routine we are in
+        self.jumping = False
+        self.dodged = False
+        self.jump_time = -1
+        self.needed_jump_time = -1
+        self.counter = 0
+
+    def update(self, shot):
+        self.intercept_time = shot.intercept_time
+        self.targets = shot.targets
+    def needs_half_flip(self, agent):
+        if self.targets is None:
+            return False
+
+        if self.intercept_time <= agent.time:
+            return False
+
+        slice_n = round((self.intercept_time - agent.time) * 120) - 1
+
+        if slice_n < 0:
+            slice_n = 0
+
+        ball = agent.ball_prediction_struct.slices[slice_n].physics.location
+        ball_location = Vector(ball.x, ball.y, ball.z)
+
+        direction = (ball_location - agent.me.location).normalize()
+
+        shot_vector = direction.clamp2D(
+            (self.targets[0] - ball_location).normalize(),
+            (self.targets[1] - ball_location).normalize()
+        )
+
+        offset_target = ball_location - shot_vector * agent.best_shot_value
+
+        local_target = agent.me.local_location(offset_target)
+
+        return local_target.x < 0
+
+
+    def run(self, agent: VirxERLU):
+        # This routine is the same as jump_shot, but it's designed to hit the ball above 300uus and below 450uus without requiring boost
+        if not agent.shooting:
+            agent.shooting = True
+
+        T = self.intercept_time - agent.time
+        # Capping T above 0 to prevent division problems
+        time_remaining = cap(T, 0.000001, 6)
+
+        if not self.jumping or self.ball_location is None:
+            slice_n = round(T * 120) - 1
+            agent.dbg_2d(f"Shot slice #: {slice_n}")
+
+            ball = agent.ball_prediction_struct.slices[slice_n].physics.location
+            self.ball_location = Vector(ball.x, ball.y, ball.z)
+            self.needed_jump_time = virxrlcu.get_double_jump_time(ball.z - agent.me.location.z, agent.me.velocity.z, agent.gravity.z)
+
+        direction = (self.ball_location - agent.me.location).normalize()
+        self.shot_vector = direction if self.targets is None else direction.clamp2D((self.targets[0] - self.ball_location).normalize(), (self.targets[1] - self.ball_location).normalize())
+        self.offset_target = self.ball_location - (self.shot_vector * agent.best_shot_value)
+        agent.sphere(self.ball_location, 92.75)
+
+        car_to_ball = self.ball_location - agent.me.location
+        final_target = self.offset_target.copy().flatten()
+        Tj = T - self.needed_jump_time * 1.15
+        agent.dbg_2d(f"Needed jump time: {round(self.needed_jump_time, 2)}")
+
+        if Tj > 0 and self.targets is not None:
+            # whether we are to the left or right of the shot vector
+            side_of_shot = sign(self.shot_vector.cross(Vector(z=1)).dot(car_to_ball))
+            car_to_offset_target = final_target - agent.me.location
+            car_to_dodge_perp = car_to_offset_target.cross(Vector(z=side_of_shot))  # perpendicular
+
+            # The adjustment causes the car to circle around the dodge point in an effort to line up with the shot vector
+            # The adjustment slowly decreases to 0 as the bot nears the time to jump
+            adjustment = car_to_offset_target.angle2D(self.shot_vector) * Tj * 500  # size of adjustment
+            # we don't adjust the final target if we are already jumping
+            final_target += car_to_dodge_perp.normalize() * adjustment
+
+        distance_remaining = final_target.flat_dist(agent.me.location)
+
+        # Some adjustment to the final target to ensure it's inside the field and we don't try to drive through any goalposts or walls to reach it
+        final_target = cap_in_field(agent, final_target)
+        local_final_target = agent.me.local_location(final_target)
+
+        # whether we should go forwards or backwards
+        angle_to_target = abs(Vector(x=1).angle2D(local_final_target))
+        local_ball = agent.me.local_location(agent.ball.location)
+
+        direction = 1
+
+        if (
+            angle_to_target >= 1.6
+            and agent.me.local_velocity().x <= 1000
+            and local_ball.x < -250
+        ):
+            direction = -1
+
+        # drawing debug lines to show the dodge point and final target (which differs due to the adjustment)
+        agent.line(agent.me.location, self.offset_target, agent.renderer.white)
+        agent.line(self.offset_target-Vector(z=100), self.offset_target+Vector(z=100), agent.renderer.green)
+        agent.line(final_target-Vector(z=100), final_target+Vector(z=100), agent.renderer.purple)
+
+        vf = agent.me.velocity + agent.gravity * T
+
+        distance_remaining = agent.me.local_location(self.offset_target).x if agent.me.airborne else distance_remaining
+        distance_remaining -= agent.me.hitbox.length / 3
+        speed_required = distance_remaining / time_remaining
+        agent.dbg_2d(f"Speed required: {round(speed_required, 2)}")
+
+        ball_speed_toward_shot = agent.ball.velocity.dot(self.shot_vector)
+
+        if (
+            speed_required < 1900
+            and agent.me.boost > 50
+            and T > 2
+            and distance_remaining > 2560
+            and ball_speed_toward_shot > 600    
+        ):
+            agent.dbg_2d(
+                f"Building speed | Ball speed toward shot: {round(ball_speed_toward_shot)}"
+            )
+            speed_required *= 0.75
+
+        if not self.jumping:
+            velocity = defaultDrive(agent, speed_required * direction, local_final_target)[1]
+            if velocity == 0: velocity = 1
+
+            local_offset_target = agent.me.local_location(self.offset_target.flatten())
+            local_vf = agent.me.local(vf.flatten())
+            time = distance_remaining / (velocity + dodge_impulse(agent))
+
+            if ((abs(velocity) < 100 and distance_remaining < agent.me.hitbox.length / 2) or (abs(local_offset_target.y) < 92 and direction * local_vf.x >= direction * (local_offset_target.x - agent.me.hitbox.length / 3) and direction * local_offset_target.x > 0)) and T <= self.needed_jump_time * 1.025:
+                self.jumping = True
+            elif agent.me.airborne:
+                agent.push(recovery(final_target if Tj > 0 else None))
+            elif T <= self.needed_jump_time or (Tj > 0 and distance_remaining > 50 and (not virxrlcu.double_jump_shot_is_viable(T, agent.boost_accel, tuple(agent.gravity), agent.me.get_raw(agent), self.offset_target.z, tuple((final_target - agent.me.location).normalize()), distance_remaining))):
+                # If we're out of time or the ball was hit away or we just can't get enough speed, pop
+                agent.pop()
+                agent.shooting = False
+                if agent.me.airborne:
+                    agent.push(ball_recovery())
+            elif agent.boost_amount != 'unlimited' and agent.me.boost < 48 and angle_to_target < 0.03 and velocity > 600 and time >= self.needed_jump_time * 1.15 + 1.75:
+                if agent.gravity.z < -450 and time < 5:
+                    agent.push(wave_dash(agent.me.local_location(self.offset_target)))
+                else:
+                    agent.push(flip(agent.me.local_location(self.offset_target)))
+            elif agent.boost_amount != 'unlimited' and angle_to_target >= 2 and velocity < 200 and time >= self.needed_jump_time * 1.15 + 2 and distance_remaining > 1280:
+                agent.push(flip(agent.me.local_location(self.offset_target), True))
+        else:
+            # Mark the time we started jumping so we know when to dodge
+            if self.jump_time == -1:
+                self.jump_time = agent.time
+
+            jump_elapsed = agent.time - self.jump_time
+            tau = jump_max_duration - jump_elapsed
+
+            xf = agent.me.location + agent.me.velocity * T + 0.5 * agent.gravity * T * T
+
+            if jump_elapsed == 0:
+                vf += agent.me.up * jump_speed
+                xf += agent.me.up * jump_speed * T
+
+            hf = vf
+            vf += agent.me.up * jump_acc * tau
+            xf += agent.me.up * jump_acc * tau * (T - 0.5 * tau)
+
+            hf += agent.me.up * jump_speed
+            vf += agent.me.up * jump_speed
+            xf += agent.me.up * jump_speed * (T - tau)
+
+            delta_x = self.offset_target - xf
+            d_direction = delta_x.normalize()
+
+            if direction == 1 and abs(agent.me.forward.dot(d_direction)) > 0.5:
+                delta_v = delta_x.dot(agent.me.forward) / T
+                if agent.me.boost > 0 and delta_v >= agent.boost_accel * min_boost_time:
+                    agent.controller.boost = True
+                else:
+                    agent.controller.throttle = cap(delta_v / (throttle_accel * min_boost_time), -1, 1)
+
+            if T <= -0.4 or (not agent.me.airborne and self.counter == 4):
+                agent.pop()
+                agent.shooting = False
+                agent.shot_weight = -1
+                agent.shot_time = -1
+                agent.push(ball_recovery())
+            elif jump_elapsed < jump_max_duration and hf.z <= self.offset_target.z:
+                agent.controller.jump = True
+            elif self.counter < 4:
+                self.counter += 1
+
+            if self.counter == 3:
+                agent.controller.jump = True
+            elif self.counter == 4:
+                defaultPD(agent, agent.me.local_location(self.offset_target) * direction, upside_down=True)
+
+            if self.counter < 3:
+                defaultPD(agent, agent.me.local_location(self.offset_target.flatten()) * direction)
+
+        l_vf = vf + agent.me.location
+        agent.line(l_vf-Vector(z=100), l_vf+Vector(z=100), agent.renderer.red)
+
+
 class Aerial:
     def __init__(self, intercept_time, targets=None, fast_aerial=True):
         self.intercept_time = intercept_time
@@ -448,909 +659,43 @@ class Aerial:
         self.dodging = False
         self.ceiling = False
         self.jump_time = -1
-        self.double_jump_time = None
         self.counter = 0
-        self.double_jump_complete = False
-        self.first_jump_impulse_applied = False
-        self.fast_pitchback_logged = False
-        self.side_wall_route = False
-        self.side_wall_launched = False
-        self.wall_shot_active = False
-        self.wall_shot_normal = None
-        self.aerial_committed = False
-        self.immediate_launch = None
-        self.aerial_launch_debug_time = -1.0
 
     def update(self, shot):
         self.intercept_time = shot.intercept_time
         self.fast_aerial = shot.fast_aerial
         self.targets = shot.targets
 
-    @staticmethod
-    def _party_cannon_shot_power_modifier(speed):
-        speed = cap(speed, 0, 4600)
-        if speed <= 500:
-            return 0.65
-        if speed <= max_speed:
-            blend = (speed - 500) / 1800
-            return 0.65 + (0.55 - 0.65) * blend
-        blend = (speed - max_speed) / 2300
-        return 0.55 + (0.3 - 0.55) * blend
-
-    def _party_cannon_shot_direction(
-        self, agent, ball, ball_velocity, time_remaining,
-        car_final_velocity=None, shot_target_override=None
-    ):
-        # Port of Party Cannon's SetTargetLocation shot prediction.
-        shot_target = (
-            shot_target_override
-            if shot_target_override is not None
-            else _relative_goal_aim_point(agent, self.targets)
-        )
-        safe_time = max(time_remaining, dt)
-        if car_final_velocity is None:
-            car_final_velocity = (
-                (ball - agent.me.location) / safe_time
-            ).cap(0, max_speed)
-
-        velocity_for_power = (
-            car_final_velocity * 6 + ball_velocity
-        ) / 7
-        direction_to_score = (
-            shot_target - ball
-        ).flatten().normalize()
-        velocity_difference = (
-            car_final_velocity - ball_velocity
-        ).magnitude()
-
-        score_speed = (
-            velocity_difference
-            * self._party_cannon_shot_power_modifier(velocity_difference)
-            + velocity_for_power.dot(direction_to_score)
-        )
-        time_to_score = (
-            ball.flatten().dist(shot_target.flatten())
-            / cap(score_speed, 500, 6000)
-        )
-
-        predicted_after_hit_velocity = (
-            car_final_velocity + ball_velocity * 2
-        ) / 3
-        predicted_ball_location = (
-            ball
-            + predicted_after_hit_velocity * time_to_score
-            + agent.gravity * (0.5 * time_to_score * time_to_score)
-        )
-        shot_direction = (
-            shot_target - predicted_ball_location
-        ).normalize()
-
-        if shot_direction.magnitude() < 0.001:
-            return direction_to_score
-        return shot_direction
-
-    def _backboard_safe_goal_target(self, agent, ball):
-        """
-        Choose a post-safe target for a side-backboard rebound.
-
-        The target stays inside the real goal-mouth width after reserving
-        room for the ball radius and an additional collision margin. When
-        the ball is off-centre, bias the target across the goal, away from
-        the nearer post, rather than aiming directly through that post lane.
-        """
-        if self.targets is not None and len(self.targets) >= 2:
-            post_a = (
-                self.targets[0]
-                if isinstance(self.targets[0], Vector)
-                else Vector(*self.targets[0])
-            )
-            post_b = (
-                self.targets[1]
-                if isinstance(self.targets[1], Vector)
-                else Vector(*self.targets[1])
-            )
-        else:
-            post_a, post_b = agent.foe_goal_shot
-            post_a = (
-                post_a if isinstance(post_a, Vector) else Vector(*post_a)
-            )
-            post_b = (
-                post_b if isinstance(post_b, Vector) else Vector(*post_b)
-            )
-
-        centre = (post_a + post_b) * 0.5
-        centre.z = 300.0
-
-        left_x = min(post_a.x, post_b.x)
-        right_x = max(post_a.x, post_b.x)
-        half_width = (right_x - left_x) * 0.5
-
-        # Reserve the ball radius plus room for post collision and prediction
-        # error. The target itself must remain inside this safe corridor.
-        post_clearance = 92.75 + 85.0
-        safe_half_width = max(0.0, half_width - post_clearance)
-        if safe_half_width <= 1.0:
-            return centre
-
-        lateral_from_centre = ball.x - centre.x
-        side_fraction = cap(
-            abs(lateral_from_centre) / max(half_width, 1.0),
-            0.0,
-            1.0
-        )
-
-        # Cross-goal bias increases smoothly with how far the rebound is
-        # toward a side. It is capped so the target never approaches the
-        # opposite post's reserved clearance zone.
-        maximum_bias = min(220.0, safe_half_width * 0.30)
-        bias = maximum_bias * side_fraction
-        if lateral_from_centre > 0:
-            centre.x -= bias
-        elif lateral_from_centre < 0:
-            centre.x += bias
-
-        centre.x = cap(
-            centre.x,
-            (left_x + post_clearance),
-            (right_x - post_clearance)
-        )
-        return centre
-
-    def _party_cannon_hitbox_target(self, agent, ball, shot_direction):
-        # Party Cannon's 155-unit standoff is approximately ball radius +
-        # half the Octane hitbox length. Use Volt's actual hitbox dimensions.
-        hitbox = agent.me.hitbox
-        half_length = float(getattr(hitbox, "length", 118.01)) * 0.5
-        ball_radius = 92.75
-
-        # RLBot exposes the hitbox offset separately on some packet wrappers.
-        # If Volt's wrapper provides it, convert its local offset to world space.
-        local_offset = getattr(agent.me, "hitbox_offset", None)
-        if local_offset is None:
-            local_offset = getattr(hitbox, "offset", None)
-
-        world_offset = Vector()
-        if local_offset is not None:
-            offset_x = float(getattr(local_offset, "x", 0.0))
-            offset_y = float(getattr(local_offset, "y", 0.0))
-            offset_z = float(getattr(local_offset, "z", 0.0))
-            world_offset = (
-                agent.me.forward * offset_x
-                + agent.me.up.cross(agent.me.forward) * offset_y
-                + agent.me.up * offset_z
-            )
-
-        return (
-            ball
-            - shot_direction * (ball_radius + half_length)
-            - world_offset
-        )
-
-    def _party_cannon_boost_estimate(
-        self, agent, target, time_remaining, final_position, final_velocity
-    ):
-        # Port of Party Cannon's GetBoostEstimate, using Volt's already
-        # calculated jump prediction and VirxERLU acceleration constants.
-        if time_remaining <= dt:
-            return 0.0
-
-        offset = target - final_position
-        distance = offset.magnitude()
-        if distance <= 1:
-            return 0.0
-
-        direction = offset / distance
-        angle = math.acos(cap(direction.dot(agent.me.forward), -1, 1))
-        angle = max(0.0001, angle)
-        turn_time = 0.6 * (2 * math.sqrt(angle / 9))
-        turn_time = min(turn_time, max(0.0, time_remaining - dt))
-        tau1 = turn_time * cap(1 - 0.4 / angle, 0, 1)
-
-        usable_time = max(dt, time_remaining - tau1)
-        required_acceleration = 2 * distance / (usable_time * usable_time)
-        total_acceleration = agent.boost_accel + throttle_accel
-        ratio = required_acceleration / max(1.0, total_acceleration)
-
-        if abs(ratio) >= 0.9:
-            return None
-
-        tau2 = time_remaining - (
-            (time_remaining - tau1)
-            * math.sqrt(1 - cap(ratio, 0, 1))
-        )
-        boost_time = max(0.0, tau2 - tau1)
-        boost_estimate = boost_time * boost_per_second
-        velocity_estimate = (
-            final_velocity + direction * total_acceleration * boost_time
-        )
-
-        if (
-            velocity_estimate.magnitude() >= max_speed * 0.9
-            or boost_estimate >= max(0.0, float(agent.me.boost)) * 0.9
-        ):
-            return None
-
-        return boost_estimate
-
-    @staticmethod
-    def _party_cannon_turn_radius(speed):
-        speed = cap(abs(float(speed)), 0.01, max_speed)
-        if speed <= 500:
-            return 145.0 + 106.0 * speed / 500.0
-        if speed <= 1000:
-            return 251.0 + 174.0 * (speed - 500.0) / 500.0
-        if speed <= 1500:
-            return 425.0 + 302.0 * (speed - 1000.0) / 500.0
-        if speed <= 1750:
-            return 727.0 + 182.0 * (speed - 1500.0) / 250.0
-        return 909.0 + 227.0 * (speed - 1750.0) / 550.0
-
-    @staticmethod
-    def _party_cannon_speed_after_turn(speed, angle, modifier=1.0):
-        factor = (
-            math.exp(max(0.0, angle) * 0.49 * modifier)
-            * max(0.0, angle) * 0.49 * modifier
-        )
-        if speed > 1234:
-            factor *= 0.2
-        return cap((1234.0 * factor + speed) / (factor + 1.0), 0.0, max_speed)
-
-    @staticmethod
-    def _party_cannon_speed_from_turn_radius(radius):
-        radius = cap(radius, 145.0, 1136.0)
-        if radius <= 251:
-            return 500.0 * (radius - 145.0) / 106.0
-        if radius <= 425:
-            return 500.0 + 500.0 * (radius - 251.0) / 174.0
-        if radius <= 727:
-            return 1000.0 + 500.0 * (radius - 425.0) / 302.0
-        if radius <= 909:
-            return 1500.0 + 250.0 * (radius - 727.0) / 182.0
-        return 1750.0 + 550.0 * (radius - 909.0) / 227.0
-
-    def _party_cannon_ground_turn(self, car, target):
-        """Party Cannon Drive turn estimate adapted to Volt's ground vectors."""
-        target_flat = target.flatten()
-        car_flat = car.location.flatten()
-        to_target = target_flat - car_flat
-        distance = to_target.magnitude()
-        forward = car.forward.flatten().normalize()
-        if forward.magnitude() < 0.001:
-            forward = to_target.normalize()
-        right = car.up.cross(forward).flatten().normalize()
-        direction = to_target.normalize()
-        angle = math.acos(cap(forward.dot(direction), -1.0, 1.0))
-        current_speed = car.velocity.dot(forward)
-        turn_speed = self._party_cannon_speed_after_turn(
-            current_speed, angle, 0.5
-        )
-        radius = self._party_cannon_turn_radius(turn_speed)
-        side_sign = 1.0 if right.dot(to_target) >= 0 else -1.0
-        turn_side = right * side_sign
-        centre = car_flat + turn_side * radius
-        centre_distance = (target_flat - centre).magnitude()
-        if centre_distance < radius:
-            radius = max(145.0, centre_distance * 0.5)
-            centre = car_flat + turn_side * radius
-            centre_distance = (target_flat - centre).magnitude()
-
-        tangent_angle = math.acos(cap(
-            radius / max(centre_distance, radius, 1.0), 0.0, 1.0
-        ))
-        turn_angle = cap(angle - tangent_angle, 0.0, math.pi)
-        turn_speed = max(
-            400.0, self._party_cannon_speed_from_turn_radius(radius)
-        )
-        turn_time = radius * turn_angle / turn_speed
-        turn_distance = (
-            radius * turn_angle
-            + math.sqrt(max(centre_distance * centre_distance - radius * radius, 0.0))
-        )
-        end_position = (
-            car.location
-            + forward * (radius * math.sin(turn_angle))
-            + turn_side * (radius * (1.0 - math.cos(turn_angle)))
-        )
-        end_velocity = direction * self._party_cannon_speed_after_turn(
-            current_speed, angle, 0.5
-        )
-        return {
-            "time": turn_time,
-            "distance": turn_distance,
-            "position": end_position,
-            "velocity": end_velocity,
-            "forward": direction,
-        }
-
-    def _party_cannon_jump_prediction(
-        self, agent, time_remaining, double_jump,
-        start_position=None, start_velocity=None
-    ):
-        """Predict Volt's actual jump impulses, gravity and 120 Hz timing."""
-        car = agent.me
-        T = max(0.0, float(time_remaining))
-        position = car.location if start_position is None else start_position
-        velocity = car.velocity if start_velocity is None else start_velocity
-
-        if car.airborne:
-            return (
-                position + velocity * T + agent.gravity * (0.5 * T * T),
-                velocity + agent.gravity * T
-            )
-
-        up = car.up.normalize()
-        held = min(jump_max_duration, T)
-        sticky = min(0.05, T)
-        jump_displacement = (
-            jump_speed * T
-            + jump_acc * held * (T - 0.5 * held)
-            - 325.0 * sticky * (T - 0.5 * sticky)
-        )
-        predicted_position = (
-            position + velocity * T
-            + agent.gravity * (0.5 * T * T)
-            + up * jump_displacement
-        )
-        predicted_velocity = (
-            velocity + agent.gravity * T
-            + up * (jump_speed + jump_acc * held - 325.0 * sticky)
-        )
-
-        # The double-jump impulse is delayed until after the 0.2s hold and
-        # three release frames, exactly as the controller sequence requires.
-        second_jump_delay = jump_max_duration + 3 * dt
-        if double_jump and T > second_jump_delay:
-            predicted_position += up * jump_speed * (T - second_jump_delay)
-            predicted_velocity += up * jump_speed
-        return predicted_position, predicted_velocity
-
-    def _party_cannon_aerial_candidate(
-        self, agent, target, time_remaining, double_jump, turn_first=False
-    ):
-        """Return a feasible single/double aerial estimate, or None."""
-        car = agent.me
-        T = max(0.0, float(time_remaining))
-        if T <= dt:
-            return None
-        start_position = car.location.copy()
-        start_velocity = car.velocity.copy()
-        start_forward = car.forward.copy()
-        turn_time = 0.0
-        turn_distance = 0.0
-
-        if turn_first and not car.airborne:
-            turn = self._party_cannon_ground_turn(
-                car, Vector(target.x, target.y, 0)
-            )
-            turn_time = turn["time"]
-            turn_distance = turn["distance"]
-            if turn_time >= T - dt:
-                return None
-            start_position = turn["position"]
-            start_velocity = turn["velocity"]
-            start_forward = turn["forward"]
-            T -= turn_time
-
-        final_position, final_velocity = self._party_cannon_jump_prediction(
-            agent, T, double_jump,
-            start_position=start_position,
-            start_velocity=start_velocity
-        )
-        offset = target - final_position
-        distance = offset.magnitude()
-        required_acceleration = 0.0
-        ratio = 0.0
-        boost_estimate = 0.0
-        velocity_estimate = final_velocity
-
-        if distance > 1.0:
-            direction = offset / distance
-            angle = max(0.0001, math.acos(cap(
-                direction.dot(start_forward.normalize()), -1.0, 1.0
-            )))
-            aerial_turn_time = 1.2 * math.sqrt(angle / 9.0)
-            tau1 = min(
-                T - dt,
-                aerial_turn_time * cap(1.0 - 0.4 / angle, 0.0, 1.0)
-            )
-            usable_time = max(dt, T - tau1)
-            required_acceleration = 2.0 * distance / (usable_time * usable_time)
-            total_acceleration = agent.boost_accel + throttle_accel
-            ratio = required_acceleration / max(1.0, total_acceleration)
-            if ratio >= 0.9:
-                return None
-
-            tau2 = T - (
-                (T - tau1)
-                * math.sqrt(1.0 - cap(ratio, 0.0, 1.0))
-            )
-            boost_time = max(0.0, tau2 - tau1)
-            boost_estimate = boost_time * boost_per_second
-            velocity_estimate = (
-                final_velocity + direction * total_acceleration * boost_time
-            )
-
-        if velocity_estimate.magnitude() >= max_speed * 0.9:
-            return None
-
-        unlimited = agent.boost_amount == "unlimited"
-        available_boost = max(0.0, float(car.boost))
-        if not unlimited and (
-            available_boost <= 0.0
-            or boost_estimate >= available_boost * 0.9
-        ):
-            return None
-
-        return {
-            "double_jump": bool(double_jump),
-            "boost": boost_estimate,
-            "required_acceleration": required_acceleration,
-            "final_velocity": velocity_estimate,
-            "ratio": ratio,
-            "turn_time": turn_time,
-            "turn_distance": turn_distance,
-            "remaining_time": T,
-        }
-
-    def _party_cannon_best_aerial_candidate(
-        self, agent, target, time_remaining, turn_first=False
-    ):
-        single = self._party_cannon_aerial_candidate(
-            agent, target, time_remaining, False, turn_first=turn_first
-        )
-        double = self._party_cannon_aerial_candidate(
-            agent, target, time_remaining, True, turn_first=turn_first
-        )
-        candidates = [
-            candidate for candidate in (single, double)
-            if candidate is not None
-        ]
-        if not candidates:
-            return None
-
-        # Match Party Cannon: use the jump mode with the lower boost cost.
-        best = min(
-            candidates,
-            key=lambda item: (item["boost"], item["double_jump"])
-        )
-        best["single_boost_estimate"] = (
-            None if single is None else single["boost"]
-        )
-        best["double_boost_estimate"] = (
-            None if double is None else double["boost"]
-        )
-        return best
-
-    def _commit_aerial_launch(self, agent, candidate):
-        self.aerial_committed = True
-        self.jump_type_fast = candidate["double_jump"]
-        self.double_jump_time = None
-        self.counter = 0
-        self.double_jump_complete = False
-        self.first_jump_impulse_applied = False
-        self.fast_pitchback_logged = False
-        self.jump_time = agent.time
-
-        if not agent.me.airborne:
-            self.jumping = True
-            agent.controller.jump = True
-        else:
-            self.jumping = False
-            self.jump_time = -1.0
-
-        agent.shooting = True
-        print(
-            f"[AERIAL COMMIT] jump={'DOUBLE' if self.jump_type_fast else 'SINGLE'} "
-            f"boost_est={candidate['boost']:.1f} "
-            f"single_boost={candidate['single_boost_estimate']} "
-            f"double_boost={candidate['double_boost_estimate']} "
-            f"required_accel={candidate['required_acceleration']:.0f} "
-            f"turn_time={candidate['turn_time']:.2f} "
-            f"turn_distance={candidate['turn_distance']:.0f} "
-            f"final_speed={candidate['final_velocity'].magnitude():.0f} "
-            f"T={candidate['remaining_time']:.2f}",
-            flush=True
-        )
-
-    def _prepare_aerial_launch(self, agent, time_remaining):
-        """Validate contact height/boost before committing to the aerial."""
-        if self.aerial_committed:
-            return True
-
-        if self.target is None or self.target.z <= 300.0:
-            target_z = 0.0 if self.target is None else self.target.z
-            print(
-                f"[AERIAL REJECT] contact target too low z={target_z:.0f} "
-                f"(requires >300)",
-                flush=True
-            )
-            agent.pop()
-            agent.shooting = False
-            return False
-
-        car = agent.me
-        if car.airborne:
-            candidate = self._party_cannon_best_aerial_candidate(
-                agent, self.target, time_remaining, turn_first=False
-            )
-            if candidate is None:
-                print(
-                    f"[AERIAL REJECT] airborne contact unreachable "
-                    f"boost={car.boost:.1f} T={time_remaining:.2f}",
-                    flush=True
-                )
-                agent.pop()
-                agent.shooting = False
-                return False
-            self._commit_aerial_launch(agent, candidate)
-            return True
-
-        if self.immediate_launch is None:
-            velocity_flat = car.velocity.flatten()
-            target_direction = (self.target - car.location).flatten().normalize()
-            velocity_speed = velocity_flat.magnitude()
-            velocity_angle = 0.0
-            if velocity_speed > 1.0 and target_direction.magnitude() > 0.001:
-                velocity_angle = math.acos(cap(
-                    velocity_flat.normalize().dot(target_direction), -1.0, 1.0
-                ))
-            self.immediate_launch = (
-                velocity_angle < 0.6 or velocity_speed < 500.0
-            )
-
-        if self.immediate_launch:
-            candidate = self._party_cannon_best_aerial_candidate(
-                agent, self.target, time_remaining, turn_first=False
-            )
-            if candidate is None:
-                print(
-                    f"[AERIAL REJECT] immediate launch lacks reachability "
-                    f"boost={car.boost:.1f} T={time_remaining:.2f}",
-                    flush=True
-                )
-                agent.pop()
-                agent.shooting = False
-                return False
-            self._commit_aerial_launch(agent, candidate)
-            return True
-
-        turn_candidate = self._party_cannon_best_aerial_candidate(
-            agent, self.target, time_remaining, turn_first=True
-        )
-        if turn_candidate is None:
-            print(
-                f"[AERIAL REJECT] cannot reach after ground turn "
-                f"boost={car.boost:.1f} T={time_remaining:.2f}",
-                flush=True
-            )
-            agent.pop()
-            agent.shooting = False
-            return False
-
-        drive_target = self.target.flatten()
-        local_target = car.local_location(drive_target)
-        drive_time = max(
-            dt, time_remaining - turn_candidate["turn_time"] - 0.20
-        )
-        distance = car.location.flatten().dist(drive_target)
-        required_speed = cap(distance / drive_time, 500.0, max_speed)
-        defaultDrive(agent, required_speed, local_target)
-
-        if abs(agent.controller.steer) < 0.2:
-            aligned_candidate = self._party_cannon_best_aerial_candidate(
-                agent, self.target, time_remaining, turn_first=False
-            )
-            if aligned_candidate is not None:
-                self._commit_aerial_launch(agent, aligned_candidate)
-                return True
-
-        if agent.time - self.aerial_launch_debug_time >= 0.4:
-            self.aerial_launch_debug_time = agent.time
-            print(
-                f"[AERIAL TURN SETUP] steer={agent.controller.steer:.2f} "
-                f"turn_time={turn_candidate['turn_time']:.2f} "
-                f"turn_distance={turn_candidate['turn_distance']:.0f} "
-                f"boost_est={turn_candidate['boost']:.1f} "
-                f"T={time_remaining:.2f}",
-                flush=True
-            )
-        return False
-
-    def _select_wall_aerial_jump(self, agent, time_remaining):
-        """
-        Compare single- and double-jump wall launches against the same
-        predicted hitbox contact target. Prefer the single jump unless the
-        second impulse meaningfully improves the predicted contact.
-        """
-        T = max(0.0, float(time_remaining))
-        if not self.fast_aerial or T <= 0:
-            return False, 0.0, 0.0
-
-        car = agent.me
-        base_position = (
-            car.location
-            + car.velocity * T
-            + agent.gravity * (0.5 * T * T)
-        )
-
-        # The first wall jump launches along the car's current up axis.
-        # Model the held first-jump acceleration exactly as Aerial.run does.
-        launch_up = car.up.normalize()
-        hold_time = min(T, jump_max_duration)
-        first_jump_displacement = (
-            launch_up * (
-                jump_speed * T
-                + jump_acc * hold_time
-                * (T - 0.5 * hold_time)
-            )
-        )
-        single_position = base_position + first_jump_displacement
-
-        # Fast aerials release jump for three frames before the second
-        # impulse. If contact arrives before that pulse, it cannot help.
-        second_jump_delay = jump_max_duration + 3 * dt
-        second_jump_time = max(0.0, T - second_jump_delay)
-        double_position = (
-            single_position
-            + launch_up * jump_speed * second_jump_time
-        )
-
-        single_error = single_position.dist(self.target)
-        double_error = double_position.dist(self.target)
-
-        # Avoid spending the second jump for a negligible prediction gain.
-        # A 100-unit margin prevents packet-level prediction noise from
-        # repeatedly switching the decision around the threshold.
-        use_double = (
-            second_jump_time > 0
-            and double_error + 100.0 < single_error
-        )
-        return use_double, single_error, double_error
-
-    def _run_side_wall_takeoff(self, agent, time_remaining):
-        """
-        Internally route an aerial up a side wall before launching.
-
-        The car may begin on the floor or already be attached to the matching
-        side wall. Back walls are never considered. Returns True while this
-        method owns the controller; returns False once the aerial can proceed.
-        """
-        car = agent.me
-        ball = self.ball
-
-        # A side-wall aerial only makes sense when the predicted contact is
-        # genuinely close to one of the two side walls and above the floor.
-        wall_side = 1 if ball.x >= 0 else -1
-        wall_gap = 4096.0 - abs(ball.x) - 92.75
-        if not (-5 <= wall_gap <= 700) or ball.z < 300:
-            self.side_wall_route = False
-            return False
-
-        attached_wall = None
-        if (
-            abs(car.location.x) > 3500
-            and abs(car.up.x) > 0.65
-            and car.up.x * car.location.x < 0
-        ):
-            attached_wall = 1 if car.location.x >= 0 else -1
-
-        # A free-flight car or a car attached to the opposite side wall
-        # should keep using the ordinary aerial controller.
-        if car.airborne and attached_wall is None:
-            return False
-        if attached_wall is not None and attached_wall != wall_side:
-            return False
-
-        # A late intercept is better handled by the normal aerial than by
-        # trying to climb a wall that cannot be reached in time.
-        if time_remaining <= 0.35 and not self.jumping:
-            return False
-
-        goal_direction = (
-            _relative_goal_aim_point(agent, self.targets) - ball
-        ).flatten().normalize()
-        if goal_direction.magnitude() < 0.01:
-            goal_direction = Vector(0, -side(agent.team), 0)
-
-        # Keep the car just inside the wall, with its nose lane aligned to
-        # the hitbox contact target already calculated by Aerial.
-        wall_x = wall_side * 3850.0
-        lane_y = self.target.y if self.target is not None else ball.y
-        climb_z = max(180.0, min(ball.z - 185.0, 1900.0))
-        if attached_wall is not None:
-            drive_target = Vector(wall_x, lane_y, climb_z)
-            phase = "CLIMB"
-        else:
-            # From the floor, first reach the wall at the ball's lane.
-            drive_target = Vector(wall_x, ball.y, max(100.0, car.location.z))
-            phase = "TO WALL"
-
-        local_target = car.local_location(drive_target)
-        distance = car.location.dist(drive_target)
-        time_for_drive = max(0.18, time_remaining - 0.20)
-        speed_required = cap(distance / time_for_drive, 900, 2300)
-
-        # Turn-aware speed: preserve speed on a clean line, but don't boost
-        # blindly while the nose is pointed across the field.
-        local_angle = abs(math.atan2(local_target.y, local_target.x))
-        turn_cap = (
-            900 if local_angle > 1.75 else
-            1200 if local_angle > 1.30 else
-            1650 if local_angle > 0.80 else
-            2300
-        )
-        speed_required = min(speed_required, turn_cap)
-        speed = car.velocity.magnitude()
-
-        if attached_wall is None:
-            # defaultDrive performs VirxERLU's speed-aware throttle control;
-            # unlike a fixed throttle=1, it can ease off before overspeeding.
-            defaultDrive(agent, speed_required, local_target)
-            boost_angle = local_angle
-        else:
-            wall_up = Vector(-wall_side, 0, 0)
-            target_angles = defaultPD(
-                agent, local_target, up=car.local(wall_up)
-            )
-            defaultThrottle(
-                agent, speed_required, target_angles, local_target
-            )
-            boost_angle = abs(target_angles[1])
-
-        agent.controller.boost = (
-            car.boost > 0
-            and distance > 550
-            and speed < speed_required - 100
-            and boost_angle < 0.65
-            and not agent.controller.handbrake
-        )
-
-        if (
-            not hasattr(self, "side_wall_debug_time")
-            or agent.time - self.side_wall_debug_time >= 0.35
-        ):
-            self.side_wall_debug_time = agent.time
-            print(
-                f"[AERIAL SIDE WALL] {phase} side={wall_side:+d} "
-                f"gap={wall_gap:.0f} distance={distance:.0f} "
-                f"T={time_remaining:.2f} speed={speed:.0f}/"
-                f"{speed_required:.0f} boost={car.boost:.0f}",
-                flush=True
-            )
-
-        if attached_wall is None:
-            return True
-
-        # Start the aerial only once the car has climbed into the ball's
-        # height/lane. If the intercept becomes urgent, launch from the
-        # closest reachable point rather than continuing to drive past it.
-        height_error = abs(car.location.z - climb_z)
-        lane_error = abs(car.location.y - lane_y)
-        launch_ready = (
-            (height_error < 190 and lane_error < 420)
-            or (distance < 330)
-            or (time_remaining < 0.55 and distance < 650)
-        )
-        if not launch_ready:
-            return True
-
-        wall_candidate = self._party_cannon_best_aerial_candidate(
-            agent, self.target, time_remaining, turn_first=False
-        )
-        if wall_candidate is None or self.target.z <= 300.0:
-            print(
-                f"[AERIAL SIDE WALL] REJECT boost/contact feasibility "
-                f"boost={car.boost:.1f} target_z={self.target.z:.0f} "
-                f"T={time_remaining:.2f}",
-                flush=True
-            )
-            self.side_wall_route = False
-            return False
-
-        self.side_wall_route = False
-        self.side_wall_launched = True
-        self.aerial_committed = True
-        self.jump_type_fast = wall_candidate["double_jump"]
-        self.jumping = True
-        self.jump_time = agent.time
-        self.double_jump_time = None
-        self.counter = 0
-        self.double_jump_complete = False
-        self.first_jump_impulse_applied = False
-        self.fast_pitchback_logged = False
-        agent.controller.jump = True
-        agent.shooting = True
-        print(
-            f"[AERIAL SIDE WALL] LAUNCH side={wall_side:+d} "
-            f"jump={'DOUBLE' if self.jump_type_fast else 'SINGLE'} "
-            f"boost_est={wall_candidate['boost']:.1f} "
-            f"required_accel={wall_candidate['required_acceleration']:.0f} "
-            f"height_error={height_error:.0f} lane_error={lane_error:.0f} "
-            f"T={time_remaining:.2f}",
-            flush=True
-        )
-        return False
-
     def run(self, agent: VirxERLU):
-        # The agent remains interruptible while approaching/turning. The
-        # launch commit below sets shooting=True and locks the aerial in.
+        if not agent.shooting:
+            agent.shooting = True
+
         T = self.intercept_time - agent.time
         xf = agent.me.location + agent.me.velocity * T + 0.5 * agent.gravity * T * T
         vf = agent.me.velocity + agent.gravity * T
 
-        prediction = agent.ball_prediction_struct
-        slices = prediction.slices
-        # Select the slice by its absolute game timestamp. The old ceil(T*120)
-        # index could drift from the intercept after prediction updates, and
-        # the previous 0.1s guard froze the ball at a stale position.
-        slice_n = min(
-            range(len(slices)),
-            key=lambda i: abs(
-                slices[i].game_seconds - self.intercept_time
-            )
-        )
+        slice_n = math.ceil(T * 120) - 1
         agent.dbg_2d(f"Shot slice #: {slice_n}")
 
-        aerial_physics = slices[slice_n].physics
-        ball = aerial_physics.location
-        self.ball = Vector(ball.x, ball.y, ball.z)
+        if T > 0.1 or self.ball is None:
+            ball = agent.ball_prediction_struct.slices[slice_n].physics.location
+            self.ball = Vector(ball.x, ball.y, ball.z)
+            self.ceiling = agent.me.location.z > 2044 - agent.me.hitbox.height * 2 and not agent.me.jumped
 
-        # Final safety gate for direct callers and future selection paths.
-        # Fast aerials require both live and predicted ball height above 350.
-        if self.fast_aerial and (
-            self.ball.z <= 350 or agent.ball.location.z <= 350
-        ):
-            self.fast_aerial = False
-            print(
-                f"[AERIAL] Fast mode disabled: ball height "
-                f"live={agent.ball.location.z:.0f} "
-                f"contact={self.ball.z:.0f} (requires >350)",
-                flush=True
+        
+        # Work out the intended direction of the ball after contact.
+        car_to_ball = (self.ball - agent.me.location).normalize()
+
+        if self.targets is None:
+            self.shot_vector = car_to_ball
+        else:
+            left_direction = (self.targets[0] - self.ball).normalize()
+            right_direction = (self.targets[1] - self.ball).normalize()
+
+            self.shot_vector = car_to_ball.clamp(
+                left_direction,
+                right_direction
             )
-
-        self.ceiling = (
-            agent.me.location.z > 2044 - agent.me.hitbox.height * 2
-            and not agent.me.jumped
-        )
-
-        # Use the predicted ball velocity and Party Cannon's post-hit
-        # trajectory model to choose the outgoing shot direction.
-        aerial_ball_velocity = Vector(
-            aerial_physics.velocity.x,
-            aerial_physics.velocity.y,
-            aerial_physics.velocity.z
-        )
-        self.shot_vector = self._party_cannon_shot_direction(
-            agent, self.ball, aerial_ball_velocity, T
-        )
-
-        # When the ball is close to our net, prioritise a safe outward clear
-        # over the normal attacking goal direction.
-        own_goal_center = Vector(
-            0, -agent.foe_goal.location.y, 300
-        )
-        own_goal_distance = self.ball.flatten().dist(
-            own_goal_center.flatten()
-        )
-        defensive_clear = own_goal_distance < 2600
-        if defensive_clear:
-            clear_direction = (
-                self.ball - own_goal_center
-            ).flatten().normalize()
-            if clear_direction.magnitude() > 0.001:
-                self.shot_vector = clear_direction
-                if (
-                    not hasattr(self, "last_defensive_clear_debug")
-                    or agent.time - self.last_defensive_clear_debug >= 0.5
-                ):
-                    self.last_defensive_clear_debug = agent.time
-                    print(
-                        f"[AERIAL DEFENSIVE CLEAR] own_goal_distance="
-                        f"{own_goal_distance:.0f} "
-                        f"direction=({clear_direction.x:.2f},"
-                        f"{clear_direction.y:.2f})",
-                        flush=True
-                    )
 
         
         # Detect a useful backboard rebound for an already-airborne car.
@@ -1397,64 +742,25 @@ class Aerial:
             )
 
         if backboard_mode:
-            safe_goal_target = self._backboard_safe_goal_target(
-                agent, self.ball
-            )
-            self.shot_vector = self._party_cannon_shot_direction(
-                agent,
-                self.ball,
-                aerial_ball_velocity,
-                T,
-                shot_target_override=safe_goal_target
-            )
+            self.shot_vector = goal_direction
+
             if (
-                not hasattr(self, "last_backboard_aim_debug")
-                or agent.time - self.last_backboard_aim_debug >= 0.5
+                not hasattr(self, "last_backboard_debug")
+                or agent.time - self.last_backboard_debug >= 0.5
             ):
-                self.last_backboard_aim_debug = agent.time
+                self.last_backboard_debug = agent.time
                 print(
-                    f"[AERIAL BACKBOARD AIM] ball_x={self.ball.x:.0f} "
-                    f"safe_goal_x={safe_goal_target.x:.0f} "
-                    f"goal_y={safe_goal_target.y:.0f} "
-                    f"shot=({self.shot_vector.x:.3f},"
-                    f"{self.shot_vector.y:.3f},"
-                    f"{self.shot_vector.z:.3f})",
+                    f"[AERIAL BACKBOARD] Rebound follow-up | "
+                    f"ball=({self.ball.x:.0f}, {self.ball.y:.0f}, "
+                    f"{self.ball.z:.0f}) | "
+                    f"car_z={agent.me.location.z:.0f} | "
+                    f"goal_dir=({goal_direction.x:.2f}, "
+                    f"{goal_direction.y:.2f}, {goal_direction.z:.2f})",
                     flush=True
                 )
 
-        if backboard_mode and (
-            not hasattr(self, "last_backboard_debug")
-            or agent.time - self.last_backboard_debug >= 0.5
-        ):
-            self.last_backboard_debug = agent.time
-            print(
-                f"[AERIAL BACKBOARD] Party Cannon trajectory | "
-                f"ball=({self.ball.x:.0f}, {self.ball.y:.0f}, "
-                f"{self.ball.z:.0f}) | car_z={agent.me.location.z:.0f} | "
-                f"shot_dir=({self.shot_vector.x:.2f}, "
-                f"{self.shot_vector.y:.2f}, {self.shot_vector.z:.2f})",
-                flush=True
-            )
-
-        # Apply Party Cannon's AerialShot wall correction using the
-        # same approach distance as the actual hitbox-aware contact target.
-        hitbox_half_length = float(
-            getattr(agent.me.hitbox, "length", 118.01)
-        ) * 0.5
-        self.shot_vector, wall_normal, wall_clearance = (
-            WallShot.adjust_aerial(
-                self.ball,
-                self.shot_vector,
-                approach_distance=92.75 + hitbox_half_length
-            )
-        )
-        self.wall_shot_active = wall_normal is not None
-        self.wall_shot_normal = wall_normal
-
-        # Place the car reference point so the front of its hitbox reaches
-        # the corrected contact point at the predicted intercept.
-        self.target = self._party_cannon_hitbox_target(
-            agent, self.ball, self.shot_vector
+        self.target = self.ball - (
+            self.shot_vector * agent.best_shot_value
         )
 
 
@@ -1463,147 +769,54 @@ class Aerial:
         if self.ceiling:
             self.target -= Vector(z=92)
 
-        # Side-wall setup is part of Aerial itself. It can drive up from the
-        # floor or continue climbing when already attached to that side wall.
-        if not self.jumping and not self.aerial_committed:
-            if self._run_side_wall_takeoff(agent, T):
-                return
-
-        # Grounded aerials must pass the launch feasibility check before
-        # pressing jump. Already-airborne cars use their live ballistic state.
-        if not self.jumping and not self.aerial_committed:
-            if not self._prepare_aerial_launch(agent, T):
-                return
-
-        # Keep predicting the jump after the input sequence finishes. The
-        # car's live velocity already contains completed jump impulses, so
-        # only add impulses that will still happen before this intercept.
-        if self.jumping or self.jump_time >= 0 or not agent.me.airborne:
+        if self.jumping or not agent.me.airborne:
             agent.dbg_2d("Jumping")
 
-            if self.jump_time < 0:
+            if not self.jumping or not agent.me.airborne:
                 self.jump_type_fast = self.fast_aerial
                 self.jumping = True
                 self.jump_time = agent.time
-                self.double_jump_time = None
                 self.counter = 0
-                self.double_jump_complete = False
-                self.first_jump_impulse_applied = False
-                self.fast_pitchback_logged = False
 
             jump_elapsed = agent.time - self.jump_time
 
-            # Remaining acceleration from holding the first jump.
+            # how much of the jump acceleration time is left
             tau = max(0.0, jump_max_duration - jump_elapsed)
 
-            # The first-jump impulse is already in the live velocity after
-            # the launch frame, so add it only on the frame it is applied.
-            if not self.first_jump_impulse_applied:
+            # impulse from the first jump
+            if jump_elapsed == 0:
                 vf += agent.me.up * jump_speed
                 xf += agent.me.up * jump_speed * T
-                self.first_jump_impulse_applied = True
 
+            # acceleration from holding jump
             vf += agent.me.up * jump_acc * tau
             xf += agent.me.up * jump_acc * tau * (T - 0.5 * tau)
 
             if self.jump_type_fast:
-                # The second jump is a three-frame hold, preceded by three
-                # explicit release frames. Only the live packet can confirm
-                # that Rocket League has consumed the second jump.
-                if bool(getattr(agent.me, "doublejumped", False)):
-                    self.double_jump_complete = True
-
-                second_jump_already_applied = (
-                    self.double_jump_complete
-                )
-                if not second_jump_already_applied:
-                    # Predict the second impulse from the first frame of the
-                    # second-jump hold, and retain it until packet confirmation.
-                    if self.double_jump_time is not None:
-                        second_jump_delay = max(
-                            0.0, self.double_jump_time - agent.time
-                        )
-                    elif jump_elapsed <= jump_max_duration:
-                        second_jump_delay = tau + 3 * dt
-                    else:
-                        second_jump_delay = (
-                            max(0, 3 - self.counter) * dt
-                        )
-
-                    if T >= second_jump_delay:
-                        vf += agent.me.up * jump_speed
-                        xf += agent.me.up * jump_speed * (
-                            T - second_jump_delay
-                        )
+                # impulse from the second jump
+                vf += agent.me.up * jump_speed
+                xf += agent.me.up * jump_speed * (T - tau)
 
                 if jump_elapsed <= jump_max_duration:
                     agent.controller.jump = True
-                elif self.counter < 3:
-                    # Party Cannon explicitly releases jump for three frames
-                    # so the game can register a distinct second jump.
+                elif self.counter < 4:
                     self.counter += 1
-                    agent.controller.jump = False
-                elif self.counter < 6:
-                    # Hold the second jump for three frames, not a single pulse.
-                    self.counter += 1
+
+                if self.counter == 3:
                     agent.controller.jump = True
                     self.dodging = True
-                    if self.counter == 4 and self.double_jump_time is None:
-                        self.double_jump_time = agent.time
-                else:
-                    self.dodging = False
-                    self.jumping = False
+                elif self.counter == 4:
+                    self.dodging = self.jumping = False
             elif jump_elapsed <= jump_max_duration:
                 agent.controller.jump = True
             else:
                 self.jumping = False
 
-        fast_pitchback = False
-        if (
-            self.jump_type_fast
-            and self.jumping
-            and 0.02 <= jump_elapsed <= 0.16
-            and T > 0.30
-            and self.target.z - xf.z > 80
-            and agent.me.boost > 0
-            and not backboard_mode
-            and not self.ceiling
-            and virxrlcu.find_landing_plane(
-                tuple(agent.me.location),
-                tuple(agent.me.velocity),
-                agent.gravity.z
-            ) != 4
-        ):
-            # Pitching the nose back briefly turns part of the forward boost
-            # into upward acceleration. Include that acceleration in the
-            # predicted intercept position so the contact target remains ETA-
-            # aware instead of steering toward an unboosted ballistic guess.
-            fast_pitchback = True
-            pitchback_remaining = min(
-                T,
-                0.16 - jump_elapsed,
-                max(0.0, float(agent.me.boost)) / boost_per_second
-            )
-            pitchback_angle = 0.35
-            pitchback_direction = (
-                agent.me.forward * math.cos(pitchback_angle)
-                + agent.me.up * math.sin(pitchback_angle)
-            ).normalize()
-            if pitchback_remaining > 0:
-                pitchback_acceleration = (
-                    pitchback_direction * agent.boost_accel
-                )
-                vf += pitchback_acceleration * pitchback_remaining
-                xf += pitchback_acceleration * (
-                    pitchback_remaining
-                    * (T - 0.5 * pitchback_remaining)
-                )
-
         if self.ceiling:
             agent.dbg_2d(f"Ceiling shot")
 
         delta_x = self.target - xf
-        direction = delta_x.normalize()
+        direction = delta_x.normalize() if not self.jumping else delta_x.flatten().normalize()
 
         agent.line(agent.me.location, agent.me.location + (direction * 250), agent.renderer.black)
         c_vf = vf + agent.me.location
@@ -1613,157 +826,57 @@ class Aerial:
 
         
         if not self.dodging:
-            # Party Cannon aims at the predicted car-centre contact position.
-            # Preserve the special underside/ceiling recovery orientations,
-            # otherwise use the full 3D offset and ball-relative up vector.
-            aim_vector = (
-                delta_x
-                if delta_x.magnitude() > 50
-                else self.shot_vector
-            )
-            local_aim = agent.me.local(aim_vector)
+            target = delta_x if delta_x.magnitude() > 50 else self.shot_vector
+            target = agent.me.local(target)
 
-            if backboard_mode:
+            if agent.controller.jump:
+                defaultPD(agent, target.flatten(), up=agent.me.up)
+
+            elif backboard_mode:
+                # If the ball is below the car, invert to expose the
+                # underside. If it is above the car, keep the roof facing it.
                 ball_below_car = (
                     self.ball.z < agent.me.location.z - 80
                 )
+
                 defaultPD(
                     agent,
-                    local_aim,
+                    target,
                     upside_down=ball_below_car
                 )
+
             elif virxrlcu.find_landing_plane(
                 tuple(agent.me.location),
                 tuple(agent.me.velocity),
                 agent.gravity.z
             ) == 4:
-                defaultPD(agent, local_aim, upside_down=True)
+                defaultPD(agent, target, upside_down=True)
+
             else:
-                if self.jumping:
-                    # During the jump sequence, keep the car's roof oriented
-                    # to world-up while the nose tracks the contact offset.
-                    local_up = agent.me.local(Vector(z=1))
-                else:
-                    # Once launched, roll relative to the ball just as
-                    # Party Cannon's AimAt(Location + offset, Direction(ball)).
-                    ball_direction = (
-                        self.ball - agent.me.location
-                    ).normalize()
-                    local_up = agent.me.local(ball_direction)
-                defaultPD(agent, local_aim, up=local_up)
-                if fast_pitchback:
-                    # Positive pitch is Volt's nose-up / tilt-back input.
-                    # defaultPD still supplies the lateral yaw and roll
-                    # corrections needed to stay on the predicted contact line.
-                    agent.controller.pitch = 1
-                    if not self.fast_pitchback_logged:
-                        self.fast_pitchback_logged = True
-                        print(
-                            f"[AERIAL FAST PITCHBACK] T={T:.2f} "
-                            f"vertical_error={delta_x.z:.0f} "
-                            f"boost={agent.me.boost:.0f}",
-                            flush=True
-                        )
-
-        if self.dodging:
-            # A neutral second-jump pulse avoids turning the fast aerial into
-            # an unintended directional dodge, matching Party Cannon's
-            # neutral directional controls during its double-jump pulse.
-            agent.controller.steer = 0
-            agent.controller.pitch = 0
-            agent.controller.yaw = 0
-            agent.controller.roll = 0
-
-        # Check the remaining flight against Party Cannon's boost budget.
-        # The position/velocity supplied here are Volt's existing predicted
-        # values, including the current jump model above.
-        if (
-            T > 0.25
-            and agent.boost_amount != "unlimited"
-            and not self.dodging
-        ):
-            party_cannon_boost_estimate = self._party_cannon_boost_estimate(
-                agent, self.target, T, xf, vf
-            )
-            if party_cannon_boost_estimate is None and not self.fast_aerial:
-                # A rejected boost estimate is not proof that the shot is
-                # finished or that the car should recover. Keep the aerial
-                # tracking its hitbox contact target; the forward-projection
-                # controller below independently decides whether boost is
-                # actually needed on this frame.
-                if not getattr(self, "_boost_reject_logged", False):
-                    self._boost_reject_logged = True
-                    print(
-                        f"[AERIAL BOOST BUDGET] estimate rejected; "
-                        f"continuing contact tracking boost={agent.me.boost:.1f} "
-                        f"T={T:.2f} distance={delta_x.magnitude():.0f}",
-                        flush=True
-                    )
-
-        # Party Cannon's forward-projection boost controller. Boost only
-        # when the nose is aligned with the full 3D contact offset and the
-        # required forward acceleration is high enough to justify it.
-        if fast_pitchback and agent.me.boost > 0:
-            agent.controller.boost = True
-            agent.controller.throttle = 1
-        elif T > 0 and delta_x.magnitude() > 1:
-            party_cannon_forward_need = (
-                delta_x.dot(agent.me.forward) / T
-            )
-            contact_direction = delta_x.normalize()
-            party_cannon_forward_angle = math.acos(cap(
-                agent.me.forward.dot(contact_direction),
-                -1,
-                1
-            ))
-            agent.controller.boost = (
-                party_cannon_forward_need
-                >= (agent.boost_accel + throttle_accel)
-                * max(dt, 13.0 / 120.0)
-                and party_cannon_forward_angle < 0.4
-                and agent.me.boost > 0
-            )
-            agent.controller.throttle = cap(
-                party_cannon_forward_need
-                / (throttle_accel * max(dt, 1.0 / 120.0)),
-                -1,
-                1
-            )
-        else:
-            agent.controller.boost = False
-            agent.controller.throttle = 0
-
-
-        # Kamael's contact search and Molten's oriented-hitbox test both
-        # distinguish a reachable touch from merely reaching the intercept time.
-        contact_ready = False
-        if 0.0 <= T <= 0.15:
-            predicted_forward, predicted_right, predicted_up = (
-                _predict_car_orientation(
+                defaultPD(
                     agent,
-                    T,
-                    (
-                        agent.controller.roll,
-                        agent.controller.pitch,
-                        agent.controller.yaw
-                    )
+                    target,
+                    upside_down=self.shot_vector.z < 0
                 )
-            )
-            contact_gap = _predicted_hitbox_ball_gap(
-                agent,
-                xf,
-                self.ball,
-                predicted_forward,
-                predicted_right,
-                predicted_up
-            )
-            contact_ready = contact_gap <= 117.75
+
+
+        # only boost/throttle if we're facing the right direction
+        if abs(agent.me.forward.dot(direction)) > 0.5 and T > 0:
+            if T > 1 and not self.jumping: agent.controller.roll = 1 if self.shot_vector.z < 0 else -1
+            # the change in velocity the bot needs to put it on an intercept course with the target
+            delta_v = delta_x.dot(agent.me.forward) / T
+            if agent.me.boost > 0 and delta_v >= agent.boost_accel * min_boost_time:
+                agent.controller.boost = True
+                delta_v -= agent.boost_accel * min_boost_time
+
+            if delta_v >= throttle_accel * min_boost_time:
+                agent.controller.throttle = cap(delta_v / (throttle_accel * min_boost_time), -1, 1)
 
         if T <= -0.4 or (not self.jumping and T > 1.5 and not virxrlcu.aerial_shot_is_viable(T, agent.boost_accel, tuple(agent.gravity), agent.me.get_raw(agent), tuple(self.target))):
             agent.pop()
             agent.shooting = False
             agent.push(ball_recovery())
-        elif contact_ready and ((self.ceiling and self.target.dist(agent.me.location) < 92 + agent.me.hitbox.length and not agent.me.doublejumped and agent.me.location.z < agent.ball.location.z + 92 and self.target.y * side(agent.team) > -4240) or (not self.ceiling and not agent.me.doublejumped and T < 0.1)):
+        elif (self.ceiling and self.target.dist(agent.me.location) < 92 + agent.me.hitbox.length and not agent.me.doublejumped and agent.me.location.z < agent.ball.location.z + 92 and self.target.y * side(agent.team) > -4240) or (not self.ceiling and not agent.me.doublejumped and T < 0.1):
             agent.dbg_2d("Flipping")
             local_target = agent.me.local_location(self.target).flatten().normalize()
             agent.controller.pitch = -local_target.x
@@ -4242,8 +3355,8 @@ class wall_approach:
                     self.intercept_time, self.targets, fast_aerial=True
                 )
             elif self.selected_mode == "double":
-                next_routine = Aerial(
-                    self.intercept_time, self.targets, fast_aerial=True
+                next_routine = double_jump(
+                    self.intercept_time, self.targets
                 )
             else:
                 next_routine = jump_shot(
