@@ -1532,7 +1532,7 @@ Important validation limits:
 
 - Removed the rolling-ball trigger from `instructions for chatgpt on volt`. The decision loop no longer interrupts the current stack and pushes `routines.power_clear()` when `ball_rolling_toward_me()` is true.
 - Removed the complete `power_clear` class from `routines of volt`. Its two-phase ground approach / touch detection / aerial follow-up is no longer available.
-- The rolling-ball detector itself and the normal shot-selection / defensive decision logic remain. With the special trigger gone, those situations proceed through the ordinary strategy path rather than forcing the power-clear sequence.
+- Also removed the now-unused `ball_rolling_toward_me()` detector, which existed solely for that trigger. The ordinary shot-selection and defensive-emergency logic remain, so rolling-ball situations now proceed through the normal strategy path.
 - Re-fetch verification confirmed zero remaining `power_clear` references in the strategy and routines source files. `tools for volt` and `agent for volt` had no power-clear references and were not changed.
 - Static GitHub source verification only; no local Python compile or in-game test was run.
 - Commits: strategy `7d4be78b3b1a6f3c6afd10bb6e228bf2ea727655`; routines `c5ffe207030a5ce1b5a2a75b61bb216b3653e6fb`.
