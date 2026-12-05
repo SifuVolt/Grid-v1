@@ -625,6 +625,7 @@ class Bot(VirxERLU):
                     )
 
                     ordinary_shots = {
+                        "double_jump",
                         "jump_shot",
                         "ground_shot",
                         "Aerial"
@@ -677,7 +678,7 @@ class Bot(VirxERLU):
             # TODO When possible, we might want to take a little bit more time to shot the ball anywhere in the opponent's end - this target should probably be REALLY LONG AND HIGH!
             # If we're behind the ball and we couldn't find a shot on target
             if shot is None and self.ball.location.y * utils.side(self.team) < self.me.location.y * utils.side(self.team):
-                # Find a shot without a target. Ground/jump candidates are disabled while airborne.
+                # Find a shot, but without a target - double_jump, jump_shot, and ground_shot are automatically disabled if we're airborne
                 shot = tools.find_any_shot(self)
 
             # If we found a shot
