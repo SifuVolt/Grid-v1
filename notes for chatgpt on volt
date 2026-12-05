@@ -1549,3 +1549,14 @@ Important validation limits:
 - The live jump/dodge sequence is counter-driven. It holds the first jump while within the configured jump-hold window / vertical condition, releases until counter 3, then attempts a forward dodge if contact distance, forward alignment, target-in-front and timing checks pass. The current code still closes the dodge window after 1.25 seconds from jump start. It then hands off to recovery when the dodge is missed or the shot finishes.
 - `_predict_air_orientation` and `_set_jump_shot_orientation` are defined on `jump_shot` but have no call sites in its current `run`; the live airborne orientation path is the direct `defaultPD` block. The King wall-plan fields are disabled by default; ordinary wall correction comes from `WallShot.adjust_jump`.
 - These are source-level call-path findings; no local Python compile or in-game validation was performed.
+
+
+## Ground-shot NameError and drive-controller fix (2026-12-06)
+
+- The runtime traceback at `ground_shot.run()` came from a stale dodge/speed-gain block referencing `velocity`, `local_offset_target`, and `time` without defining them. The routine also calculated a drive target and required speed but did not call `defaultDrive()` before the dodge logic.
+- Restored the actual ground drive call using `defaultDrive(agent, speed_required, local_final_target)`, captured its signed forward-speed result as `velocity`, and added the small nonzero guard used by the other routines.
+- Defined `local_offset_target` from the original hitbox-aware `self.offset_target` in car-local coordinates, matching the contact/dodge checks already in the routine.
+- Replaced the undefined `time` in the ground-shot speed-gain gate with the available intercept time `T`; wavedash selection now uses the same `T) window.
+- Also repaired the same latent undefined timing references in `short_shot`: its own elapsed timer is now `agent.time - self.start_time`, and its existing ETA is used instead of nonexistent `T`.
+- Commits: ground-shot fix `085e3ff5febba6c80e793bc9fdc1ef8191070a9b`; short-shot fix `a1b624b88d4307aaa609a56e3c137db198ce6562`; timing cleanup `9058ca82bf70b4656e7f74826a9483c5df5094b8`.
+- Static re-fetch verification only. No local Python compile or Rocket League test has been run.
