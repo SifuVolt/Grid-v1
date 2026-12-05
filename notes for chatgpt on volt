@@ -1526,3 +1526,26 @@ Important validation limits:
 - No strategy, shot selection, routine, or newer agent behavior was reverted. Re-fetch verification confirmed the renderer conversions and lifecycle are present and the old incompatible call signatures are absent.
 - Static GitHub source verification only; no local Python compile or in-game rendering test was run.
 - Agent commit: `76bf0a2490dc461daf1537b261d8b90fb99c0e53`.
+
+
+## Power-clear routine removed (2026-12-06)
+
+- Removed the rolling-ball trigger from `instructions for chatgpt on volt`. The decision loop no longer interrupts the current stack and pushes `routines.power_clear()` when `ball_rolling_toward_me()` is true.
+- Removed the complete `power_clear` class from `routines of volt`. Its two-phase ground approach / touch detection / aerial follow-up is no longer available.
+- The rolling-ball detector itself and the normal shot-selection / defensive decision logic remain. With the special trigger gone, those situations proceed through the ordinary strategy path rather than forcing the power-clear sequence.
+- Re-fetch verification confirmed zero remaining `power_clear` references in the strategy and routines source files. `tools for volt` and `agent for volt` had no power-clear references and were not changed.
+- Static GitHub source verification only; no local Python compile or in-game test was run.
+- Commits: strategy `7d4be78b3b1a6f3c6afd10bb6e228bf2ea727655`; routines `c5ffe207030a5ce1b5a2a75b61bb216b3653e6fb`.
+
+## Current jump-shot execution map (2026-12-06)
+
+- Normal goal-directed strategy calls `tools.find_shot(self, self.foe_goal_shot)` when the active challenger is allowed to take the first challenge and the ball-depth branch permits it. If no goal shot is found, it can call `tools.find_any_shot(self)`, then `tools.find_pass_shot(self)` as a last resort. Wall-drive and fast-intercept candidates are evaluated before the ordinary goal-shot branch.
+- `find_shot` samples predicted ball slices (default horizon six seconds), parses ground / single-jump / double-jump / aerial candidates with VirxERLU CLib, checks boost reserve and useful-contact constraints, and scores candidates. It separately evaluates Grid's double-jump candidate once per search.
+- Targeted `find_shot` constructs `Aerial` for shot type 3. When `can_jump=True`, shot types 0 and 1 are both constructed as `jump_shot`; otherwise its fallback dispatch maps types 0/1/2 to `ground_shot`/`jump_shot`/`double_jump`. Untargeted `find_any_shot` uses the direct type map for 0/1/2 and constructs `Aerial` for type 3. Do not assume the targeted and untargeted dispatch are identical.
+- `jump_shot.__init__` creates an `Aerial(..., fast_aerial=False)` instance only as an aim helper. It does not run the Aerial routine. The live jump-shot code calls that helper's Party Cannon shot-direction and hitbox-standoff calculations.
+- Before launch, `jump_shot.run` applies `shot_patience.adjust` once, refreshes the prediction slice while grounded, calculates jump time with `virxrlcu.get_jump_time`, blends 65% direct goal direction with 35% Party Cannon predicted post-hit direction, applies `WallShot.adjust_jump`, and calculates a hitbox-aware standoff target.
+- Ground approach uses `defaultDrive` (which calls `defaultPD` and `defaultThrottle`), not King Arrive. It drives toward the flattened standoff on the floor, or uses wall-normal PD plus `defaultThrottle` for an attached-wall shot. Desired speed is based on distance/time; throttle/boost logic accounts for heading, turn curvature, available distance and throttle-only acceleration. A separate late approach flip/wavedash may be pushed when boost is low and there is sufficient time/distance.
+- Launch requires the close/aligned and jump-timing gate plus `virxrlcu.jump_shot_is_viable` (unless a wall plan is active). After launch, it predicts the car's future position/velocity under gravity and jump impulse/hold, aims with `defaultPD`, and boosts/throttles toward the standoff target.
+- The live jump/dodge sequence is counter-driven. It holds the first jump while within the configured jump-hold window / vertical condition, releases until counter 3, then attempts a forward dodge if contact distance, forward alignment, target-in-front and timing checks pass. The current code still closes the dodge window after 1.25 seconds from jump start. It then hands off to recovery when the dodge is missed or the shot finishes.
+- `_predict_air_orientation` and `_set_jump_shot_orientation` are defined on `jump_shot` but have no call sites in its current `run`; the live airborne orientation path is the direct `defaultPD` block. The King wall-plan fields are disabled by default; ordinary wall correction comes from `WallShot.adjust_jump`.
+- These are source-level call-path findings; no local Python compile or in-game validation was performed.
