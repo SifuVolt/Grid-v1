@@ -5404,9 +5404,16 @@ class jump_shot:
         # Rust applies shot_patience once when the routine first owns the
         # intercept. Do not keep moving the committed intercept every packet.
         if not getattr(self, "patience_applied", False):
-            self.intercept_time = self.patience.adjust(
-                agent, self.intercept_time, self.targets
-            )
+            # With very little boost, do not sacrifice the current touch for
+            # a later, cleaner ball position. Take the reachable opportunity
+            # and use the approach flip to build speed instead.
+            if (
+                agent.boost_amount == "unlimited"
+                or agent.me.boost > 12
+            ):
+                self.intercept_time = self.patience.adjust(
+                    agent, self.intercept_time, self.targets
+                )
             self.patience_applied = True
 
         T = self.intercept_time - agent.time
@@ -5687,17 +5694,35 @@ class jump_shot:
                     agent.push(recovery())
                 return
 
+            low_boost = (
+                agent.boost_amount != "unlimited"
+                and agent.me.boost <= 12
+            )
             if (
                 agent.boost_amount != "unlimited"
                 and agent.me.boost < 48
                 and angle_to_target < 0.03
                 and velocity > 600
-                and time_to_contact >= self.needed_jump_time * 1.15 + 1.5
+                and time_to_contact >= (
+                    self.needed_jump_time * 1.15
+                    + (0.35 if low_boost else 1.5)
+                )
             ):
-                if agent.gravity.z < -450 and time_to_contact < 5:
+                if (
+                    not low_boost
+                    and agent.gravity.z < -450
+                    and time_to_contact < 5
+                ):
                     agent.push(wave_dash(local_offset_target))
                 else:
                     agent.push(flip(local_offset_target))
+                print(
+                    f"[RUST JUMP SHOT] preflip for speed "
+                    f"boost={agent.me.boost:.0f} "
+                    f"eta={time_to_contact:.2f} "
+                    f"jump={self.needed_jump_time:.2f}",
+                    flush=True
+                )
                 return
 
             return
