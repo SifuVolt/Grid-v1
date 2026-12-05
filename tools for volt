@@ -1904,7 +1904,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             best_targets,
             best_shot["fast"],
         )
-    elif best_shot["shot_type"] in (0, 1) and can_jump:
+    elif best_shot["shot_type"] == 1:
         routine = jump_shot(best_intercept_time, best_targets)
     else:
         shot_routines = [ground_shot, jump_shot, double_jump]
