@@ -1560,3 +1560,9 @@ Important validation limits:
 - Also repaired the same latent undefined timing references in `short_shot`: its own elapsed timer is now `agent.time - self.start_time`, and its existing ETA is used instead of nonexistent `T`.
 - Commits: ground-shot fix `085e3ff5febba6c80e793bc9fdc1ef8191070a9b`; short-shot fix `a1b624b88d4307aaa609a56e3c137db198ce6562`; timing cleanup `9058ca82bf70b4656e7f74826a9483c5df5094b8`.
 - Static re-fetch verification only. No local Python compile or Rocket League test has been run.
+## 15. RLBot v5 retirement compatibility (2026-12-06)
+
+- VirxERLU.retire() must tolerate RLBot calling it before initialize() has populated optional instance state. Do not access self.tournament directly during shutdown.
+- The imported Gui implementation used by the local runtime may not expose stop(). Only call GUI shutdown when a callable stop method actually exists; do not call the private Thread._stop() method as a substitute.
+- RLBot v5 owns the bot connection shutdown. This guard prevents cleanup-time AttributeErrors without changing normal bot logic.
+- Static source verification only; no local RLBot runtime or GUI lifecycle test has been run.
