@@ -1515,3 +1515,14 @@ Important validation limits:
 - Reverted the prior edits to `routines of volt`: its `wall_approach` selected-mode handoff and internal shot-type-2 finder are restored to their original `double_jump` calls. Do not claim those legacy routine paths were converted by the tools dispatch change.
 - The standalone `double_jump` class and its legacy wall-approach callsites remain in source. The normal targeted/untargeted shot-finder dispatch for type 2 is the path converted to Aerial fast mode.
 - Aerial's existing fast-mode safety gate, jump sequence, boost and contact controller remain unchanged.
+
+
+## Debug line rendering restored (2026-12-05)
+
+- Ported only the renderer compatibility and render-group lifecycle fixes from the historical agent commits `f7f444b37ff8214db4a0a559d775ee2ffe87a683` and `d6f80bf868c498c14fc31b4a92e5612d4ba6d85f` into the current `agent for volt` on `partycannon-python-port`.
+- `line()` and `polyline()` convert VirxERLU vectors into RLBot v5 `Vector3` values before calling the renderer.
+- 3D/2D text rendering now uses the current renderer API argument order and normalized 2D coordinates; all `team_color` calls pass `self.team`.
+- `get_output()` opens a render group at the start of each packet and closes it before returning. Its exception path also attempts to close an opened render group, without masking the original packet-processing error.
+- No strategy, shot selection, routine, or newer agent behavior was reverted. Re-fetch verification confirmed the renderer conversions and lifecycle are present and the old incompatible call signatures are absent.
+- Static GitHub source verification only; no local Python compile or in-game rendering test was run.
+- Agent commit: `76bf0a2490dc461daf1537b261d8b90fb99c0e53`.
