@@ -6130,7 +6130,7 @@ class ground_shot:
             agent.shot_time = -1
             if agent.me.airborne:
                 agent.push(recovery())
-        elif agent.boost_amount != 'unlimited' and agent.me.boost < 48 and angle_to_target < 0.03 and velocity > 500 and T > 1 and T >= 1.5:
+        elif agent.boost_amount != 'unlimited' and agent.me.boost < 48 and angle_to_target < 0.03 and velocity > 500 and T >= 1.5:
             speed_gain_routine = wave_dash if agent.gravity.z < -450 and 1 < T < 3 else flip
             agent.push(speed_gain_routine(agent.me.local_location(self.offset_target)))
             
