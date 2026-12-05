@@ -2067,50 +2067,6 @@ class Bot(VirxERLU):
                 if not self.is_clear():
                     return
         
-        # Give an incoming rolling ball priority over boost collection
-        # and ordinary shot selection.
-        if self.ball_rolling_toward_me():
-
-            current_name = (
-                self.stack[-1].__class__.__name__
-                if not self.is_clear()
-                else None
-            )
-
-            # Don't interrupt an action that must finish first.
-            protected = {
-                "flip",
-                "half_flip",
-                "recovery",
-                "wave_dash",
-                "speed_flip",
-                "speedflip_kickoff",
-                "Aerial",
-                "Redirect",
-                "ground_shot",
-                "jump_shot",
-                "elevated_shot",
-                "double_jump",
-                "side_shot",
-            }
-
-            # Keep the existing power clear running.
-            if current_name == "power_clear":
-                return
-
-            # Let protected routines finish.
-            if current_name in protected or any(
-                routine.__class__.__name__ in protected
-                for routine in self.stack
-            ):
-                return
-
-            # Interrupt boost collection, shadowing, or a normal shot.
-            self.clear()
-            self.push(routines.power_clear())
-            return
-
-    
         # An active shot is committed after its initial opponent check.
         # Teammate ownership is still allowed to cancel it in the yield path.
         committed_active_shot = False
