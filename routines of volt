@@ -6093,6 +6093,18 @@ class ground_shot:
         final_target = cap_in_field(agent, drive_target)
         local_final_target = agent.me.local_location(final_target)
 
+        # Apply the ground-shot drive controller before evaluating flip timing.
+        # defaultDrive returns the car's signed forward speed in local space.
+        _, velocity = defaultDrive(
+            agent, speed_required, local_final_target
+        )
+        if abs(velocity) < 0.001:
+            velocity = 1.0
+
+        local_offset_target = agent.me.local_location(
+            self.offset_target.flatten()
+        )
+
         # the angle to the final target, in radians
         angle_to_target = abs(Vector(x=1).angle2D(local_final_target))
         local_ball = agent.me.local_location(agent.ball.location)
@@ -6118,8 +6130,8 @@ class ground_shot:
             agent.shot_time = -1
             if agent.me.airborne:
                 agent.push(recovery())
-        elif agent.boost_amount != 'unlimited' and agent.me.boost < 48 and angle_to_target < 0.03 and velocity > 500 and T > 1 and time >= 1.5:
-            speed_gain_routine = wave_dash if agent.gravity.z < -450 and time < 3 and time > 1 else flip
+        elif agent.boost_amount != 'unlimited' and agent.me.boost < 48 and angle_to_target < 0.03 and velocity > 500 and T > 1 and T >= 1.5:
+            speed_gain_routine = wave_dash if agent.gravity.z < -450 and 1 < T < 3 else flip
             agent.push(speed_gain_routine(agent.me.local_location(self.offset_target)))
             
 class emergency_clear:
