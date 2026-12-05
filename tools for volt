@@ -335,27 +335,26 @@ def find_wall_drive(agent, cap_=5.0):
         jump_height = plan.get("jump_height", 0.0)
         transformed_target = used_ball_transform(car_location, approach)
 
-        # Estimate travel to the unfolded standoff on the current surface.
-        # The previous call referenced a removed WallShot method and crashed
-        # every time the wall finder evaluated a grounded jump candidate.
-        travel_delta = transformed_target - car_surface
-        on_wall = car.location.z > 50
-        if on_wall:
-            travel_distance = travel_delta.magnitude()
-            travel_direction = travel_delta
+        if car.location.z <= 50:
+            start_normal = Vector(z=1)
         else:
-            travel_delta = travel_delta.flatten()
-            travel_distance = travel_delta.magnitude()
-            travel_direction = travel_delta
+            current_wall = car_wall_surface(car, agent.team)
+            if current_wall is None:
+                return False, jump_time
+            if current_wall[0] == "x":
+                start_normal = Vector(-current_wall[1], 0, 0)
+            else:
+                start_normal = Vector(0, -current_wall[1], 0)
 
-        # Reach the standoff first, then spend the separately calculated
-        # jump_time on the jump. _wall_drive_eta includes heading/turn loss,
-        # acceleration, current boost and a small arrival margin.
-        drive_eta = _wall_drive_eta(
-            travel_distance,
-            car,
-            travel_direction,
-            on_wall=on_wall
+        # RedUtils JumpShot.IsValid uses Drive.GetEta(car, TargetLocation)
+        # and checks jump time separately; arrival ETA is not reduced by the
+        # jump duration because the jump starts after reaching the standoff.
+        drive_eta = WallShot.king_wall_reachability_eta(
+            agent,
+            car_surface,
+            transformed_target,
+            start_normal,
+            allow_dodges=True
         )
         height_limit = 510.0 if double else 270.0
         return (
@@ -1735,18 +1734,16 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         best_targets
     )
 
-    if best_shot["shot_type"] in (2, 3):
-        # Double-jump candidates use the same Aerial controller as aerial
-        # candidates, with fast mode explicitly enabled for shot type 2.
+    if best_shot["shot_type"] == 3:
         routine = Aerial(
             best_intercept_time,
             best_targets,
-            True if best_shot["shot_type"] == 2 else best_shot["fast"],
+            best_shot["fast"],
         )
     elif best_shot["shot_type"] in (0, 1) and can_jump:
         routine = jump_shot(best_intercept_time, best_targets)
     else:
-        shot_routines = [ground_shot, jump_shot]
+        shot_routines = [ground_shot, jump_shot, double_jump]
         routine = shot_routines[best_shot["shot_type"]](
             best_intercept_time,
             best_targets
@@ -2110,14 +2107,10 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
     if best_shot is None:
         return None
     time_to_intercept = best_intercept_time - agent.time
-    if best_shot['shot_type'] in (2, 3):
-        # Double-jump candidates share Aerial's fast-jump execution path.
+    if best_shot['shot_type'] == 3:
         routine = Aerial(
             best_intercept_time,
-            fast_aerial=(
-                True if best_shot['shot_type'] == 2
-                else best_shot['fast']
-            ),
+            fast_aerial=best_shot['fast'],
         )
         contact = select_ball_contact(
             agent,
@@ -2132,7 +2125,8 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
 
     shot_switch = [
         ground_shot,
-        jump_shot
+        jump_shot,
+        double_jump
     ]
 
     return shot_switch[best_shot['shot_type']](
