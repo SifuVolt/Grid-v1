@@ -38,7 +38,7 @@ This file is the project handoff and change checklist. Read it before every code
 - `instructions for chatgpt on volt`: this is the bot's agent/decision code despite the filename. It controls teamplay, shot selection, routine stack decisions, defensive roles, and when shot finders are called.
 - `routines of volt`: custom routines/actions including `Aerial`, `jump_shot`, `ground_shot`, side shots, defense/recovery and shot-surface geometry.
 - `tools for volt`: shot finding, intercept filtering/scoring, target/contact selection, and helper logic used by the agent. It should not independently launch wall-drive routines.
-- `tools for volt` currently imports shot routines and contains the find_shot/find_any_shot pipeline. Do not reintroduce standalone wall approach/shot selection.
+- `tools for volt` currently imports shot routines and contains the find_shot/find_any_shot pipeline. Do not reintroduce standalone wall approach/shot selection. The King/RedUtils `Drive.GetEta` implementation (`king_wall_reachability_eta` plus its turn-radius/speed helpers) lives in `tools for volt`; wall reachability calls it directly rather than depending on a method attached to `WallShot`.
 - `routines of volt` has the `ShotSurfaceGeometry` helper for nearest-surface shot-vector correction. It is geometry only, not a movement routine.
 
 ## 4. Durable behavior requirements
