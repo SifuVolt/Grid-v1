@@ -148,6 +148,170 @@ def _wall_drive_eta(
     return turn_time + boost_time + drive_time + 0.12
 
 
+
+def _king_turn_radius(speed):
+    speed = cap(speed, 0.01, 2300.0)
+    if speed <= 500:
+        return 145.0 + (251.0 - 145.0) * (speed / 500.0)
+    if speed <= 1000:
+        return 251.0 + (425.0 - 251.0) * ((speed - 500.0) / 500.0)
+    if speed <= 1500:
+        return 425.0 + (727.0 - 425.0) * ((speed - 1000.0) / 500.0)
+    if speed <= 1750:
+        return 727.0 + (909.0 - 727.0) * ((speed - 1500.0) / 250.0)
+    return 909.0 + (1136.0 - 909.0) * ((speed - 1750.0) / 550.0)
+
+
+def _king_speed_after_turn(current_speed, angle, modifier=0.5):
+    factor = math.exp(angle * 0.49 * modifier) * angle * 0.49 * modifier
+    if current_speed > 1234:
+        factor *= 0.2
+    return cap((1234.0 * factor + current_speed) / (factor + 1.0), 0.0, 2300.0)
+
+
+def _king_speed_from_turn_radius(radius):
+    radius = cap(radius, 145.0, 1136.0)
+    if radius <= 251:
+        return 500.0 * ((radius - 145.0) / 106.0)
+    if radius <= 425:
+        return 500.0 + 500.0 * ((radius - 251.0) / 174.0)
+    if radius <= 727:
+        return 1000.0 + 500.0 * ((radius - 425.0) / 302.0)
+    if radius <= 909:
+        return 1500.0 + 250.0 * ((radius - 727.0) / 182.0)
+    return 1750.0 + 550.0 * ((radius - 909.0) / 227.0)
+
+
+def king_wall_reachability_eta(
+    agent, car_position, target_position, surface_normal,
+    allow_dodges=True
+):
+    """
+    King/RedUtils Drive.GetEta port for a route unfolded onto the car's
+    current surface. Includes turn geometry, turn-speed loss, boost budget,
+    and the optional dodge-speed allowance.
+    """
+    car = agent.me
+    normal = surface_normal.normalize()
+    delta = target_position - car_position
+    delta -= normal * delta.dot(normal)
+    if delta.magnitude() <= 1:
+        return 0.0
+
+    car_forward = car.forward - normal * car.forward.dot(normal)
+    if car_forward.magnitude() < 1:
+        car_forward = delta.normalize()
+    else:
+        car_forward = car_forward.normalize()
+    car_velocity = car.velocity - normal * car.velocity.dot(normal)
+    current_speed = car_velocity.dot(car_forward)
+    car_right = car_forward.cross(-normal).normalize()
+    if car_right.magnitude() < 0.001:
+        return delta.magnitude() / 1400.0
+
+    target_direction = delta.normalize()
+    forward_angle = math.acos(cap(
+        car_forward.dot(target_direction), -1.0, 1.0
+    ))
+
+    def estimate(backwards):
+        drive_forward = -car_forward if backwards else car_forward
+        angle = math.acos(cap(
+            drive_forward.dot(target_direction), -1.0, 1.0
+        ))
+        turn_speed = _king_speed_after_turn(
+            -current_speed if backwards else current_speed,
+            angle,
+            0.4 if backwards else 0.5
+        )
+        radius = _king_turn_radius(turn_speed)
+        turn_side = 1.0 if car_right.dot(delta) >= 0 else -1.0
+        turn_center = car_position + car_right * (turn_side * radius)
+        center_to_target = target_position - turn_center
+        center_to_target -= normal * center_to_target.dot(normal)
+        center_distance = center_to_target.magnitude()
+        if center_distance < 1:
+            return 0.0
+
+        car_to_center = car_position - turn_center
+        car_to_center -= normal * car_to_center.dot(normal)
+        arc_angle = math.acos(cap(
+            car_to_center.normalize().dot(center_to_target.normalize()),
+            -1.0, 1.0
+        ))
+        if delta.dot(drive_forward) < 0:
+            arc_angle = abs(arc_angle - 2.0 * math.pi)
+        arc_angle -= math.acos(cap(
+            radius / max(center_distance, 1.0), 0.0, 1.0
+        ))
+        arc_angle = cap(arc_angle, 0.0, 2.0 * math.pi)
+
+        total_distance = (
+            math.sqrt(max(center_distance * center_distance - radius * radius, 0.0))
+            + radius * arc_angle
+        )
+        turn_distance = radius * arc_angle
+        straight_distance = max(0.0, total_distance - turn_distance)
+        turn_time = turn_distance / max(
+            _king_speed_from_turn_radius(radius), 400.0
+        )
+
+        if backwards:
+            speed = max(
+                _king_speed_after_turn(-current_speed, angle, 0.8),
+                1400.0
+            )
+            return turn_time + straight_distance / speed
+
+        minimum_speed = max(
+            _king_speed_after_turn(current_speed, angle, 0.5),
+            1400.0
+        )
+        boost_acceleration = 991.0
+        boost_consumption = 33.3333333333
+        final_speed = cap(
+            minimum_speed
+            + boost_acceleration * max(0.0, float(car.boost)) / boost_consumption,
+            1400.0,
+            2300.0
+        )
+        boost_distance = (
+            final_speed * final_speed - minimum_speed * minimum_speed
+        ) / (2.0 * boost_acceleration)
+
+        if straight_distance < boost_distance:
+            final_speed = cap(math.sqrt(max(
+                minimum_speed * minimum_speed
+                + 2.0 * boost_acceleration * straight_distance,
+                0.0
+            )), 1400.0, 2300.0)
+            return turn_time + straight_distance / max(
+                (minimum_speed + final_speed) * 0.5, 1.0
+            )
+
+        if allow_dodges and straight_distance / max(final_speed, 1.0) > 1.25:
+            return (
+                turn_time
+                + boost_distance / max((minimum_speed + final_speed) * 0.5, 1.0)
+                + (straight_distance - boost_distance) / (final_speed + 500.0)
+            )
+
+        return (
+            turn_time
+            + boost_distance / max((minimum_speed + final_speed) * 0.5, 1.0)
+            + (straight_distance - boost_distance) / max(final_speed, 1.0)
+        )
+
+    forward_eta = estimate(False)
+    backward_eta = estimate(True)
+    if (
+        backward_eta + 0.5 < forward_eta
+        and current_speed < 500.0
+        and forward_angle > math.pi * 0.6
+    ):
+        return backward_eta
+    return forward_eta
+
 def _noob_wall_jump_time(height, double_jump=0):
     """Noob Black's wall-specific jump-time model."""
     height = max(0.0, float(height))
@@ -349,7 +513,7 @@ def find_wall_drive(agent, cap_=5.0):
         # RedUtils JumpShot.IsValid uses Drive.GetEta(car, TargetLocation)
         # and checks jump time separately; arrival ETA is not reduced by the
         # jump duration because the jump starts after reaching the standoff.
-        drive_eta = WallShot.king_wall_reachability_eta(
+        drive_eta = king_wall_reachability_eta(
             agent,
             car_surface,
             transformed_target,
