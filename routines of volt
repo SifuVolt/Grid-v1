@@ -5557,7 +5557,6 @@ class jump_shot:
         double_jumped = bool(
             getattr(agent.me, "has_double_jumped", False)
             or getattr(agent.me, "has_dodged", False)
-            or agent.me.doublejumped
         )
         latest_touch = getattr(agent.me, "latest_touch", None)
         latest_touch_frame = round(latest_touch.game_seconds * 120) if latest_touch is not None else 0
