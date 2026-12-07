@@ -5132,12 +5132,6 @@ class jump_shot:
         self.offset_target = None
         self.intercept_time = intercept_time
         self.targets = targets
-        # Reuse Aerial's predicted post-contact shot direction, but keep this
-        # as aim planning only; jump_shot retains its existing launch and
-        # nose-first dodge controller.
-        self._contact_aim = Aerial(
-            intercept_time, targets, fast_aerial=False
-        )
         self.goal_aim_point = None
         # Flags for what part of the routine we are in
         self.jumping = False
@@ -5147,8 +5141,8 @@ class jump_shot:
         self.needed_jump_time = -1
         self._orientation_logged = False
         self.quick_shot = False
-        self.patience = shot_patience()
-        self.patience_applied = False
+        self.noob_candidate = None
+        self.prev_jump = False
         self.wall_shot_active = False
         self.wall_shot_normal = None
         self.wall_plan_enabled = False
@@ -5291,9 +5285,8 @@ class jump_shot:
     def update(self, shot):
         self.intercept_time = shot.intercept_time
         self.targets = shot.targets
-        self._contact_aim.intercept_time = shot.intercept_time
-        self._contact_aim.targets = shot.targets
-        self.patience_applied = False
+        if not self.jumping:
+            self.noob_candidate = None
     def needs_half_flip(self, agent):
         if self.targets is None:
             return False
@@ -5310,15 +5303,9 @@ class jump_shot:
         ball = ball_slice.physics.location
         ball_location = Vector(ball.x, ball.y, ball.z)
 
-        direction = (ball_location - agent.me.location).normalize()
-
-        if self.goal_aim_point is None:
-            self.goal_aim_point = _relative_goal_aim_point(agent, self.targets)
-        shot_vector = (
-            self.goal_aim_point - ball_location
-        ).flatten().normalize()
-
-        offset_target = ball_location - shot_vector * agent.best_shot_value
+        target = _noob_jump_shot_target(agent, ball_location)
+        shot_vector = (target - ball_location).normalize()
+        offset_target = ball_location - shot_vector * 134.85
 
         local_target = agent.me.local_location(offset_target)
 
