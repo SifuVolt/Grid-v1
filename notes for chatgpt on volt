@@ -1609,3 +1609,12 @@ Important validation limits:
 - The port is intentionally scoped to the Noob Black ground-strategy shot path used by general_strategy; it does not port Noob Black's separate wall_shot, flick selection, team-role strategy, or kickoff speed-flip strategy. Volt's existing King-based wall-plan handoff remains a separate wall-shot path. Teamplay, shot finders, kickoff routines, ground_shot, double_jump, and Aerial remain otherwise unchanged.
 - Commits: main jump-shot source port 1c360d9d9ccc1f70573f34f1bf46114e4dca3434, mode/boost timing correction 9a7a864172e04b5c27335a6d06b56c45d693c03d, source initial-state correction 4d59cc2b8097fb24f89fdb123a51f632a97c15a7, persistent jump-state parity correction 0ae722bd8bb5a4c30b4dcab38557775c46f63bf3; agent for volt latest-touch exposure 3e685506a7187e1f5898ef88b6b3ebb9f657c92e.
 - Static re-fetch checks confirm the Noob helpers and executor are nested inside the single jump_shot class, and the wall-plan path remains separate. No Python compile, RLBot launch, RocketSim simulation, or in-game test has been run. Do not describe the port as runtime-validated.
+
+## 15. Restore original-main shot finder policy (2026-12-08)
+
+- `find_shot`, `find_any_shot`, and `get_slices` in `tools for volt` now follow the original `main` branch's first-viable-prediction-slice policy instead of evaluating and scoring the full horizon.
+- Removed the internal candidate-ranking/scoring path, its post-launch boost-reserve parser reruns, and the Grid double-jump candidate injection. These helpers had no call sites outside `tools for volt`.
+- Kept Volt-specific `useful_non_aerial_shot` behaviour, including the active-challenger and post-kickoff exceptions, so the attacker is not rejected merely because an opponent is closer.
+- Kept the 300-unit targeted aerial eligibility threshold and 350-unit untargeted threshold; the rest of the finder flow now uses the original-main parser calls and first-success return.
+- Preserved `select_ball_contact` and the contact metadata assigned to routines because `routines of volt` reads those fields. Preserved wall-drive helpers and `find_pass_shot`, which are still called from the agent's main decision path.
+- No compile, unit test, or in-game test has been run for this change. Static verification confirmed the candidate helpers are no longer referenced and the preserved external tool entry points remain present.
