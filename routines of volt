@@ -5179,12 +5179,13 @@ def _noob_jump_shot_point_toward(agent, target_direction):
 
     p_c = math.cos(to_attack)
     p_y = -math.sin(to_attack)
+    orientation_error = cap(direction.angle(forward), -1.0, 1.0)
     desired_pitch = (
         p_c * math.cos(roll) + p_y * math.sin(roll)
-    ) * cap(distance, -1.0, 1.0)
+    ) * orientation_error
     desired_yaw = (
         p_y * math.cos(roll) - p_c * math.sin(roll)
-    ) * cap(distance, -1.0, 1.0)
+    ) * orientation_error
 
     # Noob Black's measured-rotation damping, reordered from Volt's
     # local angular velocity (roll, pitch, yaw).
