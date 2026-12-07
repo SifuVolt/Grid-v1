@@ -5126,6 +5126,91 @@ def _noob_jump_shot_candidate(agent, targets=None, horizon=5.0):
     return best
 
 
+def _noob_jump_shot_point_toward(agent, target_direction):
+    """Noob Black V3 aerial_control/point_toward adapted to Volt's car basis."""
+    car = agent.me
+    forward = car.orientation.forward
+    right = car.orientation.right
+    up = car.orientation.up
+
+    pitch = math.asin(cap(forward.z, -1.0, 1.0))
+    yaw = math.atan2(forward.y, forward.x)
+    roll = math.atan2(-right.z, up.z)
+
+    direction = target_direction.normalize()
+    target_pitch = math.asin(cap(direction.z, -1.0, 1.0))
+    flat_length = math.hypot(direction.x, direction.y)
+    target_yaw = (
+        math.acos(cap(direction.x / flat_length, -1.0, 1.0))
+        * sign(direction.y)
+        if flat_length > 1e-6 else yaw
+    )
+    offset_yaw = target_yaw - yaw
+
+    distance = math.sqrt(
+        (math.cos(pitch) - math.cos(target_pitch) * math.cos(offset_yaw)) ** 2
+        + (math.cos(target_pitch) * math.sin(offset_yaw)) ** 2
+        + (math.sin(pitch) - math.sin(target_pitch)) ** 2
+    )
+    travel_angle = 2.0 * math.asin(cap(distance / 2.0, -1.0, 1.0))
+    aa = math.cos(pitch) * math.cos(travel_angle)
+    ab = math.sin(pitch) * math.sin(travel_angle)
+    ac = math.cos(target_pitch) * math.cos(offset_yaw)
+    ar_1 = (aa - ac) / ab if abs(ab) > 1e-8 else math.inf
+    ad = math.sin(travel_angle)
+    ae = math.cos(target_pitch) * math.sin(offset_yaw)
+    ar_2 = ae / ad if abs(ad) > 1e-8 else math.inf
+    af = math.sin(pitch) * math.cos(target_pitch)
+    ag = math.cos(pitch) * math.sin(travel_angle)
+    ah = math.sin(target_pitch)
+    ar_3 = -(af - ah) / ag if abs(ag) > 1e-8 else math.inf
+
+    if abs(ar_1) <= 1.0:
+        attack_angle = math.acos(ar_1)
+    elif abs(ar_3) <= 1.0:
+        attack_angle = math.acos(ar_3)
+    else:
+        attack_angle = 0.0
+    turn_sign = sign(
+        abs(ad * math.sin(attack_angle) - ae)
+        - abs(ad * math.sin(-attack_angle) - ae)
+    )
+    to_attack = attack_angle * turn_sign
+
+    p_c = math.cos(to_attack)
+    p_y = -math.sin(to_attack)
+    desired_pitch = (
+        p_c * math.cos(roll) + p_y * math.sin(roll)
+    ) * cap(distance, -1.0, 1.0)
+    desired_yaw = (
+        p_y * math.cos(roll) - p_c * math.sin(roll)
+    ) * cap(distance, -1.0, 1.0)
+
+    # Noob Black's measured-rotation damping, reordered from Volt's
+    # local angular velocity (roll, pitch, yaw).
+    omega = car.angular_velocity
+    pitch_rate = omega.y
+    yaw_rate = omega.z * math.cos(pitch)
+    roll_rate = omega.x
+    roll_phase = roll - roll_rate / 120.0
+    control_pitch = (
+        desired_pitch
+        - math.sqrt(abs(pitch_rate) / 6.23) * sign(pitch_rate) * math.cos(roll_phase)
+        - math.sqrt(abs(yaw_rate) / 6.23) * sign(yaw_rate)
+        * math.sin(roll_phase) * math.cos(pitch)
+    )
+    control_yaw = (
+        desired_yaw
+        - math.sqrt(abs(yaw_rate) / 4.555) * sign(yaw_rate)
+        * math.cos(roll_phase) * math.cos(pitch)
+        + math.sqrt(abs(pitch_rate) / 4.555) * sign(pitch_rate)
+        * math.sin(roll_phase)
+    )
+    scale = max(abs(control_pitch), abs(control_yaw), 1.0)
+    agent.controller.pitch = control_pitch / scale
+    agent.controller.yaw = control_yaw / scale
+
+
 class jump_shot:
     # Hits a target point at a target time towards a target direction
     def __init__(self, intercept_time, targets=None):
@@ -5487,8 +5572,8 @@ class jump_shot:
             agent.controller.jump = False
             # Noob Black's point_toward(ball-car) tracking after the
             # 24-frame first-jump hold, using Volt's equivalent local PD.
-            aim = car.local(self.ball_location - car.location).flatten()
-            defaultPD(agent, aim)
+            aim = self.ball_location - car.location
+            _noob_jump_shot_point_toward(agent, aim)
 
             delta = self.offset_target - car.location
             if T > 0.0 and delta.magnitude() > 1.0:
@@ -5525,8 +5610,15 @@ class jump_shot:
                 self.counter = 4
                 agent.last_flip_time = agent.time
                 agent.controller.jump = True
-                agent.controller.pitch = -local_shot.x
-                agent.controller.yaw = local_shot.y
+                ball_delta = self.ball_location.flatten() - car.location.flatten()
+                pitch_angle = car.orientation.forward.flatten().angle2D(ball_delta)
+                yaw_angle = car.orientation.right.flatten().angle2D(ball_delta)
+                agent.controller.pitch = -math.floor(
+                    math.cos(pitch_angle) + 0.5
+                )
+                agent.controller.yaw = math.floor(
+                    math.cos(yaw_angle) + 0.5
+                )
                 agent.controller.roll = 0.0
                 print(
                     f"[NOOB JUMP SHOT] dodge T={T:.3f} "
