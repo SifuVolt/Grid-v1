@@ -37,7 +37,7 @@ This file is the project handoff and change checklist. Read it before every code
 
 - `instructions for chatgpt on volt`: this is the bot's agent/decision code despite the filename. It controls teamplay, shot selection, routine stack decisions, defensive roles, and when shot finders are called.
 - `routines of volt`: custom routines/actions including `Aerial`, `jump_shot`, `ground_shot`, side shots, defense/recovery and shot-surface geometry.
-- `tools for volt`: shot finding, intercept filtering/scoring, target/contact selection, and helper logic used by the agent. It should not independently launch wall-drive routines.
+- `tools for volt`: shot finding, shot-type priority selection, target/contact selection, wall reachability, and helper logic used by the agent. The normal targeted and untargeted shot finders do not use candidate quality scoring or Grid double-jump injection.
 - `tools for volt` currently imports shot routines and contains the find_shot/find_any_shot pipeline. Do not reintroduce standalone wall approach/shot selection. The King/RedUtils `Drive.GetEta` implementation (`king_wall_reachability_eta` plus its turn-radius/speed helpers) lives in `tools for volt`; wall reachability calls it directly rather than depending on a method attached to `WallShot`.
 - `routines of volt` has the `ShotSurfaceGeometry` helper for nearest-surface shot-vector correction. It is geometry only, not a movement routine.
 
@@ -1618,3 +1618,13 @@ Important validation limits:
 - Kept the 300-unit targeted aerial eligibility threshold and 350-unit untargeted threshold; the rest of the finder flow now uses the original-main parser calls and first-success return.
 - Preserved `select_ball_contact` and the contact metadata assigned to routines because `routines of volt` reads those fields. Preserved wall-drive helpers and `find_pass_shot`, which are still called from the agent's main decision path.
 - No compile, unit test, or in-game test has been run for this change. Static verification confirmed the candidate helpers are no longer referenced and the preserved external tool entry points remain present.
+
+
+## 16. Shot finder candidate-scoring removal (2026-12-08)
+
+- Reworked `find_shot()` and `find_any_shot()` to remove candidate quality scoring. They still scan the sampled prediction horizon and keep the best available shot type using `_shot_priority_rank()` only.
+- Normal priority order remains Aerial, Ground, Single Jump, Double Jump. When multiple viable contacts have the same priority, the earliest prediction slice is retained because the scan is chronological.
+- Urgent defensive-save mode retains its special earliest-contact behaviour: all shot types receive equal priority, so the first viable save/contact remains selected.
+- Removed `shot_candidate_score()`, its target aim-point / unrealistic-goal helpers, the post-launch boost-reserve parser reruns, and the separate Grid double-jump candidate injection. The VirxERLU CLib parser remains the reachability authority; existing height, zero-boost, back-wall, low-boost jump-sequence, and `useful_non_aerial_shot()` validity gates remain.
+- The high-ball untargeted fast-aerial fallback remains, but it is ranked by the same shot priority and earliest-slice tie-break. Existing public entry points and routine construction are preserved.
+- This change deliberately removes quality-based trade-offs: a higher-priority reachable type can beat an earlier lower-priority type, and same-priority contacts are chosen by earliest intercept. No compile, unit test, or in-game test has been run.
