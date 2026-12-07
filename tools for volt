@@ -1,6 +1,5 @@
 from util.routines import Aerial, WallShot, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
 from util.utils import Vector, math, side, cap
-from util.grid_double_jump import find_double_jump as grid_find_double_jump
 
 
 
@@ -891,323 +890,6 @@ def select_ball_contact(agent, ball_location, targets):
         "approach_target": ball_location + normal * approach_distance,
         "score": best_score,
     }
-def target_aim_point(ball_location, ball_velocity, target, gravity=-650):
-    """
-    Aim toward the centre of the target pair.
-    The pair defines a horizontal target window, NOT goal corners.
-    """
-
-    left, right = target
-
-    if not isinstance(left, Vector):
-        left = Vector(*left)
-
-    if not isinstance(right, Vector):
-        right = Vector(*right)
-
-    center = (left + right) * 0.5
-
-    # Target width is defined by the two supplied points.
-    half_width = (right - left).flatten().magnitude() * 0.5
-
-    # Keep the ball inside the target window.
-    margin = 100.0
-    usable_width = max(0.0, half_width - margin)
-
-    # Predict where the ball will reach the target's Y plane.
-    dy = center.y - ball_location.y
-
-    if abs(ball_velocity.y) > 100:
-        t = dy / ball_velocity.y
-    else:
-        t = -1
-
-    if 0.05 < t < 3.0:
-        predicted_x = ball_location.x + ball_velocity.x * t
-        predicted_z = (
-            ball_location.z
-            + ball_velocity.z * t
-            + 0.5 * gravity * t * t
-        )
-
-        # Clamp X to the actual target window.
-        aim_x = cap(
-            predicted_x,
-            center.x - usable_width,
-            center.x + usable_width
-        )
-
-        # Don't aim below the floor or above the crossbar.
-        aim_z = cap(predicted_z, 120, 550)
-    else:
-        aim_x = center.x
-        aim_z = 300
-
-    return Vector(aim_x, center.y, aim_z)
-
-def unrealistic_goal_shot(agent, ball_location, target):
-    """
-    Reject shots where the ball is already too deep behind
-    the opponent's goal plane to make a realistic scoring attempt.
-    """
-
-    left, right = target
-
-    if not isinstance(left, Vector):
-        left = Vector(*left)
-
-    if not isinstance(right, Vector):
-        right = Vector(*right)
-
-    center = (left + right) * 0.5
-    toward_opponent = -side(agent.team)
-
-    past_goal_line = (
-        ball_location.y - center.y
-    ) * toward_opponent
-
-    half_width = (
-        (right - left).flatten().magnitude() * 0.5
-    )
-
-    # The ball is beyond the target plane.
-    if past_goal_line > 250:
-        return True
-
-    # Reject a ball well outside the target window near the plane.
-    if past_goal_line > -300:
-        if abs(ball_location.x - center.x) > half_width + 450:
-            return True
-
-    return False
-def _in_own_net(agent):
-    """True only when the car is inside the own goal opening, behind the goal line."""
-    car_location = agent.me.location
-    own_depth = car_location.y * side(agent.team)
-    return own_depth >= 5120 and abs(car_location.x) <= 900
-
-
-def _enemy_backwall_rebound(agent, ball_location, ball_velocity):
-    """
-    True when a predicted airborne ball is rebounding into the field from
-    the opponent's back wall. Only applies while Volt's car is grounded.
-    """
-    if agent.me.airborne:
-        return False
-
-    team_side = 1 if agent.team == 0 else -1
-    enemy_goal_y = -5120 * team_side
-
-    return (
-        140 < ball_location[2] < 1200
-        and abs(ball_location[1] - enemy_goal_y) <= 1400
-        and ball_velocity.y * team_side > 150
-    )
-
-
-def shot_candidate_score(agent, ball_slice, shot, time_remaining, target=None):
-    """Lower is better: favour useful shots and stronger likely contacts."""
-    ball = ball_slice.physics.location
-    car = agent.me.location
-
-    car_velocity = agent.me.velocity.flatten()
-    ball_velocity = Vector(
-        ball_slice.physics.velocity.x,
-        ball_slice.physics.velocity.y,
-        ball_slice.physics.velocity.z
-    )
-
-    # Time still matters, but it must not drown out a clearly better angle/contact.
-    # Full-horizon search below lets a clean setup 1-3 seconds out beat a poor touch now.
-    score = time_remaining * 0.22
-    shot_type = shot["shot_type"]
-
-    # Prefer simpler shots when their likely outcome is comparable.
-    if shot_type == 0:       # Ground shot
-        score += 0.00
-    elif shot_type == 1:     # Jump shot
-        score += 0.12
-    elif shot_type == 2:     # Double jump
-        score += 0.25
-    elif shot_type == 3:     # Aerial
-        score += 0.35
-
-    # Grid's double-jump candidate is evaluated separately from the C parser.
-    # Give it the same preference during an opponent-back-wall rebound.
-    if (
-        shot_type == 2
-        and _enemy_backwall_rebound(
-            agent,
-            (ball.x, ball.y, ball.z),
-            ball_slice.physics.velocity
-        )
-    ):
-        score -= 0.15
-        if agent.time - getattr(
-            agent, "_last_backwall_double_jump_debug", -999.0
-        ) >= 0.75:
-            agent._last_backwall_double_jump_debug = agent.time
-            print(
-                f"[BACKWALL DOUBLE JUMP PREFERENCE] "
-                f"ball=({ball.x:.0f},{ball.y:.0f},{ball.z:.0f})",
-                flush=True
-            )
-
-    # During the ten-second post-kickoff contest window, reduce the usual
-    # complexity penalty for aerials so a reachable aerial can beat a
-    # similarly good ground/jump option. Outside this window normal scoring
-    # is unchanged.
-    if (
-        shot_type == 3
-        and agent.time < getattr(agent, "kickoff_contest_until", -999.0)
-    ):
-        score -= 0.40
-
-    team_side = 1 if agent.team == 0 else -1
-
-    if target is not None:
-        if unrealistic_goal_shot(agent, ball, target):
-            return float("inf")
-
-        aim_point = target_aim_point(
-            ball,
-            ball_velocity,
-            target
-        )
-
-        goal_direction = Vector(
-            aim_point.x - ball.x,
-            aim_point.y - ball.y,
-            0
-        ).normalize()
-
-        goal = (
-            target[0] + target[1]
-        ) * 0.5
-
-        # Penalise deep-half shots only when targeting the opponent's side.
-        ball_depth = ball.y * team_side
-        target_is_opponent_side = (
-            (goal.y - ball.y) * team_side < 0
-        )
-
-        if ball_depth > 1500 and target_is_opponent_side:
-            score += min((ball_depth - 1500) / 2500, 1.0) * 0.20
-
-        # A goal target should not reward a contact that is already behind the
-        # opponent goal line: those often become shots into the back wall.
-        # Keep this as a penalty (not a hard rejection) so rebounds remain possible.
-    else:
-        # Untargeted shots should generally clear the ball upfield.
-        goal_direction = Vector(0, -team_side, 0)
-
-    # Direction from the car to the predicted ball position.
-    approach = Vector(
-        ball.x - car.x,
-        ball.y - car.y,
-        0
-    )
-
-    if approach.magnitude() > 1 and goal_direction.magnitude() > 1:
-        approach = approach.normalize()
-        goal_direction = goal_direction.normalize()
-
-        alignment = cap(approach.dot(goal_direction), -1, 1)
-
-        # Prefer approaching from behind the ball, in the desired direction.
-        angle_penalty = (1 - alignment) * 0.45
-        time_factor = cap(
-            1.5 / max(time_remaining, 0.1),
-            0.7,
-            1.8
-        )
-        score += angle_penalty * time_factor
-
-        # Estimate how quickly the car is closing on the ball.
-        # A small closing speed often means the car will push the ball
-        # instead of hitting it with much pace.
-        closing_speed = (
-            car_velocity.dot(approach)
-            - ball_velocity.dot(approach)
-        )
-
-        weak_contact_penalty = (
-            cap((850 - closing_speed) / 850, 0, 1) * 0.55
-        )
-
-        # Current speed matters less when there is more time to accelerate.
-        power_time_factor = cap(
-            1.2 / max(time_remaining, 0.1),
-            0.4,
-            1.0
-        )
-
-        score += weak_contact_penalty * power_time_factor
-
-        # Teammate-aware shot choice: don't automatically concede to the
-        # closest car. Penalise our candidate only when a teammate appears to
-        # have both a comparable arrival and a clearly better attack angle.
-        # Keep urgent own-goal saves exempt from this soft competition check.
-        own_goal = agent.friend_goal.location
-        ball_to_own_goal = Vector(
-            own_goal.x - ball.x, own_goal.y - ball.y, 0
-        )
-        ball_heading_to_own_goal = (
-            ball_velocity.dot(ball_to_own_goal.normalize())
-            if ball_to_own_goal.magnitude() > 1 else 0
-        )
-        urgent_save = (
-            ball_to_own_goal.magnitude() < 3000
-            and ball_heading_to_own_goal > 250
-        )
-
-        if agent.friends and not urgent_save:
-            our_arrival = time_remaining
-            our_alignment = alignment
-            best_friend_edge = 0.0
-            for friend in agent.friends:
-                friend_to_ball = Vector(
-                    ball.x - friend.location.x,
-                    ball.y - friend.location.y,
-                    0
-                )
-                friend_distance = friend_to_ball.magnitude()
-                friend_speed = friend.velocity.flatten().magnitude()
-                friend_arrival = friend_distance / max(1200, friend_speed + 350)
-                if friend_to_ball.magnitude() <= 1:
-                    continue
-                friend_approach = friend_to_ball.normalize()
-                friend_alignment = cap(
-                    friend_approach.dot(goal_direction), -1, 1
-                )
-                arrival_edge = our_arrival - friend_arrival
-                angle_edge = friend_alignment - our_alignment
-                if arrival_edge >= -0.15 and angle_edge > 0.18:
-                    edge = min(0.65, max(0.0, arrival_edge + 0.2) * 0.35
-                               + angle_edge * 0.75)
-                    best_friend_edge = max(best_friend_edge, edge)
-            score += best_friend_edge
-
-    # Low boost reduces the appeal of boost-dependent aerials. With no
-    # boost at all, strongly prefer a double-jump touch over a single jump:
-    # the double jump supplies a second vertical impulse without boost.
-    if agent.me.boost < 12:
-        if shot_type == 1:
-            score += 0.18
-        elif shot_type == 2:
-            score += 0.08
-        elif shot_type == 3:
-            score += 0.10
-
-    if agent.me.boost <= 0:
-        if shot_type == 1:
-            score += 0.22
-        elif shot_type == 2:
-            score -= 0.12
-
-    return score
-
-
 def within_elevated_dodge_angle(agent, time_to_intercept, max_angle=75):
     prediction = agent.ball_prediction_struct
 
@@ -1266,302 +948,50 @@ def elevated_dodge_reachable(agent, ball_location, time_to_intercept):
 
     return distance <= reachable_distance
 
-def _shot_post_launch_boost_reserve(agent, ball_location, time_remaining, shot_type):
-    """
-    Boost which must remain available after the C reachability simulation.
-
-    The C finder already budgets boost for its drive-to-approach phase.
-    Jump routines can then spend more boost after takeoff, so reserve a
-    distance/height-dependent part of that launch window before asking C
-    whether the approach is reachable.
-    """
-    if agent.boost_amount == "unlimited" or shot_type == 0:
-        return 0.0
-
-    available = max(0.0, float(agent.me.boost))
-    ball = Vector(*ball_location)
-    flat_distance = agent.me.location.flat_dist(ball)
-    height = max(0.0, ball.z - 92.75 - agent.me.location.z)
-
-    if shot_type in (1, 2):
-        # The jump routine starts its launch close to contact. Estimate the
-        # powered portion of that short flight window, not the whole search
-        # horizon. Nearby/low contacts naturally need little or no reserve.
-        try:
-            jump_time = virxrlcu.get_jump_time(
-                height,
-                agent.me.velocity.z,
-                agent.gravity.z
-            )
-        except (TypeError, ValueError, OverflowError):
-            jump_time = 0.0
-
-        if jump_time is None or jump_time < 0:
-            if shot_type == 2:
-                # A double jump can reach heights for which the single-jump
-                # time solver has no solution. Use a bounded launch-window
-                # estimate rather than silently assuming zero boost demand.
-                jump_time = cap(height / 1000.0, 0.10, 0.65)
-            else:
-                jump_time = 0.0
-
-        jump_time = cap(float(jump_time), 0.0, 0.65)
-
-        # Estimate how much of the car-to-intercept distance can be closed
-        # before the jump begins. This avoids charging a long-horizon shot
-        # for distance the car has plenty of time to drive forward.
-        prelaunch_time = max(0.0, time_remaining - jump_time)
-        to_ball = (ball - agent.me.location).flatten()
-        approach_direction = to_ball.normalize()
-        forward_speed = max(
-            0.0,
-            agent.me.velocity.flatten().dot(approach_direction)
-        )
-        base_acceleration = 900.0
-        time_to_cap = max(
-            0.0,
-            (2300.0 - forward_speed) / base_acceleration
-        )
-        accelerating_time = min(prelaunch_time, time_to_cap)
-        drive_distance = (
-            forward_speed * accelerating_time
-            + 0.5 * base_acceleration * accelerating_time ** 2
-            + 2300.0 * max(0.0, prelaunch_time - accelerating_time)
-        )
-        launch_clearance = max(180.0, float(agent.best_shot_value))
-        remaining_gap = max(
-            0.0,
-            flat_distance - drive_distance - launch_clearance
-        )
-        distance_factor = cap(
-            (remaining_gap - 150.0) / 700.0,
-            0.0,
-            1.0
-        )
-        height_factor = cap(height / 350.0, 0.0, 1.0)
-
-        if shot_type == 2:
-            jump_time *= 0.75
-
-        # Single-jump shots tend to need more post-launch correction.
-        # Double jumps contribute another vertical impulse, reducing that
-        # expected boost demand.
-        launch_usage = 0.60 if shot_type == 1 else 0.42
-        return (
-            33.3333333333
-            * jump_time
-            * launch_usage
-            * distance_factor
-            * height_factor
-        )
-
-    if shot_type == 3:
-        # The C aerial test already estimates flight boost and keeps its own
-        # safety margin. Add a second, dynamic margin for the difference
-        # between its simplified target and Volt's nose-to-contact target.
-        distance_3d = agent.me.location.dist(ball)
-        distance_factor = cap((distance_3d - 250.0) / 1000.0, 0.0, 1.0)
-        height_factor = cap(height / 700.0, 0.0, 1.0)
-        return min(
-            15.0,
-            max(2.0, available * 0.18)
-            * distance_factor
-            * height_factor
-        )
-
-    return 0.0
-
-
-def _parse_shot_with_boost_budget(
-    agent, parser, shot_flags, time_remaining, game_info,
-    gravity, ball_info, me, targets=None
-):
-    """
-    Run the normal C finder, then rerun it with post-launch boost reserved.
-
-    Raw VirxERLU car data is a tuple; boost is element 9. Reducing that value
-    makes the C drive/aerial reachability test use only the boost actually
-    available for the approach phase.
-    """
-    def run_parser(car_data):
-        args = (
-            *shot_flags,
-            time_remaining,
-            *game_info,
-            gravity,
-            ball_info,
-            car_data
-        )
-        if targets is not None:
-            return parser(*args, targets)
-        return parser(*args)
-
-    shot = run_parser(me)
-    if shot.get("found") != 1 or agent.boost_amount == "unlimited":
-        return shot
-
-    original_boost = max(0.0, float(agent.me.boost))
-    seen_types = set()
-
-    # A reduced budget can cause the parser to choose a different jump type.
-    # Recalculate the reserve for that type, always from the original boost.
-    for _ in range(3):
-        shot_type = int(shot.get("shot_type", 0))
-        if shot_type in seen_types:
-            return {"found": 0}
-        seen_types.add(shot_type)
-
-        reserve = _shot_post_launch_boost_reserve(
-            agent,
-            ball_info[0],
-            time_remaining,
-            shot_type
-        )
-        if reserve <= 0.25:
-            return shot
-
-        approach_budget = original_boost - reserve
-        if approach_budget < -0.01:
-            if agent.time - getattr(
-                agent, "_last_boost_budget_debug", -999.0
-            ) >= 0.5:
-                agent._last_boost_budget_debug = agent.time
-                print(
-                    f"[BOOST REACHABILITY REJECT] type={shot_type} "
-                    f"boost={original_boost:.1f} reserve={reserve:.1f} "
-                    f"reason=post_launch_reserve",
-                    flush=True
-                )
-            return {"found": 0}
-
-        budgeted_me = list(me)
-        budgeted_me[9] = int(approach_budget)
-        next_shot = run_parser(tuple(budgeted_me))
-
-        if next_shot.get("found") != 1:
-            if agent.time - getattr(
-                agent, "_last_boost_budget_debug", -999.0
-            ) >= 0.5:
-                agent._last_boost_budget_debug = agent.time
-                print(
-                    f"[BOOST REACHABILITY REJECT] type={shot_type} "
-                    f"boost={original_boost:.1f} reserve={reserve:.1f} "
-                    f"approach_budget={approach_budget:.1f}",
-                    flush=True
-                )
-            return next_shot
-
-        if int(next_shot.get("shot_type", 0)) == shot_type:
-            if agent.time - getattr(
-                agent, "_last_boost_budget_debug", -999.0
-            ) >= 0.5:
-                agent._last_boost_budget_debug = agent.time
-                print(
-                    f"[BOOST REACHABILITY] type={shot_type} "
-                    f"boost={original_boost:.1f} "
-                    f"post_launch_reserve={reserve:.1f} "
-                    f"approach_budget={approach_budget:.1f} "
-                    f"T={time_remaining:.2f}",
-                    flush=True
-                )
-            return next_shot
-
-        shot = next_shot
-
-    return {"found": 0}
-
-
-def _shot_priority_rank(shot, urgent_save=False):
-    """Lower rank wins: aerial > ground > single jump > double jump."""
-    if urgent_save:
-        # Preserve the urgent-save finder’s earliest-contact scoring.
-        return 0
-    return {
-        3: 0,  # Aerial
-        0: 1,  # Ground
-        1: 2,  # Single jump
-        2: 3,  # Double jump
-    }.get(int(shot.get("shot_type", -1)), 99)
-
-
 def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_shot was ran")
         return
 
-    # Takes a tuple of (left,right) target pairs and finds routines that could hit the ball between those target pairs
-    # Only meant for routines that require a defined intercept time/place in the future
-
-    # Assemble data in a form that can be passed to C
+    # Takes a tuple of (left,right) target pairs and finds routines that could hit the ball between those target pairs.
     targets = (
         tuple(target[0]),
         tuple(target[1])
     )
-    print(
-        f"[TARGET DEBUG] left={target[0]} right={target[1]}",
-        flush=True
-    )
 
     me = agent.me.get_raw(agent)
-
     game_info = (
         agent.boost_accel,
         agent.best_shot_value
     )
-
     gravity = tuple(agent.gravity)
 
     max_aerial_height = 1200 if len(agent.friends) == 0 and len(agent.foes) == 1 else math.inf
-    # Let the Aerial routine apply Party Cannon's exact 300-unit
-    # predicted contact-target gate instead of pre-filtering grounded balls
-    # with the older, stricter 450-unit ball-centre threshold.
-    min_aerial_height = 551 if max_aerial_height > 1200 and agent.me.location.z >= 2044 - agent.me.hitbox.height * 1.1 else (150 if agent.boost_amount == 'unlimited' or agent.me.airborne else 300)
+    # Keep Volt's 300-unit predicted-contact eligibility; Aerial applies its
+    # own hitbox-aware contact gate after the intercept has been selected.
+    min_aerial_height = (
+        551
+        if max_aerial_height > 1200
+        and agent.me.location.z >= 2044 - agent.me.hitbox.height * 1.1
+        else (
+            150
+            if agent.boost_amount == 'unlimited' or agent.me.airborne
+            else 300
+        )
+    )
 
     is_on_ground = not agent.me.airborne
     can_ground = is_on_ground and can_ground
     can_jump = is_on_ground and can_jump
     can_double_jump = is_on_ground and can_double_jump
 
-    # Only disable single-jump shots when the car is actually inside our net.
-    # Being near a post or elsewhere in the goal area is not enough.
-    if can_jump and _in_own_net(agent):
-        can_jump = False
-
     if not can_ground and not can_jump and not can_double_jump and not can_aerial:
         return
 
-    # Here we get the slices that need to be searched - by defining a cap, we can reduce the number of slices and improve search times
     slices = get_slices(agent, cap_)
-
     if slices is None:
         return
-    best_ball_z = None
-    best_shot = None
-    best_intercept_time = None
-    best_score = float("inf")
-    best_priority = 99
-    best_ball_location = None
-    save_mode = _urgent_save_state(agent)
-    if save_mode:
-        print(
-            f"[SAVE INTERCEPT] earliest-contact mode | "
-            f"ball=({agent.ball.location.x:.0f},{agent.ball.location.y:.0f},"
-            f"{agent.ball.location.z:.0f})",
-            flush=True
-        )
 
-    # Calculate Grid's double-jump candidate ONCE per search.
-    grid_candidate = None
-
-    if can_double_jump and not agent.me.airborne:
-        grid_candidate = grid_find_double_jump(
-            agent,
-            targets=(Vector(*targets[0]), Vector(*targets[1])),
-            horizon=cap_
-        )
-
-    # Compare the whole available prediction horizon. The score still values
-    # urgency, but it can now select a substantially cleaner later intercept.
     for ball_slice in slices:
         intercept_time = ball_slice.game_seconds
         time_remaining = intercept_time - agent.time - (1 / 120)
@@ -1569,177 +999,40 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         if time_remaining <= 0:
             return
 
-        ball_location = (ball_slice.physics.location.x, ball_slice.physics.location.y, ball_slice.physics.location.z)
+        ball_location = (
+            ball_slice.physics.location.x,
+            ball_slice.physics.location.y,
+            ball_slice.physics.location.z
+        )
 
         if abs(ball_location[1]) > 5212.75:
-            break  # abandon search if ball is scored at/after this point
+            return
 
-        ball_info = (ball_location, (ball_slice.physics.velocity.x, ball_slice.physics.velocity.y, ball_slice.physics.velocity.z))
-
-        # Check if we can make a shot at this slice
-
-        # This operation is very expensive, so we use C to improve run time
-        # At zero boost, select the jump type from the predicted ball height:
-        # airborne ball -> double jump; grounded ball -> regular jump shot.
-        slice_can_ground = can_ground
-        slice_can_jump = can_jump
-        slice_can_double_jump = can_double_jump
-        slice_can_aerial = can_aerial and (
-            min_aerial_height < ball_location[2] < max_aerial_height
-        )
-
-        # When the ball is rebounding from the opponent's back wall,
-        # prefer a double-jump option over a single-jump option.
-        backwall_rebound = _enemy_backwall_rebound(
-            agent, ball_location, ball_slice.physics.velocity
-        )
-        if backwall_rebound:
-            slice_can_jump = False
-
-        if agent.boost_amount != "unlimited" and agent.me.boost <= 0:
-            if ball_location[2] > 105.0:
-                slice_can_ground = False
-                slice_can_jump = False
-                slice_can_aerial = False
-            else:
-                slice_can_double_jump = False
-
-        shot = _parse_shot_with_boost_budget(
-            agent,
-            virxrlcu.parse_slice_for_shot_with_target,
+        ball_info = (
+            ball_location,
             (
-                slice_can_ground,
-                slice_can_jump,
-                slice_can_double_jump,
-                slice_can_aerial
+                ball_slice.physics.velocity.x,
+                ball_slice.physics.velocity.y,
+                ball_slice.physics.velocity.z
+            )
+        )
+
+        shot = virxrlcu.parse_slice_for_shot_with_target(
+            can_ground,
+            can_jump,
+            can_double_jump,
+            can_aerial and (
+                min_aerial_height < ball_location[2] < max_aerial_height
             ),
             time_remaining,
-            game_info,
+            *game_info,
             gravity,
             ball_info,
             me,
             targets
         )
 
-        # The threshold applies to the live ball and predicted contact. A
-        # later high prediction must not make a grounded ball a fast aerial.
-        if (
-            shot.get("found") == 1
-            and int(shot.get("shot_type", -1)) == 3
-            and bool(shot.get("fast", False))
-            and (
-                ball_location[2] <= 350
-                or agent.ball.location.z <= 350
-            )
-        ):
-            shot = {**shot, "found": 0}
-
-        # Use an untargeted fast aerial only for a high ball, and only when
-        # this slice did not already produce a reachable normal aerial.
-        normal_aerial_available = (
-            shot.get("found") == 1
-            and int(shot.get("shot_type", -1)) == 3
-            and not bool(shot.get("fast", False))
-        )
-        if (
-            not normal_aerial_available
-            and slice_can_aerial
-            and (
-                agent.boost_amount == "unlimited"
-                or agent.me.boost > 0
-            )
-        ):
-            fast_aerial = _parse_shot_with_boost_budget(
-                agent,
-                virxrlcu.parse_slice_for_shot,
-                (False, False, False, True),
-                time_remaining,
-                game_info,
-                gravity,
-                ball_info,
-                me
-            )
-            if (
-                fast_aerial.get("found") == 1
-                and int(fast_aerial.get("shot_type", -1)) == 3
-                and (
-                    not bool(fast_aerial.get("fast", False))
-                    or (
-                        ball_location[2] > 350
-                        and agent.ball.location.z > 350
-                    )
-                )
-            ):
-                is_fast_aerial = bool(fast_aerial.get("fast", False))
-                fast_aerial["targets"] = None
-                if save_mode:
-                    fast_aerial_score = time_remaining + (
-                        0.005 if is_fast_aerial else 0.0
-                    )
-                else:
-                    fast_aerial_score = shot_candidate_score(
-                        agent,
-                        ball_slice,
-                        fast_aerial,
-                        time_remaining,
-                        target=None
-                    )
-                    if is_fast_aerial:
-                        fast_aerial_score -= 0.45
-
-                fast_aerial_priority = _shot_priority_rank(
-                    fast_aerial, urgent_save=save_mode
-                )
-                if (
-                    best_shot is None
-                    or fast_aerial_priority < best_priority
-                    or (
-                        fast_aerial_priority == best_priority
-                        and fast_aerial_score < best_score
-                    )
-                ):
-                    best_priority = fast_aerial_priority
-                    best_score = fast_aerial_score
-                    best_shot = fast_aerial
-                    best_intercept_time = intercept_time
-                    best_ball_z = ball_location[2]
-                    best_ball_location = Vector(*ball_location)
-                    if agent.time - getattr(
-                        agent, "_last_fast_aerial_touch_debug", -999.0
-                    ) >= 0.5:
-                        agent._last_fast_aerial_touch_debug = agent.time
-                        print(
-                            f"[{'FAST' if is_fast_aerial else 'NORMAL'} AERIAL TOUCH CANDIDATE] "
-                            f"untargeted T={time_remaining:.2f} "
-                            f"score={fast_aerial_score:.3f}",
-                            flush=True
-                        )
-
-
         if shot['found'] == 1:
-            # At very low boost, a single-jump shot must leave enough time
-            # for the jump and the follow-up dodge impulse. Reject slices
-            # whose timing only works if the car reaches the ball without
-            # actually executing that dodge.
-            if (
-                int(shot.get("shot_type", 0)) == 1
-                and agent.boost_amount != "unlimited"
-                and agent.me.boost < 8
-            ):
-                required_jump_time = max(
-                    0.0,
-                    virxrlcu.get_jump_time(
-                        ball_location[2] - agent.me.location.z,
-                        agent.me.velocity.z,
-                        agent.gravity.z
-                    )
-                )
-                required_sequence_time = (
-                    required_jump_time * 1.08 + 0.23
-                )
-                if time_remaining < required_sequence_time:
-                    continue
-
             if not useful_non_aerial_shot(
                 agent,
                 ball_location,
@@ -1749,201 +1042,51 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             ):
                 continue
 
-            if save_mode:
-                # In a fast own-half threat, choose the first reachable
-                # contact. Keep only a tiny preference for simpler touches;
-                # do not trade an earlier save for a prettier attacking shot.
-                shot_type = shot.get("shot_type", 0)
-                save_type_penalty = {
-                    0: 0.000,
-                    1: 0.005,
-                    2: 0.015,
-                    3: 0.025
-                }.get(shot_type, 0.02)
-                score = time_remaining + save_type_penalty
+            shot_targets = (
+                Vector(*shot['targets'][0]),
+                Vector(*shot['targets'][1])
+            )
+            contact = select_ball_contact(
+                agent,
+                Vector(*ball_location),
+                shot_targets
+            )
+
+            if shot['shot_type'] == 3:
+                routine = Aerial(
+                    intercept_time,
+                    shot_targets,
+                    shot['fast']
+                )
             else:
-                score = shot_candidate_score(
-                    agent,
-                    ball_slice,
-                    shot,
-                    time_remaining,
-                    target
+                shot_switch = [
+                    ground_shot,
+                    jump_shot,
+                    double_jump
+                ]
+                routine = shot_switch[shot['shot_type']](
+                    intercept_time,
+                    shot_targets
                 )
 
-                # With boost available, prefer the simpler single-jump
-                # routine over a double jump when their shot qualities are
-                # reasonably close. Keep the double jump available as the
-                # fallback when it offers a meaningfully better contact.
-                if (
-                    int(shot.get("shot_type", 0)) == 2
-                    and agent.me.boost > 0
-                ):
-                    score += 0.25
+            # Routines consume these Volt contact fields; keep them even
+            # though the intercept policy now matches original main.
+            routine.contact_label = contact["label"]
+            routine.contact_point = contact["contact_point"]
+            routine.contact_normal = contact["normal"]
+            routine.contact_approach_target = contact["approach_target"]
+            return routine
 
-            shot_priority = _shot_priority_rank(
-                shot, urgent_save=save_mode
-            )
-            if (
-                best_shot is None
-                or shot_priority < best_priority
-                or (shot_priority == best_priority and score < best_score)
-            ):
-                best_priority = shot_priority
-                best_score = score
-                best_shot = shot
-                best_intercept_time = intercept_time
-                best_ball_z = ball_location[2]
-                best_ball_location = Vector(*ball_location)
-    # Compare Grid's candidate against Volt's best C-parser candidate.
-    if grid_candidate is not None:
-        grid_time = grid_candidate["time"]
-        grid_time_remaining = grid_time - agent.time - (1 / 120)
-
-        if grid_time_remaining > 0:
-            grid_slice = min(
-                slices,
-                key=lambda s: abs(s.game_seconds - grid_time)
-            )
-
-            grid_ball_location = Vector(
-                *grid_candidate["ball_location"]
-            )
-
-            grid_ball_tuple = (
-                grid_ball_location.x,
-                grid_ball_location.y,
-                grid_ball_location.z
-            )
-
-            grid_shot = {
-                "found": 1,
-                "shot_type": 2,
-                "fast": False,
-                "targets": grid_candidate["targets"]
-            }
-
-            grid_boost_reserve = _shot_post_launch_boost_reserve(
-                agent,
-                grid_ball_tuple,
-                grid_time_remaining,
-                2
-            )
-            grid_approach_budget_ok = (
-                agent.boost_amount == "unlimited"
-                or agent.me.boost - grid_boost_reserve >= 0.0
-            )
-
-            if grid_approach_budget_ok and not (
-                agent.boost_amount != "unlimited"
-                and agent.me.boost <= 0
-                and grid_ball_location.z <= 105.0
-            ) and useful_non_aerial_shot(
-                agent,
-                grid_ball_tuple,
-                grid_slice.physics.velocity,
-                grid_shot,
-                grid_time
-            ):
-                if save_mode:
-                    grid_score = grid_time_remaining + 0.015
-                else:
-                    grid_score = shot_candidate_score(
-                        agent,
-                        grid_slice,
-                        grid_shot,
-                        grid_time_remaining,
-                        target
-                    )
-                    if agent.me.boost > 0:
-                        grid_score += 0.25
-
-                grid_priority = _shot_priority_rank(
-                    grid_shot, urgent_save=save_mode
-                )
-                if (
-                    best_shot is None
-                    or grid_priority < best_priority
-                    or (grid_priority == best_priority and grid_score < best_score)
-                ):
-                    best_priority = grid_priority
-                    best_score = grid_score
-                    best_shot = grid_shot
-                    best_intercept_time = grid_time
-                    best_ball_z = grid_ball_location.z
-                    best_ball_location = grid_ball_location
-
-                    print(
-                        f"[GRID DOUBLE JUMP] Selected | "
-                        f"time={grid_time_remaining:.2f} "
-                        f"score={grid_score:.3f} "
-                        f"height={grid_ball_location.z:.0f}",
-                        flush=True
-                    )
-    # The loop has ended; construct the best nearby feasible shot.
-    if best_shot is None:
-        return None
-    time_to_intercept = best_intercept_time - agent.time
-    best_targets = (
-        (
-            tuple(best_shot["targets"][0]),
-            tuple(best_shot["targets"][1])
-        )
-        if best_shot.get("targets") is not None
-        else None
-    )
-
-    contact = select_ball_contact(
-        agent,
-        best_ball_location,
-        best_targets
-    )
-
-    if best_shot["shot_type"] == 3:
-        routine = Aerial(
-            best_intercept_time,
-            best_targets,
-            best_shot["fast"],
-        )
-    elif best_shot["shot_type"] == 1:
-        routine = jump_shot(best_intercept_time, best_targets)
-    else:
-        shot_routines = [ground_shot, jump_shot, double_jump]
-        routine = shot_routines[best_shot["shot_type"]](
-            best_intercept_time,
-            best_targets
-        )
-
-    routine.contact_label = contact["label"]
-    routine.contact_point = contact["contact_point"]
-    routine.contact_normal = contact["normal"]
-    routine.contact_approach_target = contact["approach_target"]
-
-    print(
-        f"[BALL CONTACT] {contact['label']} "
-        f"point={contact['contact_point']} "
-        f"approach={contact['approach_target']} "
-        f"score={contact['score']:.2f}",
-        flush=True
-    )
-
-    return routine
-
-
-
-
-def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
-                  can_jump=True, can_ground=True):
+def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_any_shot was ran")
         return
 
     me = agent.me.get_raw(agent)
-
     game_info = (
         agent.boost_accel,
         agent.best_shot_value
     )
-
     gravity = tuple(agent.gravity)
 
     max_aerial_height = (
@@ -1951,7 +1094,6 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
         if len(agent.friends) == 0 and len(agent.foes) == 1
         else math.inf
     )
-
     min_aerial_height = (
         551
         if max_aerial_height > 1200
@@ -1968,38 +1110,19 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
     can_jump = is_on_ground and can_jump
     can_double_jump = is_on_ground and can_double_jump
 
-    # Only disable single-jump shots when the car is actually inside our net.
-    if can_jump and _in_own_net(agent):
-        can_jump = False
-
     if not can_ground and not can_jump and not can_double_jump and not can_aerial:
         return
 
     slices = get_slices(agent, cap_)
     if slices is None:
-        return None
-    best_ball_z = None
-    best_shot = None
-    best_intercept_time = None
-    best_score = float("inf")
-    best_priority = 99
-    best_ball_location = None
-    grid_candidate = None
+        return
 
-    if can_double_jump and not agent.me.airborne:
-        grid_candidate = grid_find_double_jump(
-            agent,
-            targets=None,
-            horizon=cap_
-        )
-    # Search all sampled slices rather than locking onto the first valid touch.
     for ball_slice in slices:
         intercept_time = ball_slice.game_seconds
-
         time_remaining = intercept_time - agent.time - (1 / 120)
 
         if time_remaining <= 0:
-            return None
+            return
 
         ball_location = (
             ball_slice.physics.location.x,
@@ -2008,7 +1131,7 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
         )
 
         if abs(ball_location[1]) > 5212.75:
-            break
+            return
 
         ball_info = (
             ball_location,
@@ -2019,284 +1142,43 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
             )
         )
 
-        # At zero boost, airborne contacts must use a double jump;
-        # grounded contacts may use a regular jump shot instead.
-        slice_can_ground = can_ground
-        slice_can_jump = can_jump
-        slice_can_double_jump = can_double_jump
-        slice_can_aerial = can_aerial and (
-            min_aerial_height
-            < ball_location[2]
-            < max_aerial_height
-        )
-
-        # Match find_shot: favour a double jump for an airborne back-wall
-        # rebound, but leave ground contacts available.
-        backwall_rebound = _enemy_backwall_rebound(
-            agent, ball_location, ball_slice.physics.velocity
-        )
-        if backwall_rebound:
-            slice_can_jump = False
-
-        if agent.boost_amount != "unlimited" and agent.me.boost <= 0:
-            if ball_location[2] > 105.0:
-                slice_can_ground = False
-                slice_can_jump = False
-                slice_can_aerial = False
-            else:
-                slice_can_double_jump = False
-
-        shot = _parse_shot_with_boost_budget(
-            agent,
-            virxrlcu.parse_slice_for_shot,
-            (
-                slice_can_ground,
-                slice_can_jump,
-                slice_can_double_jump,
-                slice_can_aerial
+        shot = virxrlcu.parse_slice_for_shot(
+            can_ground,
+            can_jump,
+            can_double_jump,
+            can_aerial and (
+                min_aerial_height < ball_location[2] < max_aerial_height
             ),
             time_remaining,
-            game_info,
+            *game_info,
             gravity,
             ball_info,
             me
         )
 
-        if (
-            shot.get("found") == 1
-            and int(shot.get("shot_type", -1)) == 3
-            and bool(shot.get("fast", False))
-            and (
-                ball_location[2] <= 350
-                or agent.ball.location.z <= 350
-            )
-        ):
-            shot = {**shot, "found": 0}
-
-        # Retain a reachable aerial-only touch when it is useful. Prefer
-        # the normal aerial; fast aerials are only eligible above 350 units.
-        normal_aerial_available = (
-            shot.get("found") == 1
-            and int(shot.get("shot_type", -1)) == 3
-            and not bool(shot.get("fast", False))
-        )
-        if (
-            not normal_aerial_available
-            and slice_can_aerial
-            and (
-                agent.boost_amount == "unlimited"
-                or agent.me.boost > 0
-            )
-        ):
-            fast_aerial = _parse_shot_with_boost_budget(
-                agent,
-                virxrlcu.parse_slice_for_shot,
-                (False, False, False, True),
-                time_remaining,
-                game_info,
-                gravity,
-                ball_info,
-                me
-            )
-            if (
-                fast_aerial.get("found") == 1
-                and int(fast_aerial.get("shot_type", -1)) == 3
-                and (
-                    not bool(fast_aerial.get("fast", False))
-                    or (
-                        ball_location[2] > 350
-                        and agent.ball.location.z > 350
-                    )
+        if shot['found'] == 1:
+            if shot['shot_type'] == 3:
+                routine = Aerial(
+                    intercept_time,
+                    fast_aerial=shot['fast']
                 )
-            ):
-                is_fast_aerial = bool(fast_aerial.get("fast", False))
-                fast_aerial_score = shot_candidate_score(
+                contact = select_ball_contact(
                     agent,
-                    ball_slice,
-                    fast_aerial,
-                    time_remaining,
-                    target=None
+                    Vector(*ball_location),
+                    None
                 )
-                if is_fast_aerial:
-                    fast_aerial_score -= 0.45
-                fast_aerial_priority = _shot_priority_rank(fast_aerial)
-                if (
-                    best_shot is None
-                    or fast_aerial_priority < best_priority
-                    or (
-                        fast_aerial_priority == best_priority
-                        and fast_aerial_score < best_score
-                    )
-                ):
-                    best_priority = fast_aerial_priority
-                    best_score = fast_aerial_score
-                    best_shot = {
-                        **fast_aerial,
-                        "targets": None
-                    }
-                    best_intercept_time = intercept_time
-                    best_ball_z = ball_location[2]
-                    best_ball_location = Vector(*ball_location)
-                    if agent.time - getattr(
-                        agent, "_last_fast_aerial_touch_debug", -999.0
-                    ) >= 0.5:
-                        agent._last_fast_aerial_touch_debug = agent.time
-                        print(
-                            f"[{'FAST' if is_fast_aerial else 'NORMAL'} AERIAL TOUCH CANDIDATE] "
-                            f"untargeted T={time_remaining:.2f} "
-                            f"score={fast_aerial_score:.3f}",
-                            flush=True
-                        )
+                routine.contact_label = contact["label"]
+                routine.contact_point = contact["contact_point"]
+                routine.contact_normal = contact["normal"]
+                routine.contact_approach_target = contact["approach_target"]
+                return routine
 
-        if shot['found'] != 1:
-            continue
-
-        if not useful_non_aerial_shot(
-            agent,
-            ball_location,
-            ball_slice.physics.velocity,
-            shot,
-            intercept_time
-        ):
-            continue
-
-        # No fixed goal target is supplied for find_any_shot.
-        # Score its approach direction and likely contact quality instead.
-        score = shot_candidate_score(
-            agent,
-            ball_slice,
-            shot,
-            time_remaining,
-            target=None
-        )
-        if (
-            int(shot.get("shot_type", 0)) == 2
-            and agent.me.boost > 0
-        ):
-            score += 0.25
-
-        shot_priority = _shot_priority_rank(shot)
-        if (
-            best_shot is None
-            or shot_priority < best_priority
-            or (shot_priority == best_priority and score < best_score)
-        ):
-            best_priority = shot_priority
-            best_score = score
-            best_shot = shot
-            best_intercept_time = intercept_time
-            best_ball_z = ball_location[2]
-            best_ball_location = Vector(*ball_location)
-    if grid_candidate is not None:
-        grid_time = grid_candidate["time"]
-        grid_time_remaining = grid_time - agent.time - (1 / 120)
-
-        if grid_time_remaining > 0:
-            grid_slice = min(
-                slices,
-                key=lambda s: abs(
-                    s.game_seconds - grid_time
-                )
-            )
-
-            grid_ball_location = Vector(
-                *grid_candidate["ball_location"]
-            )
-
-            grid_ball_tuple = (
-                grid_ball_location.x,
-                grid_ball_location.y,
-                grid_ball_location.z
-            )
-
-            grid_shot = {
-                "found": 1,
-                "shot_type": 2,
-                "fast": False,
-                "targets": grid_candidate["targets"]
-            }
-
-            grid_boost_reserve = _shot_post_launch_boost_reserve(
-                agent,
-                grid_ball_tuple,
-                grid_time_remaining,
-                2
-            )
-            grid_approach_budget_ok = (
-                agent.boost_amount == "unlimited"
-                or agent.me.boost - grid_boost_reserve >= 0.0
-            )
-
-            if grid_approach_budget_ok and not (
-                agent.boost_amount != "unlimited"
-                and agent.me.boost <= 0
-                and grid_ball_location.z <= 105.0
-            ) and useful_non_aerial_shot(
-                agent,
-                grid_ball_tuple,
-                grid_slice.physics.velocity,
-                grid_shot,
-                grid_time
-            ):
-                grid_score = shot_candidate_score(
-                    agent,
-                    grid_slice,
-                    grid_shot,
-                    grid_time_remaining,
-                    target=None
-                )
-                if agent.me.boost > 0:
-                    grid_score += 0.25
-
-                grid_priority = _shot_priority_rank(grid_shot)
-                if (
-                    best_shot is None
-                    or grid_priority < best_priority
-                    or (grid_priority == best_priority and grid_score < best_score)
-                ):
-                    best_priority = grid_priority
-                    best_score = grid_score
-                    best_shot = grid_shot
-                    best_intercept_time = grid_time
-                    best_ball_z = grid_ball_location.z
-                    best_ball_location = grid_ball_location
-
-                    print(
-                        f"[GRID DOUBLE JUMP] Selected untargeted | "
-                        f"time={grid_time_remaining:.2f} "
-                        f"score={grid_score:.3f} "
-                        f"height={grid_ball_location.z:.0f}",
-                        flush=True
-                    )
-    if best_shot is None:
-        return None
-    time_to_intercept = best_intercept_time - agent.time
-    if best_shot['shot_type'] == 3:
-        routine = Aerial(
-            best_intercept_time,
-            fast_aerial=best_shot['fast'],
-        )
-        contact = select_ball_contact(
-            agent,
-            best_ball_location,
-            None
-        )
-        routine.contact_label = contact["label"]
-        routine.contact_point = contact["contact_point"]
-        routine.contact_normal = contact["normal"]
-        routine.contact_approach_target = contact["approach_target"]
-        return routine
-
-    shot_switch = [
-        ground_shot,
-        jump_shot,
-        double_jump
-    ]
-
-    return shot_switch[best_shot['shot_type']](
-        best_intercept_time
-    )
-
+            shot_switch = [
+                ground_shot,
+                jump_shot,
+                double_jump
+            ]
+            return shot_switch[shot['shot_type']](intercept_time)
 
 def find_pass_shot(agent, cap_=4):
     """Try a simple ground/jump pass toward a point ahead of a teammate.
@@ -2345,96 +1227,37 @@ def find_pass_shot(agent, cap_=4):
     )
 
 
-def _urgent_save_state(agent):
-    """Detect a fast ball travelling deep into our own half toward our goal."""
-    ball = agent.ball.location
-    velocity = agent.ball.velocity
-    team_side = side(agent.team)
-    own_goal = agent.friend_goal.location
-    to_goal = Vector(
-        own_goal.x - ball.x,
-        own_goal.y - ball.y,
-        own_goal.z - ball.z
-    ).flatten()
-    if to_goal.magnitude() < 1:
-        return False
-    toward_goal_speed = Vector(
-        velocity.x, velocity.y, velocity.z
-    ).flatten().dot(to_goal.normalize())
-    own_half_depth = ball.y * team_side
-    goal_distance = to_goal.magnitude()
-    return (
-        toward_goal_speed >= 400
-        and (own_half_depth >= 1500 or goal_distance <= 3200)
-    )
-
-
 def get_slices(agent, cap_):
+    # Get the prediction struct.
     struct = agent.ball_prediction_struct
 
-    if struct is None or not struct.slices:
-        return None
+    # Make sure it isn't empty.
+    if struct is None:
+        return
 
-    max_time = cap_
+    start_slice = 12
+    end_slices = None
 
-    # Respect an existing shot's useful window.
-    if agent.shooting and agent.stack:
-        current = agent.stack[0]
+    # If we're shooting, crop the struct to the current shot's useful window.
+    if agent.shooting and agent.stack[0].__class__.__name__ != "short_shot":
+        time_remaining = agent.stack[0].intercept_time - agent.time
+        if time_remaining < 0.5 and time_remaining >= 0:
+            return
 
-        if current.__class__.__name__ != "short_shot":
-            intercept_time = getattr(
-                current, "intercept_time", None
-            )
+        # If the shot is in its follow-through, ignore the current-shot crop.
+        if time_remaining > 0:
+            min_gain = 0.05
+            end_slice = round(min(time_remaining - min_gain, cap_) * 120)
 
-            if intercept_time is not None:
-                remaining = intercept_time - agent.time
+    if end_slices is None:
+        end_slice = round(cap_ * 120)
 
-                if 0 <= remaining < 0.5:
-                    return None
+    if end_slice <= start_slice:
+        return
 
-                if remaining > 0:
-                    max_time = min(
-                        max_time,
-                        remaining - 0.05
-                    )
-
-    if max_time <= 0.10:
-        return None
-
-    selected = []
-    last_sample = -999.0
-    urgent_save = _urgent_save_state(agent)
-
-    for ball_slice in struct.slices:
-        relative_time = ball_slice.game_seconds - agent.time
-
-        if relative_time < 0.10:
-            continue
-
-        if relative_time > max_time:
-            break
-
-        # Defensive saves need the earliest reachable contact, not a
-        # cleaner later shot. Sample their prediction much more densely so
-        # the first viable slice is not skipped by the normal 10 Hz horizon.
-        if urgent_save:
-            sample_interval = 1 / 40
-        else:
-            sample_interval = (
-                0.05 if relative_time < 1.5 else 0.10
-            )
-
-        if relative_time - last_sample < sample_interval:
-            continue
-
-        if abs(ball_slice.physics.location.y) > 5250:
-            break
-
-        selected.append(ball_slice)
-        last_sample = relative_time
-
-    return selected if selected else None
-
+    # Preserve original main's prediction-slice sampling cadence.
+    skip = cap(end_slice - start_slice / 120, 1, 3)
+    return struct.slices[start_slice:end_slice:skip]
 
 def find_wall_shot_candidate(agent, target, cap_=4):
     """
