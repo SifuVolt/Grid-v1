@@ -1587,6 +1587,8 @@ Important validation limits:
 
 ## Noob Black jump-shot execution replacement (2026-12-07)
 
+- SUPERSEDED: this first implementation was only an approximate single-jump adaptation. Use the later section titled Noob Black jump-shot source port correction as the current implementation and source-of-truth description.
+
 - Replaced the active jump_shot.run() ground single-jump execution with a Volt-adapted port of Noob Black V3's single-jump path from NicEastvillage/Noob-Black-425 commit 9c8a02b5a81f1d4854cb2f6474b99dd83d3e0c6e.
 - Added jump-shot-local helpers for Noob Black's dynamic target_func, 120 Hz boosted and boostless acceleration/travel tables, and 60 Hz shot_variables_2-style single-jump reachability scan. The scan uses the 134.85-unit single-jump standoff and new_jump_time / new_max_jump_height from Volt's Grid jump-physics module.
 - The execution path now drives to the selected Noob contact point, uses the Noob boost budget, holds the first jump for 24 frames, releases for three frames, applies Noob Black's get_aerial_control / point_toward orientation calculation using Volt's local car basis, and uses Noob's directional nose-contact dodge test.
