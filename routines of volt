@@ -6454,6 +6454,7 @@ class recovery:
         # The recovery routine is only entered by its caller. It never starts
         # itself merely because the car is airborne during a shot or aerial.
         # For a floor landing, pitch back so the rear wheels touch first.
+        agent.controller.jump = False
         if landing_plane == 5 and agent.me.airborne:
             if not self.dash_started:
                 if agent.me.location.z + (agent.me.velocity.z * 0.2) < 5:
