@@ -4740,6 +4740,126 @@ class wall_shot:
                 flush=True
             )
 
+
+
+
+def _predict_car_orientation(agent, horizon, controls):
+    """Predict short-horizon car orientation using Rocket League's aerial-control model."""
+    forward = agent.me.forward.normalize()
+    up = agent.me.up.normalize()
+    right = up.cross(forward).normalize()
+    up = forward.cross(right).normalize()
+
+    local_omega = agent.me.angular_velocity
+    omega = (
+        forward * local_omega.x
+        + right * local_omega.y
+        + up * local_omega.z
+    )
+    roll, pitch, yaw = controls
+    torque = (-36.07956616966136, -12.14599781908070, 8.91962804287785)
+    damping = (-4.47166302201591, -2.798194258050845, -1.886491900437232)
+    steps = max(0, int(math.ceil(max(0.0, horizon) / dt)))
+    step_dt = max(0.0, horizon) / steps if steps else 0.0
+
+    for _ in range(steps):
+        local = Vector(
+            omega.dot(forward),
+            omega.dot(right),
+            omega.dot(up)
+        )
+        local_acceleration = Vector(
+            torque[0] * roll + damping[0] * local.x,
+            torque[1] * pitch + damping[1] * (1 - abs(pitch)) * local.y,
+            torque[2] * yaw + damping[2] * (1 - abs(yaw)) * local.z
+        )
+        world_acceleration = (
+            forward * local_acceleration.x
+            + right * local_acceleration.y
+            + up * local_acceleration.z
+        )
+        next_omega = omega + world_acceleration * step_dt
+        next_speed = next_omega.magnitude()
+        if next_speed > 5.5:
+            next_omega *= 5.5 / next_speed
+
+        average_omega = (omega + next_omega) * 0.5
+        angle = average_omega.magnitude() * step_dt
+        if angle > 0.000001:
+            axis = average_omega.normalize()
+            cosine = math.cos(angle)
+            sine = math.sin(angle)
+            one_minus_cosine = 1 - cosine
+            forward = (
+                forward * cosine
+                + axis.cross(forward) * sine
+                + axis * (axis.dot(forward) * one_minus_cosine)
+            ).normalize()
+            up = (
+                up * cosine
+                + axis.cross(up) * sine
+                + axis * (axis.dot(up) * one_minus_cosine)
+            ).normalize()
+            right = up.cross(forward).normalize()
+            up = forward.cross(right).normalize()
+        omega = next_omega
+
+    return forward, right, up
+
+
+def _predicted_hitbox_ball_gap(agent, car_location, ball_location,
+                               forward, right, up):
+    """Distance from the predicted ball centre to the predicted oriented car hitbox."""
+    hitbox = agent.me.hitbox
+    half_length = float(hitbox.length) * 0.5
+    half_width = float(hitbox.width) * 0.5
+    half_height = float(hitbox.height) * 0.5
+
+    forward = forward.normalize()
+    right = right.normalize()
+    up = up.normalize()
+    if forward.magnitude() < 0.001 or right.magnitude() < 0.001 or up.magnitude() < 0.001:
+        forward = agent.me.forward.normalize()
+        up = agent.me.up.normalize()
+        right = up.cross(forward).normalize()
+        up = forward.cross(right).normalize()
+
+    offset = getattr(agent.me, "hitbox_offset", None)
+    if offset is None:
+        offset = getattr(hitbox, "offset", None)
+
+    ox = oy = oz = 0.0
+    if offset is not None:
+        if hasattr(offset, "x"):
+            ox, oy, oz = float(offset.x), float(offset.y), float(offset.z)
+        elif hasattr(offset, "__getitem__") and len(offset) >= 3:
+            ox, oy, oz = float(offset[0]), float(offset[1]), float(offset[2])
+
+    centre = (
+        car_location
+        + forward * ox
+        + right * oy
+        + up * oz
+    )
+    relative = ball_location - centre
+    local = Vector(
+        relative.dot(forward),
+        relative.dot(right),
+        relative.dot(up)
+    )
+    nearest = Vector(
+        cap(local.x, -half_length, half_length),
+        cap(local.y, -half_width, half_width),
+        cap(local.z, -half_height, half_height)
+    )
+    closest_world = (
+        centre
+        + forward * nearest.x
+        + right * nearest.y
+        + up * nearest.z
+    )
+    return closest_world.dist(ball_location)
+
 class boost_down:
     def __init__(self):
         self.face = ball_recovery()
