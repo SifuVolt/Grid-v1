@@ -857,6 +857,8 @@ class car_object:
             and not self.has_dodged
         )
 
+        self.latest_touch = getattr(car, "latest_touch", None)
+
         self.boost = int(car.boost)
 
     @property
