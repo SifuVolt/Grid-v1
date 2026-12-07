@@ -90,6 +90,7 @@ This file is the project handoff and change checklist. Read it before every code
 - `targets[0]` may be None; validate before indexing/converting.
 - Do not reference `tools` in a scope where it is not imported/defined.
 - Initialize variables on every control-flow path (past `slice_n` before assignment).
+ - When storing travel-profile arrays in a candidate dictionary, do not discard the boostless arrays during unpacking if the candidate later stores/uses all four profiles; unpack all four names in the same scope.
 - Clamp prediction slice indices; prior double-jump code indexed `slices[round(T*120)-1]` and could go out of range.
 - Aerial state fields must be initialized in `__init__` before use (past error: missing `aerial_started`).
 - Avoid undefined helper names such as `_centered_shot_vector` and unbound locals such as `vf`.
