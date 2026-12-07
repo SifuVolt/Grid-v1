@@ -143,13 +143,12 @@ def _shot_approach_target(agent, ball_location, offset_target, shot_vector, time
 
 
 class wave_dash:
-    def __init__(self, target=None, recovery=False):
+    def __init__(self, target=None):
         self.step = -1
         # 0 = forward, 1 = right, 2 = backwards, 3 = left
         self.direction = 0
         self.start_time = -1
         self.target = target
-        self.recovery = recovery
 
     def run(self, agent: VirxERLU):
         if self.start_time == -1:
@@ -188,23 +187,7 @@ class wave_dash:
         else:
             agent.controller.handbrake = True
 
-        # Recovery wavedashes begin in the air: never run the normal
-        # jump-start / jump-release sequence. Keep S held while descending
-        # so the rear wheels reach the floor first, then use the existing
-        # near-ground jump input as the available dodge.
-        if self.recovery:
-            if not agent.me.airborne:
-                agent.pop()
-            elif T > 2:
-                agent.pop()
-            elif agent.me.location.z + (agent.me.velocity.z * 0.2) < 5:
-                agent.controller.jump = True
-                agent.controller.yaw = 0
-                agent.controller.roll = 0
-                agent.controller.pitch = -1
-            else:
-                agent.controller.pitch = -1
-        elif self.step < 1:
+        if self.step < 1:
             agent.controller.jump = True
         elif self.step < 4:
             pass
@@ -6395,25 +6378,11 @@ class recovery:
     def __init__(self, target=None, boost_to_surface=False):
         self.target = target
         self.boost_to_surface = boost_to_surface
-        self.wave_dash_started = False
 
     def run(self, agent: VirxERLU):
         target = agent.me.velocity.normalize() if self.target is None else (self.target - agent.me.location).normalize()
 
         landing_plane = virxrlcu.find_landing_plane(tuple(agent.me.location), tuple(agent.me.velocity), agent.gravity.z)
-
-        # A car that was bumped into the air still has its dodge available,
-        # even though it never used its first jump. The same recovery wavedash
-        # also works after a normal jump, provided the dodge has not been used.
-        if (
-            agent.me.airborne
-            and landing_plane == 5
-            and not self.wave_dash_started
-            and not getattr(agent.me, "doublejumped", False)
-        ):
-            self.wave_dash_started = True
-            agent.push(wave_dash(agent.me.local(target), recovery=True))
-            return
 
         d_switch = [
             "side wall",
