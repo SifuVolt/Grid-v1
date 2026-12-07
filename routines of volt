@@ -5001,9 +5001,8 @@ def _noob_jump_shot_target(agent, ball):
     """Noob Black V3 target_func: dynamic goal height and vertical aim curve."""
     goal_y = agent.foe_goal.location.y
     dev = abs(ball.y - goal_y)
-    height = 470.0 if ball.y * side(agent.team) <= 0 else 300.0
     z_offset = dev * math.tan(min(dev / 5120.0, 1.0) * math.pi / 4.0)
-    return Vector(0, goal_y, height + z_offset)
+    return Vector(0, goal_y, z_offset)
 
 
 def _noob_jump_shot_travel_profiles(car):
@@ -5088,7 +5087,7 @@ def _noob_jump_shot_candidate(agent, targets=None, horizon=5.0):
         if contact.z > max_jump_height:
             continue
 
-        distance = contact.flatten().dist(agent.me.location.flatten())
+        distance = (contact.flatten() - agent.me.location.flatten()).magnitude()
         charging_ticks = max(0, min(round(t * 120.0), 600))
         driving_ticks = max(
             0,
@@ -5333,7 +5332,7 @@ class jump_shot:
         T = self.intercept_time - agent.time
         prediction = getattr(agent, "ball_prediction_struct", None)
         slices = getattr(prediction, "slices", None) if prediction is not None else None
-        if not slices or T > 5.0 or T < -0.35:
+        if not slices or T > 6.0 or T < -0.35:
             agent.pop()
             agent.shooting = False
             agent.shot_weight = -1
@@ -5347,7 +5346,7 @@ class jump_shot:
         # Aerial, teamplay and the other shot finders remain independent.
         if not self.jumping:
             candidate = _noob_jump_shot_candidate(
-                agent, self.targets, min(5.0, max(T, 0.05))
+                agent, self.targets, 5.0
             )
             if candidate is None:
                 agent.pop()
@@ -5386,10 +5385,12 @@ class jump_shot:
         local_ball = car.local_location(self.ball_location)
         local_contact = car.local_location(self.offset_target)
         local_shot = car.local(self.shot_vector).flatten().normalize()
-        contact_distance = car.location.dist(self.ball_location)
-        flat_contact_distance = car.location.flatten().dist(
-            self.offset_target.flatten()
-        )
+        contact_distance = (
+            car.location.flatten() - self.ball_location.flatten()
+        ).magnitude()
+        flat_contact_distance = (
+            car.location.flatten() - self.offset_target.flatten()
+        ).magnitude()
         travel_d, travel_v, boostless_d, boostless_v = (
             _noob_jump_shot_travel_profiles(car)
         )
