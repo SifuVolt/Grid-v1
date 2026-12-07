@@ -5522,12 +5522,12 @@ class jump_shot:
         local_contact = car.local_location(self.offset_target)
         local_shot = car.local(self.shot_vector).flatten().normalize()
         contact_distance = (
-            car.location.dist(self.ball_location)
+            (car.location - self.ball_location).magnitude()
             if self.wall_shot_active
             else (car.location.flatten() - self.ball_location.flatten()).magnitude()
         )
         flat_contact_distance = (
-            car.location.dist(self.offset_target)
+            (car.location - self.offset_target).magnitude()
             if self.wall_shot_active
             else (car.location.flatten() - self.offset_target.flatten()).magnitude()
         )
