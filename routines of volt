@@ -5116,7 +5116,10 @@ def _noob_jump_shot_candidate(agent, targets=None, horizon=5.0):
             "jump_time": jump_time,
             "distance": distance,
             "reachable": reachable,
-            "slice": ball_slice
+            "slice": ball_slice,
+            "travel_profiles": (
+                travel_d, travel_v, boostless_d, boostless_v
+            )
         }
         break
 
@@ -5378,11 +5381,10 @@ class jump_shot:
         flat_contact_distance = (
             car.location.flatten() - self.offset_target.flatten()
         ).magnitude()
-        travel_d, travel_v, boostless_d, boostless_v = (
-            _noob_jump_shot_travel_profiles(car)
-        )
-
         if not self.jumping:
+            travel_d, travel_v, boostless_d, boostless_v = (
+                candidate["travel_profiles"]
+            )
             # Noob Black's approach target is the 134.85-unit contact point.
             distance = flat_contact_distance
             jump_time, _ = new_jump_time(max(self.offset_target.z, 0.0), False)
