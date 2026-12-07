@@ -150,7 +150,777 @@ class wave_dash:
         self.start_time = -1
         self.target = target
 
+
+    @staticmethod
+    def _noob_sign(value, preference=0):
+        if value != 0:
+            return 1 if value > 0 else -1
+        return 1 if preference > 0 else (-1 if preference < 0 else 0)
+
+    @staticmethod
+    def _noob_safe_div(value):
+        return math.inf if value == 0 else 1 / value
+
+    @staticmethod
+    def _noob_angle(first, second):
+        if first.magnitude() < 1e-9 or second.magnitude() < 1e-9:
+            return 0.0
+        return math.acos(cap(first.normalize().dot(second.normalize()), -1, 1))
+
+    @staticmethod
+    def _noob_yaw_conversion(first, second):
+        if abs(first - second) > math.pi:
+            return second - first + math.pi * 2 * jump_shot._noob_sign(first - second)
+        return second - first
+
+    @staticmethod
+    def _noob_roll_conversion(first, second):
+        if abs(first - second) > math.pi / 2:
+            return second - first + math.pi * jump_shot._noob_sign(first - second)
+        return second - first
+
+    @staticmethod
+    def _noob_car_angles(agent):
+        forward, right, up = agent.me.forward, agent.me.right, agent.me.up
+        return (
+            math.asin(cap(forward.z, -1, 1)),
+            math.atan2(forward.y, forward.x),
+            math.atan2(-right.z, up.z)
+        )
+
+    @staticmethod
+    def _noob_target_func(position, goal_location):
+        dev = abs(position.y - goal_location.y)
+        y_offset = dev * math.tan(min(dev / 5120, 1) * math.pi / 4)
+        return Vector(0, goal_location.y, y_offset)
+
+    @staticmethod
+    def _noob_acceleration(speed, boost, boosted):
+        velocities, distances = [speed], [0.0]
+        for i in range(600):
+            velocity = velocities[-1]
+            boost_used = bool(boosted and i / 3.6 < boost)
+            if velocity <= 1400:
+                next_velocity = velocity + (
+                    1600 - 1440 / 1400 * velocity + 2975 / 3 * boost_used
+                ) / 120
+            elif velocity < 1410:
+                next_velocity = velocity + (
+                    22560 - 16 * velocity + 2975 / 3 * boost_used
+                ) / 120
+            else:
+                next_velocity = min(velocity + 2975 / 360 * boost_used, 2300)
+            velocities.append(next_velocity)
+            distances.append(distances[-1] + next_velocity / 120)
+        return distances, velocities
+
+    @staticmethod
+    def _noob_acceleration_boostless(speed):
+        velocities, distances = [speed], [0.0]
+        for _ in range(600):
+            velocity = velocities[-1]
+            if velocity <= 1400:
+                next_velocity = velocity + (1600 - 1440 / 1400 * velocity) / 120
+            elif velocity < 1410:
+                next_velocity = velocity + (22560 - 16 * velocity) / 120
+            else:
+                next_velocity = velocity
+            velocities.append(next_velocity)
+            distances.append(distances[-1] + next_velocity / 120)
+        return distances, velocities
+
+    @staticmethod
+    def _noob_predictions(agent):
+        prediction = getattr(agent, "ball_prediction_struct", None)
+        slices = getattr(prediction, "slices", None) if prediction is not None else None
+        if not slices:
+            return None
+        states = [(agent.ball.location.copy(), agent.ball.velocity.copy())]
+        for i in range(1, 301):
+            index = max(0, min(round(i * 2) - 1, len(slices) - 1))
+            physics = slices[index].physics
+            states.append((
+                Vector(physics.location.x, physics.location.y, physics.location.z),
+                Vector(physics.velocity.x, physics.velocity.y, physics.velocity.z)
+            ))
+        return states
+
+    @staticmethod
+    def _noob_get_aerial_control(direction, rotation):
+        ref_pitch, ref_yaw, _ = rotation
+        direction = direction.normalize()
+        target_pitch = math.asin(cap(direction.z, -1, 1))
+        flat_length = Vector(direction.x, direction.y, 0).magnitude()
+        target_yaw = math.acos(cap(
+            direction.x * jump_shot._noob_safe_div(flat_length), -1, 1
+        )) * jump_shot._noob_sign(direction.y)
+        offset_yaw = target_yaw - ref_yaw
+        distance = math.sqrt(
+            (math.cos(ref_pitch) - math.cos(target_pitch) * math.cos(offset_yaw)) ** 2
+            + (math.cos(target_pitch) * math.sin(offset_yaw)) ** 2
+            + (math.sin(ref_pitch) - math.sin(target_pitch)) ** 2
+        )
+        travel_angle = math.asin(cap(distance / 2, -1, 1)) * 2
+        aa = math.cos(ref_pitch) * math.cos(travel_angle)
+        ab = math.sin(ref_pitch) * math.sin(travel_angle)
+        ac = math.cos(target_pitch) * math.cos(offset_yaw)
+        ar_1 = (aa - ac) * jump_shot._noob_safe_div(ab)
+        ad = math.sin(travel_angle)
+        ae = math.cos(target_pitch) * math.sin(offset_yaw)
+        af = math.sin(ref_pitch) * math.cos(target_pitch)
+        ag = math.cos(ref_pitch) * math.sin(travel_angle)
+        ah = math.sin(target_pitch)
+        ar_3 = -(af - ah) * jump_shot._noob_safe_div(ag)
+        if abs(ar_1) <= 1:
+            found_angle = math.acos(ar_1)
+        elif abs(ar_3) <= 1:
+            found_angle = math.acos(ar_3)
+        else:
+            found_angle = 0
+        return found_angle * jump_shot._noob_sign(
+            abs(ad * math.sin(found_angle) - ae)
+            - abs(ad * math.sin(-found_angle) - ae)
+        )
+
+    def _noob_point_toward(self, direction):
+        pitch, yaw, roll = self._noob_rotation
+        car_direction = Vector(
+            math.cos(yaw) * math.cos(pitch),
+            math.sin(yaw) * math.cos(pitch),
+            math.sin(pitch)
+        )
+        to_attack = self._noob_get_aerial_control(direction, self._noob_rotation)
+        p_c, p_y = math.cos(to_attack), -math.sin(to_attack)
+        scale = cap(self._noob_angle(direction, car_direction), 0, 1)
+        vd_pitch = (p_c * math.cos(roll) + p_y * math.sin(roll)) * scale
+        vd_yaw = (p_y * math.cos(roll) - p_c * math.sin(roll)) * scale
+        rot_pitch, rot_yaw, rot_roll = self._noob_rot_velocity
+        c_pitch = (
+            vd_pitch
+            - math.sqrt(abs(rot_pitch) / 6.23) * self._noob_sign(rot_pitch)
+              * math.cos(roll - rot_roll / 120)
+            - math.sqrt(abs(rot_yaw) / 6.23) * self._noob_sign(rot_yaw)
+              * math.sin(roll - rot_roll / 120) * math.cos(pitch)
+        )
+        c_yaw = (
+            vd_yaw
+            - math.sqrt(abs(rot_yaw) / 4.555) * self._noob_sign(rot_yaw)
+              * math.cos(roll - rot_roll / 120) * math.cos(pitch)
+            - math.sqrt(abs(rot_pitch) / 4.555) * self._noob_sign(rot_pitch)
+              * -math.sin(roll - rot_roll / 120)
+        )
+        largest = max(abs(c_pitch), abs(c_yaw))
+        if largest > 0:
+            c_pitch /= largest
+            c_yaw /= largest
+        self._noob_controls.pitch = c_pitch
+        self._noob_controls.yaw = c_yaw
+
+    def _noob_steer_toward(self, agent, target):
+        relative = agent.me.local_location(target)
+        return cap(math.atan2(relative.y, relative.x) * 5, -1, 1)
+
+    def _noob_next_bounce(self, position, velocity, height=17, gravity=650):
+        def solve(a, b, c, answer, branch):
+            root = (answer - c) / a + b * b / (4 * a * a)
+            if root < 0:
+                return None
+            return -b / (2 * a) + math.sqrt(root) * self._noob_sign(branch)
+        sx, sy = self._noob_sign(velocity.x), self._noob_sign(velocity.y)
+        pred_x = (4096 - height - position.x * sx) * self._noob_safe_div(velocity.x) * sx
+        pred_y = (5120 - height - position.y * sy) * self._noob_safe_div(velocity.y) * sy
+        pred_z1 = solve(-gravity / 2, velocity.z, position.z, height, 1)
+        pred_z2 = solve(-gravity / 2, velocity.z, position.z, 2044 - height, -1)
+        candidates = [
+            0 if pred_z1 is None else pred_z1,
+            pred_x, pred_y,
+            math.inf if pred_z2 is None else pred_z2
+        ]
+        finite = [v for v in candidates if math.isfinite(v) and v >= 0]
+        return min(finite) if finite else 0
+
+    def _noob_recover(self, target, car_location, car_velocity):
+        bounce_time = self._noob_next_bounce(car_location, car_velocity)
+        next_position = (
+            car_location + car_velocity * bounce_time
+            + Vector(0, 0, -325) * bounce_time ** 2
+        )
+        if (
+            car_velocity.flatten().magnitude() > 0
+            and self._noob_angle(
+                car_velocity.flatten(), (target - next_position).flatten()
+            ) > math.pi / 2
+        ):
+            self._noob_point_toward(Vector(
+                target.y - next_position.y, next_position.x - target.x, 0
+            ))
+        else:
+            self._noob_point_toward((target - next_position).flatten())
+        roll, roll_velocity = self._noob_rotation[2], self._noob_rot_velocity[2]
+        self._noob_controls.roll = cap(
+            -roll - roll_velocity * abs(roll_velocity) / 76.68, -0.1, 0.1
+        ) * 10
+
+    def _noob_scan(self, target, ball_states, travel_d, travel_v,
+                   car_location, car_velocity, up_direction,
+                   max_jump_height, jump_vec, save_deadline):
+        max_time = save_deadline if save_deadline >= 0 else 5
+        target_t = [max_time, max_time, max_time, max_time, 0]
+        fallback = ball_states[round(max_time * 60)]
+        target_f = [fallback, fallback, fallback, fallback, ball_states[0]]
+        wait_for_fall = [-1, -1, -1, -1, 0]
+        air_time = 0.0
+
+        def closest_check(position, time_value):
+            distance = position.flatten().dist(car_location.flatten())
+            if target_t[4] == 0:
+                if distance >= wait_for_fall[4]:
+                    wait_for_fall[4] = distance
+                else:
+                    target_t[4] = -time_value
+            elif target_t[4] < 0:
+                if distance <= wait_for_fall[4]:
+                    wait_for_fall[4] = distance
+                    target_t[4] = -time_value
+                else:
+                    target_t[4] = abs(target_t[4])
+
+        def flick_check(position, time_value):
+            if position.z > 130:
+                return False
+            return travel_d[round(time_value * 120)] >= position.flatten().dist(car_location.flatten())
+
+        def hit_check(position, time_value):
+            offset = (target(position) - position).normalize()
+            contact = position - offset * 134.85
+            distance = contact.flatten().dist(car_location.flatten())
+            jump_time, _ = new_jump_time(max(contact.z, 0), False)
+            charging = round(time_value * 120)
+            driving = round(min(max(time_value - (jump_time or 0), 0), 5) * 120)
+            return travel_d[driving] + travel_v[driving] * (charging - driving) / 120 >= distance
+
+        def double_hit_check(position, time_value):
+            offset = (target(position) - position).normalize()
+            contact = position - offset * 92.75
+            distance = contact.flatten().dist(car_location.flatten())
+            jump_time, _ = new_jump_time(max(contact.z, 0), True)
+            charging = round(time_value * 120)
+            driving = round(min(max(time_value - (jump_time or 0), 0), 5) * 120)
+            return travel_d[driving] + travel_v[driving] * (charging - driving) / 120 >= distance
+
+        def aerial_check(position, time_value):
+            nonlocal air_time
+            offset = (target(position) - position).normalize()
+            contact = position - offset * 92.75
+            predicted_car = (
+                car_location + car_velocity * time_value
+                + Vector(0, 0, -325) * air_time + up_direction * jump_vec
+            )
+            return contact.dist(predicted_car) <= 2975 / 6 * air_time
+
+        for i in range(round(max_time * 60) + 1):
+            time_value = i / 60
+            position = ball_states[i][0]
+            if target_t[0] == max_time and flick_check(position, time_value):
+                if position.z > 130:
+                    if wait_for_fall[0] == -1:
+                        wait_for_fall[0] = time_value
+                else:
+                    target_t[0], target_f[0] = time_value, ball_states[i]
+            if target_t[1] == max_time and hit_check(position, time_value):
+                offset = (target(position) - position).normalize()
+                if position.z - offset.z * 134.85 > max_jump_height[0]:
+                    if wait_for_fall[1] == -1:
+                        wait_for_fall[1] = time_value
+                else:
+                    target_t[1], target_f[1] = time_value, ball_states[i]
+            if target_t[2] == max_time and double_hit_check(position, time_value):
+                offset = (target(position) - position).normalize()
+                if position.z - offset.z * 92.75 > max_jump_height[1] + 60:
+                    if wait_for_fall[2] == -1:
+                        wait_for_fall[2] = time_value
+                else:
+                    target_t[2], target_f[2] = time_value, ball_states[i]
+            if target_t[3] == max_time:
+                if aerial_check(position, time_value):
+                    target_t[3], target_f[3] = time_value, ball_states[i]
+                else:
+                    air_time += (2 * i + 1) / 3600
+            if target_t[4] <= 0:
+                closest_check(position, time_value)
+        wait_for_fall[0] = 1
+        return target_t, target_f, wait_for_fall
+
+    def _noob_front_flip_step(self, agent):
+        if self._noob_front_flip_start is None:
+            return False
+        elapsed = agent.time - self._noob_front_flip_start
+        if elapsed < 0.08:
+            agent.controller.jump = True
+        elif elapsed < 0.10:
+            agent.controller.jump = False
+        elif elapsed < 0.75:
+            agent.controller.jump = True
+            agent.controller.pitch = -1
+        else:
+            self._noob_front_flip_start = None
+            return False
+        return True
+
+    def _run_noob_black(self, agent):
+        if not agent.shooting:
+            agent.shooting = True
+        if self._noob_front_flip_step(agent):
+            return
+
+        car_location = agent.me.location.copy()
+        car_velocity = agent.me.velocity.copy()
+        car_rotation = self._noob_car_angles(agent)
+        front_direction = agent.me.forward.copy()
+        right_direction = agent.me.right.copy()
+        up_direction = agent.me.up.copy()
+        frame_number = round(agent.time * 120)
+        if self._noob_previous_rotation is None:
+            previous_rotation = car_rotation
+            self._noob_rot_velocity = (0.0, 0.0, 0.0)
+            previous_front = front_direction.copy()
+        else:
+            previous_rotation = self._noob_previous_rotation
+            frame_delta = max(abs(frame_number - self._noob_previous_frame), 1)
+            pitch_velocity = (car_rotation[0] - previous_rotation[0]) * 120 / frame_delta
+            yaw_velocity = (
+                self._noob_yaw_conversion(previous_rotation[1], car_rotation[1])
+                * 120 / frame_delta * math.cos(car_rotation[0])
+            )
+            roll_velocity = (
+                self._noob_roll_conversion(previous_rotation[2], car_rotation[2])
+                * 120 / frame_delta
+            )
+            self._noob_rot_velocity = (pitch_velocity, yaw_velocity, roll_velocity)
+            previous_front = Vector(
+                math.cos(previous_rotation[1]) * math.cos(previous_rotation[0]),
+                math.sin(previous_rotation[1]) * math.cos(previous_rotation[0]),
+                math.sin(previous_rotation[0])
+            )
+        self._noob_rotation = car_rotation
+        self._noob_controls = agent.controller
+
+        has_wheel_contact = not agent.me.airborne
+        jumped = bool(getattr(agent.me, "has_jumped", agent.me.jumped))
+        double_jumped = bool(
+            getattr(agent.me, "has_double_jumped", False)
+            or getattr(agent.me, "has_dodged", False)
+            or agent.me.doublejumped
+        )
+        latest_touch = getattr(agent.me, "latest_touch", None)
+        latest_touch_frame = round(latest_touch.game_seconds * 120) if latest_touch is not None else 0
+
+        ball_states = self._noob_predictions(agent)
+        if not ball_states or len(ball_states) < 301:
+            agent.pop()
+            agent.shooting = False
+            agent.shot_weight = -1
+            agent.shot_time = -1
+            return
+
+        speed = car_velocity.flatten().magnitude()
+        travel_d, travel_v = self._noob_acceleration(speed, float(agent.me.boost), True)
+        travel_d_boostless, travel_v_boostless = self._noob_acceleration_boostless(speed)
+        goal_location = Vector(0, 5120 * (1 - 2 * bool(agent.team == 1)), 0)
+        current_ball_location, current_ball_velocity = ball_states[0]
+
+        save_deadline = -1
+        if agent.game.round_active:
+            for i in range(1, 301):
+                if abs(ball_states[i][0].y) >= 5235:
+                    save_deadline = i / 60
+                    break
+        else:
+            save_deadline = 0
+
+        kickoff = bool(agent.game.kickoff)
+        if kickoff:
+            target_function = lambda position: Vector(0, goal_location.y, 0)
+        else:
+            target_function = lambda position: self._noob_target_func(position, goal_location)
+
+        max_jump_height = [new_max_jump_height(False), new_max_jump_height(True)]
+        jump_tick = getattr(self, "_noob_jump_tick", -10000)
+        jump_vector = (
+            292 * bool(not double_jumped)
+            + 146 * bool(not jumped)
+            + 146 / 24 * max(24 - abs(frame_number - jump_tick), 0)
+        )
+        target_t, target_f, wait_for_fall = self._noob_scan(
+            target_function, ball_states, travel_d, travel_v,
+            car_location, car_velocity, up_direction,
+            max_jump_height, jump_vector, save_deadline
+        )
+
+        double_jump = target_t[2] < target_t[1] and not kickoff
+        grounded_mode_index = 1 + bool(double_jump)
+        will_aerial = (
+            float(agent.me.boost) / 100 * 3
+            >= target_t[3] + 0.1 * bool(has_wheel_contact)
+            and wait_for_fall[grounded_mode_index] >= 0
+        )
+        if will_aerial:
+            original_ball_position, ball_velocity = target_f[3]
+            ball_position = original_ball_position - (
+                target_function(original_ball_position) - original_ball_position
+            ).normalize() * 92.75
+            selected_time, selected_index = target_t[3], 3
+        elif double_jump:
+            original_ball_position, ball_velocity = target_f[2]
+            ball_position = original_ball_position - (
+                target_function(original_ball_position) - original_ball_position
+            ).normalize() * 92.75
+            selected_time, selected_index = target_t[2], 2
+        else:
+            original_ball_position, ball_velocity = target_f[1]
+            ball_position = original_ball_position - (
+                target_function(original_ball_position) - original_ball_position
+            ).normalize() * 134.85
+            selected_time, selected_index = target_t[1], 1
+
+        if (
+            abs(original_ball_position.x) < 3000
+            and abs(original_ball_position.x) - 890 + 92.75 * math.sqrt(2)
+                > abs(original_ball_position.y - goal_location.y)
+            and ball_velocity.x * self._noob_sign(original_ball_position.x) < 0
+        ):
+            for i in range(round(selected_time * 60), 301):
+                new_position = ball_states[i][0]
+                if abs(new_position.x) - 890 + 92.75 * math.sqrt(2) <= abs(new_position.y - goal_location.y):
+                    original_ball_position = new_position
+                    ball_velocity = ball_states[i][1]
+                    if selected_index == 2:
+                        ball_position = original_ball_position - (
+                            target_function(original_ball_position) - original_ball_position
+                        ).normalize() * 92.75
+                    else:
+                        ball_position = original_ball_position - (
+                            target_function(original_ball_position) - original_ball_position
+                        ).normalize() * 134.85
+                    selected_time = i / 60
+                    target_t[grounded_mode_index] = selected_time
+                    target_f[grounded_mode_index] = ball_states[i]
+                    jump_time, _ = new_jump_time(max(ball_position.z, 0), selected_index == 2)
+                    jump_ticks = round((jump_time or 0) * 120)
+                    driving_ticks = max(0, min(i * 2 - jump_ticks - 1, 600))
+                    if (
+                        travel_d[driving_ticks]
+                        + travel_v[driving_ticks] * jump_ticks / 120
+                        >= car_location.flatten().dist(ball_position.flatten())
+                    ):
+                        wait_for_fall[grounded_mode_index] = (i - 1) / 60
+                    break
+
+        self.ball_location = original_ball_position.copy()
+        self.ball_velocity = ball_velocity.copy()
+        self.offset_target = ball_position.copy()
+        self.shot_vector = (
+            target_function(original_ball_position) - original_ball_position
+        ).normalize()
+        self.intercept_time = agent.time + selected_time
+        self.needed_jump_time, _ = new_jump_time(max(ball_position.z, 0), selected_index == 2)
+        self.jumping = not has_wheel_contact
+
+        distance_to_travel = ball_position.flatten().dist(car_location.flatten())
+        jump_time_for_boost, _ = new_jump_time(max(ball_position.z, 0), True)
+        charging_ticks = round(selected_time * 120)
+        driving_ticks = round(min(max(selected_time - (jump_time_for_boost or 0), 0), 5) * 120)
+        should_boost = (
+            travel_d_boostless[driving_ticks]
+            + travel_v_boostless[driving_ticks] * (charging_ticks - driving_ticks) / 120
+            < distance_to_travel
+            or wait_for_fall[grounded_mode_index] < 0
+        )
+
+        agent.controller.throttle = 1 - 2 * bool(
+            wait_for_fall[grounded_mode_index] >= 0
+            and car_velocity.flatten().magnitude() * selected_time
+                > car_location.flatten().dist(ball_position.flatten())
+            and (
+                car_velocity.magnitude() == 0
+                or self._noob_angle(car_velocity, front_direction) < math.pi / 2
+            )
+        )
+        agent.controller.boost = bool(
+            has_wheel_contact
+            and agent.controller.throttle == 1
+            and car_velocity.magnitude() < 2299
+            and should_boost
+            and (
+                wait_for_fall[grounded_mode_index] < 0
+                or travel_d[2] + travel_v[2] * (selected_time - 1 / 60)
+                    < distance_to_travel
+            )
+        )
+        agent.controller.steer = self._noob_steer_toward(agent, ball_position.flatten())
+
+        if (
+            self._noob_angle(front_direction.flatten(), (ball_position - car_location).flatten()) > math.pi / 4
+            and (
+                (ball_position - car_location).flatten().magnitude()
+                    <= 1000 + car_velocity.flatten().magnitude()
+                or car_location.y * self._noob_sign(goal_location.y) < -5120
+            )
+        ):
+            if self._noob_angle(ball_velocity.flatten(), (ball_position - car_location).flatten()) <= math.pi / 2:
+                agent.controller.handbrake = bool(
+                    self._noob_angle(car_velocity, front_direction) <= math.pi / 4
+                    and agent.me.angular_velocity.magnitude() > min(1.5, car_velocity.magnitude() / 700)
+                )
+                agent.controller.boost = False
+
+        flip_velocity = min(car_velocity.flatten().magnitude() + 500, 2300)
+        current_distance = (
+            (current_ball_location.flatten() + current_ball_velocity.flatten() * 0.1)
+            .dist(car_location.flatten()) - car_velocity.flatten().magnitude() / 10
+        )
+        one_second_distance = (
+            (current_ball_location.flatten() + current_ball_velocity.flatten() * 1.1)
+            .dist(car_location.flatten()) - car_velocity.flatten().magnitude() / 10 - flip_velocity
+        )
+        flip_time = current_distance * self._noob_safe_div(current_distance - one_second_distance)
+        if not math.isfinite(flip_time):
+            flip_time = 5
+        flip_tick = max(0, min(round(flip_time * 60), 300))
+        flip_ball, flip_ball_velocity = ball_states[flip_tick]
+        predicted_ball = current_ball_location.flatten() + current_ball_velocity.flatten() * (flip_tick / 60)
+        if flip_ball.flatten().dist(predicted_ball) <= max(
+            current_ball_velocity.flatten().magnitude() * flip_tick / 60 * math.tan(math.pi / 20),
+            travel_d[max(0, min(flip_tick * 2 - round((jump_time_for_boost or 0) * 120), 600))] / 25
+        ):
+            test_jump_time, _ = new_jump_time(max(flip_ball.z + flip_ball_velocity.z ** 2 / 1300, 0), True)
+            if test_jump_time is not None and flip_time >= 1.4 + test_jump_time:
+                agent.controller.steer = self._noob_steer_toward(
+                    agent, current_ball_location.flatten() + current_ball_velocity.flatten() * flip_time
+                )
+                if (
+                    has_wheel_contact
+                    and abs(agent.controller.steer) <= 0.1
+                    and car_velocity.flatten().magnitude() >= 1000 + 1400 * bool(agent.me.boost > 0)
+                ):
+                    self._noob_front_flip_start = agent.time
+                    self._noob_front_flip_step(agent)
+                    return
+
+        if (
+            ball_position.y * self._noob_sign(goal_location.y) <= -5030
+            and abs(ball_position.x) >= 1000
+            and abs(car_location.x) < 900
+        ):
+            relative_position = Vector(
+                self._noob_sign(ball_position.x) * (450 + car_location.x * self._noob_sign(ball_position.x) / 2),
+                self._noob_sign(-goal_location.y) * 5070, 0
+            )
+            scaled = (relative_position - car_location).flatten().normalize() * (
+                ball_position - car_location
+            ).flatten().magnitude()
+            if scaled.y * self._noob_sign(goal_location.y) > ball_position.y * self._noob_sign(goal_location.y):
+                agent.controller.steer = self._noob_steer_toward(agent, relative_position)
+                agent.controller.handbrake = bool(
+                    self._noob_angle(car_velocity, front_direction) <= math.pi / 4
+                    and agent.me.angular_velocity.magnitude() > min(1.5, car_velocity.magnitude() / 700)
+                    and self._noob_angle(front_direction, relative_position - car_location) > math.pi / 4
+                    and self._noob_angle(relative_position - car_location, previous_front)
+                        < self._noob_angle(relative_position - car_location, front_direction)
+                )
+
+        frame_since_flip = abs(getattr(self, "_noob_just_flipped", -10000) - frame_number)
+        if selected_index == 3:
+            offset = (
+                ball_position
+                - (car_location + car_velocity * selected_time + Vector(0, 0, -325) * selected_time ** 2)
+                + up_direction * 292 * bool(not double_jumped)
+            )
+            if not has_wheel_contact:
+                if float(agent.me.boost) / 100 * 3 >= target_t[3]:
+                    self._noob_point_toward(offset)
+                    agent.controller.boost = self._noob_angle(front_direction, offset) < math.pi / 4
+                    agent.controller.throttle = 1
+                    agent.controller.jump = bool(
+                        not double_jumped
+                        and (
+                            abs(frame_number - getattr(self, "_noob_jump_tick", -10000)) < 24
+                            or not getattr(self, "_noob_prev_jump", False)
+                        )
+                    )
+                    roof_direction = ball_position - car_location
+                    agent.controller.roll = self._noob_sign(
+                        math.pi / 2 - self._noob_angle(roof_direction, right_direction)
+                    )
+                    if jumped and agent.controller.jump and not getattr(self, "_noob_prev_jump", False):
+                        agent.controller.pitch = agent.controller.yaw = agent.controller.roll = 0
+                else:
+                    self._noob_recover(ball_position, car_location, car_velocity)
+            else:
+                if self._noob_steer_toward(agent, ball_position) <= 0.2:
+                    agent.controller.jump = True
+                self._noob_point_toward(offset)
+
+        elif selected_index == 2:
+            if ball_velocity.flatten().dist(car_velocity.flatten()) > 2000:
+                ball_position = Vector(
+                    ball_position.x, ball_position.y,
+                    original_ball_position.z + (ball_position.z - original_ball_position.z)
+                    * 2000 / ball_velocity.flatten().dist(car_velocity.flatten())
+                )
+            if frame_since_flip > 78 and car_velocity.z < -10:
+                self._noob_recover(ball_position, car_location, car_velocity)
+            if (
+                original_ball_position.z <= 110 and ball_velocity.z <= 100 and not kickoff
+                and abs(original_ball_position.y - goal_location.y) - 92.75
+                    >= (abs(car_velocity.y) ** 2 - 1000 ** 2) / 1500
+            ):
+                self._noob_should_chip = True
+            elif abs(agent.controller.steer) < 0.5:
+                self._noob_should_chip = False
+            jump_time, _ = new_jump_time(max(ball_position.z, 0), True)
+            if has_wheel_contact:
+                agent.controller.jump = bool(
+                    round((selected_time - (jump_time or 0)) * 120) <= 0
+                    and self._noob_angle(front_direction.flatten(), (ball_position - car_location).flatten()) <= math.pi / 2
+                    and not self._noob_should_chip
+                )
+            elif latest_touch is None or latest_touch_frame == getattr(self, "_noob_prev_touch", 0):
+                if abs(frame_number - getattr(self, "_noob_jump_tick", -10000)) < 24:
+                    agent.controller.jump = True
+                else:
+                    agent.controller.jump = not getattr(self, "_noob_prev_jump", False)
+                    if agent.controller.jump and not getattr(self, "_noob_prev_jump", False) and not double_jumped:
+                        agent.controller.pitch = agent.controller.yaw = agent.controller.roll = 0
+            if double_jumped and car_velocity.z > 0:
+                if getattr(self, "_noob_prev_wait", False):
+                    self._noob_point_toward(Vector(0, 0, 1))
+                    roof_direction = (current_ball_location - car_location).flatten()
+                    agent.controller.roll = self._noob_sign(
+                        math.pi / 2 - self._noob_angle(roof_direction, right_direction)
+                    )
+                else:
+                    self._noob_point_toward((current_ball_location - car_location).flatten())
+
+        else:
+            if ball_velocity.flatten().dist(car_velocity.flatten()) > 2000:
+                ball_position = Vector(
+                    ball_position.x, ball_position.y,
+                    original_ball_position.z + (ball_position.z - original_ball_position.z)
+                    * 2000 / ball_velocity.flatten().dist(car_velocity.flatten())
+                )
+            if frame_since_flip > 78 and car_velocity.z < -10:
+                self._noob_recover(ball_position, car_location, car_velocity)
+            if (
+                original_ball_position.z <= 110 and ball_velocity.z <= 100 and not kickoff
+                and abs(original_ball_position.y - goal_location.y) - 92.75
+                    >= (abs(car_velocity.y) ** 2 - 1000 ** 2) / 1500
+            ):
+                self._noob_should_chip = True
+            elif abs(agent.controller.steer) < 0.5:
+                self._noob_should_chip = False
+
+            jump_time, _ = new_jump_time(max(ball_position.z, 0), False)
+            if (
+                (
+                    round((selected_time - (jump_time or 0)) * 120) <= 0
+                    and has_wheel_contact
+                    and self._noob_angle(front_direction.flatten(), (ball_position - car_location).flatten()) <= math.pi / 2
+                )
+                or (not has_wheel_contact and getattr(self, "_noob_prev_jump", False))
+                or (
+                    (car_location + car_velocity / 20 + Vector(0, 0, -325) / 400).dist(ball_states[3][0]) <= 150
+                    and has_wheel_contact
+                )
+            ) and not self._noob_should_chip:
+                agent.controller.jump = True
+
+            if (
+                abs(frame_number - getattr(self, "_noob_jump_tick", -10000)) >= 24
+                and frame_since_flip > 78
+            ):
+                self._noob_point_toward((current_ball_location - car_location).flatten())
+
+            if not has_wheel_contact:
+                if (
+                    (car_location + car_velocity / 60 + Vector(0, 0, -325) / 3600).dist(ball_states[1][0]) <= 150
+                    or (
+                        latest_touch is not None
+                        and latest_touch_frame != getattr(self, "_noob_prev_touch", 0)
+                    )
+                ):
+                    agent.controller.jump = not getattr(self, "_noob_prev_jump", False)
+                    if agent.controller.jump:
+                        ball_direction = ball_states[0][0].flatten() - car_location.flatten()
+                        agent.controller.pitch = -math.floor(
+                            math.cos(self._noob_angle(front_direction.flatten(), ball_direction)) + 0.5
+                        )
+                        agent.controller.yaw = math.floor(
+                            math.cos(self._noob_angle(right_direction.flatten(), ball_direction)) + 0.5
+                        )
+                elif (
+                    (car_location + car_velocity / 30 + Vector(0, 0, -325) / 900).dist(ball_states[2][0]) <= 150
+                ):
+                    agent.controller.jump = False
+
+        if (
+            selected_index != 3 and not has_wheel_contact and not double_jumped
+            and latest_touch is not None
+            and latest_touch_frame != getattr(self, "_noob_prev_touch", 0)
+        ):
+            agent.controller.jump = not getattr(self, "_noob_prev_jump", False)
+            if agent.controller.jump:
+                ball_direction = ball_states[0][0].flatten() - car_location.flatten()
+                agent.controller.pitch = -math.floor(
+                    math.cos(self._noob_angle(front_direction.flatten(), ball_direction)) + 0.5
+                )
+                agent.controller.yaw = math.floor(
+                    math.cos(self._noob_angle(right_direction.flatten(), ball_direction)) + 0.5
+                )
+
+        if has_wheel_contact:
+            self._noob_prev_wait = ball_position.z > max_jump_height[1]
+
+        if (
+            agent.controller.jump and not getattr(self, "_noob_prev_jump", False)
+            and has_wheel_contact
+        ):
+            self._noob_jump_tick = frame_number
+            self._noob_just_flipped = -10000
+            if latest_touch is not None:
+                self._noob_prev_touch = latest_touch_frame
+        if (
+            not double_jumped and jumped and agent.controller.jump
+            and not getattr(self, "_noob_prev_jump", False)
+            and not (
+                agent.controller.yaw == agent.controller.pitch
+                == agent.controller.roll == 0
+            )
+        ):
+            self._noob_just_flipped = frame_number
+
+        agent.controller.use_item = True
+        self._noob_prev_jump = bool(agent.controller.jump)
+        self._noob_previous_rotation = car_rotation
+        self._noob_previous_frame = frame_number
+
     def run(self, agent: VirxERLU):
+        if not getattr(self, "_noob_state_initialized", False):
+            self._noob_state_initialized = True
+            self._noob_previous_rotation = None
+            self._noob_previous_frame = None
+            self._noob_jump_tick = -10000
+            self._noob_just_flipped = -10000
+            self._noob_prev_touch = 0
+            self._noob_prev_jump = False
+            self._noob_prev_wait = False
+            self._noob_should_chip = False
+            self._noob_front_flip_start = None
+        if self.wall_plan_enabled:
+            return self._run_wall_plan(agent)
+        return self._run_noob_black(agent)
+
+    def _run_wall_plan(self, agent: VirxERLU):
         if self.start_time == -1:
             self.start_time = agent.time
         T = agent.time - self.start_time
@@ -5275,6 +6045,11 @@ class jump_shot:
                     self.wall_plan = wall_plan
             else:
                 wall_plan = self.wall_plan
+
+        if self.wall_plan_enabled and wall_plan is None:
+            self.wall_plan_enabled = False
+            self.wall_plan = None
+            return self._run_noob_black(agent)
 
         if wall_plan is not None and self.wall_plan_enabled:
             self.shot_vector = wall_plan["shot_direction"]
