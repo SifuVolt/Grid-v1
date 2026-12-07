@@ -5421,30 +5421,90 @@ class jump_shot:
         # intentionally owns only jump_shot; ground_shot, double_jump,
         # Aerial, teamplay and the other shot finders remain independent.
         if not self.jumping:
-            candidate = _noob_jump_shot_candidate(
-                agent, self.targets, 5.0
-            )
-            if candidate is None:
-                agent.pop()
-                agent.shooting = False
-                agent.shot_weight = -1
-                agent.shot_time = -1
-                print(
-                    f"[NOOB JUMP SHOT] no reachable single-jump contact "
-                    f"T={T:.2f} boost={agent.me.boost:.0f}",
-                    flush=True
+            if self.wall_plan_enabled:
+                slice_index = max(
+                    0, min(round(T * 120.0) - 1, len(slices) - 1)
                 )
-                return
+                ball_slice = slices[slice_index]
+                raw_ball = ball_slice.physics.location
+                self.ball_location = Vector(
+                    raw_ball.x, raw_ball.y, raw_ball.z
+                )
+                self.ball_velocity = Vector(
+                    ball_slice.physics.velocity.x,
+                    ball_slice.physics.velocity.y,
+                    ball_slice.physics.velocity.z
+                )
+                wall_target = (
+                    self.wall_plan_target
+                    or _noob_jump_shot_target(agent, self.ball_location)
+                )
+                if (
+                    self.wall_plan is None
+                    or self.wall_plan_last_update < 0
+                    or (
+                        agent.time - self.wall_plan_last_update >= 0.2
+                        and T > self.wall_plan.get("jump_time", 0.0) + 0.2
+                    )
+                ):
+                    self.wall_plan = WallShot.king_wall_plan(
+                        agent, self.ball_location, self.ball_velocity, T,
+                        wall_target,
+                        double_jump=self.wall_plan_mode == "double"
+                    )
+                    self.wall_plan_last_update = agent.time
+                if self.wall_plan is None:
+                    agent.pop()
+                    agent.shooting = False
+                    agent.shot_weight = -1
+                    agent.shot_time = -1
+                    print("[NOOB JUMP SHOT] wall plan unavailable", flush=True)
+                    return
 
-            self.intercept_time = candidate["time"]
-            T = candidate["time_remaining"]
-            self.ball_location = candidate["ball"]
-            self.ball_velocity = candidate["ball_velocity"]
-            self.goal_aim_point = candidate["target"]
-            self.shot_vector = candidate["shot_direction"]
-            self.offset_target = candidate["contact"]
-            self.needed_jump_time = candidate["jump_time"]
-            self.noob_candidate = candidate
+                self.shot_vector = self.wall_plan["shot_direction"]
+                self.offset_target = self.wall_plan["target_location"]
+                self.wall_shot_normal = self.wall_plan["surface_normal"]
+                self.wall_dodge_direction = self.wall_plan["dodge_direction"]
+                self.wall_shot_active = True
+                self.needed_jump_time = self.wall_plan["jump_time"]
+                candidate = {
+                    "time": self.intercept_time,
+                    "time_remaining": T,
+                    "ball": self.ball_location,
+                    "ball_velocity": self.ball_velocity,
+                    "target": wall_target,
+                    "shot_direction": self.shot_vector,
+                    "contact": self.offset_target,
+                    "jump_time": self.needed_jump_time,
+                    "reachable": 0.0,
+                    "travel_profiles": _noob_jump_shot_travel_profiles(agent.me)
+                }
+                self.noob_candidate = candidate
+            else:
+                candidate = _noob_jump_shot_candidate(
+                    agent, self.targets, 5.0
+                )
+                if candidate is None:
+                    agent.pop()
+                    agent.shooting = False
+                    agent.shot_weight = -1
+                    agent.shot_time = -1
+                    print(
+                        f"[NOOB JUMP SHOT] no reachable single-jump contact "
+                        f"T={T:.2f} boost={agent.me.boost:.0f}",
+                        flush=True
+                    )
+                    return
+
+                self.intercept_time = candidate["time"]
+                T = candidate["time_remaining"]
+                self.ball_location = candidate["ball"]
+                self.ball_velocity = candidate["ball_velocity"]
+                self.goal_aim_point = candidate["target"]
+                self.shot_vector = candidate["shot_direction"]
+                self.offset_target = candidate["contact"]
+                self.needed_jump_time = candidate["jump_time"]
+                self.noob_candidate = candidate
 
         else:
             # Lock the selected contact once the jump begins, matching
@@ -5462,18 +5522,26 @@ class jump_shot:
         local_contact = car.local_location(self.offset_target)
         local_shot = car.local(self.shot_vector).flatten().normalize()
         contact_distance = (
-            car.location.flatten() - self.ball_location.flatten()
-        ).magnitude()
+            car.location.dist(self.ball_location)
+            if self.wall_shot_active
+            else (car.location.flatten() - self.ball_location.flatten()).magnitude()
+        )
         flat_contact_distance = (
-            car.location.flatten() - self.offset_target.flatten()
-        ).magnitude()
+            car.location.dist(self.offset_target)
+            if self.wall_shot_active
+            else (car.location.flatten() - self.offset_target.flatten()).magnitude()
+        )
         if not self.jumping:
             travel_d, travel_v, boostless_d, boostless_v = (
                 candidate["travel_profiles"]
             )
             # Noob Black's approach target is the 134.85-unit contact point.
             distance = flat_contact_distance
-            jump_time, _ = new_jump_time(max(self.offset_target.z, 0.0), False)
+            jump_time = (
+                self.needed_jump_time
+                if self.wall_shot_active
+                else new_jump_time(max(self.offset_target.z, 0.0), False)[0]
+            )
             if jump_time is None:
                 agent.pop()
                 agent.shooting = False
@@ -5495,9 +5563,20 @@ class jump_shot:
 
             time_left = max(T, 1.0 / 120.0)
             desired_speed = min(2300.0, max(0.0, distance / time_left))
-            _, velocity = defaultDrive(
-                agent, desired_speed, local_contact.flatten()
-            )
+            if self.wall_shot_active and self.wall_shot_normal is not None:
+                wall_angles = defaultPD(
+                    agent,
+                    local_contact,
+                    up=car.local(self.wall_shot_normal)
+                )
+                defaultThrottle(
+                    agent, desired_speed, wall_angles, local_contact
+                )
+                velocity = car.local_velocity().x
+            else:
+                _, velocity = defaultDrive(
+                    agent, desired_speed, local_contact.flatten()
+                )
             if abs(velocity) < 0.001:
                 velocity = 1.0
 
@@ -5574,7 +5653,14 @@ class jump_shot:
             # Noob Black's point_toward(ball-car) tracking after the
             # 24-frame first-jump hold, using Volt's equivalent local PD.
             aim = self.ball_location - car.location
-            _noob_jump_shot_point_toward(agent, aim)
+            if self.wall_shot_active and self.wall_shot_normal is not None:
+                defaultPD(
+                    agent,
+                    car.local(aim),
+                    up=car.local(self.wall_shot_normal)
+                )
+            else:
+                _noob_jump_shot_point_toward(agent, aim)
 
             delta = self.offset_target - car.location
             if T > 0.0 and delta.magnitude() > 1.0:
@@ -5592,11 +5678,24 @@ class jump_shot:
                     forward_need / (66.667 / 120.0), -1.0, 1.0
                 )
 
-            shot_alignment = (
-                car.forward.flatten().normalize().dot(
-                    self.shot_vector.flatten().normalize()
+            if self.wall_shot_active and self.wall_shot_normal is not None:
+                shot_tangent = (
+                    self.shot_vector
+                    - self.wall_shot_normal
+                    * self.shot_vector.dot(self.wall_shot_normal)
+                ).normalize()
+                forward_tangent = (
+                    car.forward
+                    - self.wall_shot_normal
+                    * car.forward.dot(self.wall_shot_normal)
+                ).normalize()
+                shot_alignment = forward_tangent.dot(shot_tangent)
+            else:
+                shot_alignment = (
+                    car.forward.flatten().normalize().dot(
+                        self.shot_vector.flatten().normalize()
+                    )
                 )
-            )
             # Match Noob Black's nose-forward contact and single-jump
             # directional dodge. The jump input is a fresh press after
             # the first-jump release.
