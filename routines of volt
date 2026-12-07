@@ -5591,8 +5591,8 @@ class jump_shot:
                     <= 1000.0 + car.velocity.flatten().magnitude()
                     or car.location.y * side(agent.team) < -4120.0
                 )
-                and car.velocity.flatten().angle2D(
-                    self.ball_velocity.flatten()
+                and self.ball_velocity.flatten().angle2D(
+                    approach_vector.flatten()
                 ) <= math.pi / 2
             ):
                 agent.controller.handbrake = (
