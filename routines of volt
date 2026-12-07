@@ -5580,6 +5580,28 @@ class jump_shot:
             if abs(velocity) < 0.001:
                 velocity = 1.0
 
+            # Noob Black's conditional powerslide when the approach angle
+            # is large and the ball/contact is close enough to turn sharply.
+            approach_vector = self.offset_target - car.location
+            if (
+                car.forward.flatten().angle2D(approach_vector.flatten())
+                > math.pi / 4
+                and (
+                    flat_contact_distance
+                    <= 1000.0 + car.velocity.flatten().magnitude()
+                    or car.location.y * side(agent.team) < -4120.0
+                )
+                and car.velocity.flatten().angle2D(
+                    self.ball_velocity.flatten()
+                ) <= math.pi / 2
+            ):
+                agent.controller.handbrake = (
+                    car.velocity.angle(car.forward) <= math.pi / 4
+                    and car.angular_velocity.magnitude()
+                    > min(1.5, car.velocity.magnitude() / 700.0)
+                )
+                agent.controller.boost = False
+
             # Preserve Noob Black's early-arrival braking and boost gate.
             moving_toward_target = (
                 car.velocity.magnitude() == 0
@@ -5661,22 +5683,6 @@ class jump_shot:
                 )
             else:
                 _noob_jump_shot_point_toward(agent, aim)
-
-            delta = self.offset_target - car.location
-            if T > 0.0 and delta.magnitude() > 1.0:
-                forward_need = delta.dot(car.forward) / T
-                direction = delta.normalize()
-                forward_angle = math.acos(cap(
-                    car.forward.dot(direction), -1.0, 1.0
-                ))
-                agent.controller.boost = (
-                    forward_need >= (agent.boost_accel + 66.667) * 13.0 / 120.0
-                    and forward_angle < 0.4
-                    and car.boost > 0
-                )
-                agent.controller.throttle = cap(
-                    forward_need / (66.667 / 120.0), -1.0, 1.0
-                )
 
             if self.wall_shot_active and self.wall_shot_normal is not None:
                 shot_tangent = (
