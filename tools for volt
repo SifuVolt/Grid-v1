@@ -1479,20 +1479,10 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
         return routine
 
     shot_routines = [ground_shot, jump_shot, double_jump]
-    routine = shot_routines[best_shot["shot_type"]](
+    return shot_routines[best_shot["shot_type"]](
         best_intercept_time,
         best_targets
     )
-    contact = select_ball_contact(
-        agent,
-        best_ball_location,
-        best_targets
-    )
-    routine.contact_label = contact["label"]
-    routine.contact_point = contact["contact_point"]
-    routine.contact_normal = contact["normal"]
-    routine.contact_approach_target = contact["approach_target"]
-    return routine
 
 
 def find_pass_shot(agent, cap_=4):
