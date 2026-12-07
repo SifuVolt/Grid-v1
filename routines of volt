@@ -6373,11 +6373,12 @@ class generic_kickoff:
 
 
 class recovery:
-    # Point towards our velocity vector and land upright, unless we aren't moving very fast
-    # A vector can be provided to control where the car points when it lands
+    # Point towards our velocity vector and land upright, unless we aren't moving very fast.
+    # A vector can be provided to control where the car points when it lands.
     def __init__(self, target=None, boost_to_surface=False):
         self.target = target
         self.boost_to_surface = boost_to_surface
+        self.recovery_dash_sent = False
 
     def run(self, agent: VirxERLU):
         target = agent.me.velocity.normalize() if self.target is None else (self.target - agent.me.location).normalize()
@@ -6422,10 +6423,6 @@ class recovery:
             agent.me.location.z - agent.me.hitbox.height * 0.5
         )
 
-        # Only use the downward boost phase when the predicted landing
-        # surface is the floor. Point the nose down to accelerate toward it,
-        # then switch back to the normal wheels-down recovery orientation
-        # early enough to rotate before contact.
         boosting_down = (
             self.boost_to_surface
             and landing_plane == 5
@@ -6437,8 +6434,6 @@ class recovery:
 
         if boosting_down:
             down = Vector(z=-1)
-            # A horizontal up reference keeps the car's roll defined while
-            # its nose points vertically down.
             down_up = Vector(x=1)
             defaultPD(
                 agent,
@@ -6446,9 +6441,63 @@ class recovery:
                 up=agent.me.local(down_up)
             )
             agent.controller.boost = agent.me.forward.dot(down) > 0.90
+        elif landing_plane == 5:
+            # Keep the normal floor landing-plane orientation, with only a
+            # small nose-up bias. This lowers the rear wheels slightly ahead
+            # of the front wheels without rolling the car onto its side.
+            landing_forward = target.flatten().normalize()
+            if landing_forward.magnitude() < 0.01:
+                landing_forward = agent.me.forward.flatten().normalize()
+
+            pitch_bias = 0.10
+            floor_forward = Vector(
+                x=landing_forward.x,
+                y=landing_forward.y,
+                z=pitch_bias
+            )
+            floor_up = Vector(
+                x=-landing_forward.x * pitch_bias,
+                y=-landing_forward.y * pitch_bias,
+                z=1
+            )
+            defaultPD(
+                agent,
+                agent.me.local(floor_forward),
+                up=agent.me.local(floor_up)
+            )
+
+            # Estimate front/rear wheel clearance from the car's current
+            # forward axis and hitbox. Fire the forward dodge in the narrow
+            # interval where the rear wheels are about to touch but the
+            # front wheels are still clear of the floor.
+            if agent.me.airborne and not self.recovery_dash_sent:
+                half_length = agent.me.hitbox.length * 0.5
+                half_height = agent.me.hitbox.height * 0.5
+                rear_clearance = (
+                    agent.me.location.z
+                    - half_height
+                    - agent.me.forward.z * half_length
+                )
+                front_clearance = (
+                    agent.me.location.z
+                    - half_height
+                    + agent.me.forward.z * half_length
+                )
+                rear_next_frame = (
+                    rear_clearance + agent.me.velocity.z / 120
+                )
+
+                if (
+                    rear_next_frame <= 1
+                    and front_clearance > 0
+                    and agent.me.forward.z > 0
+                ):
+                    agent.controller.jump = True
+                    agent.controller.yaw = 0
+                    agent.controller.roll = 0
+                    agent.controller.pitch = -1
+                    self.recovery_dash_sent = True
         else:
-            # This is the normal upright landing controller. It also takes
-            # over for the final 260 units so the wheels are facing the floor.
             defaultPD(
                 agent,
                 agent.me.local(t_switch[landing_plane]),
