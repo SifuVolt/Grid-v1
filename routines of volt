@@ -5675,7 +5675,7 @@ class jump_shot:
             target_function(original_ball_position) - original_ball_position
         ).normalize()
         self.intercept_time = agent.time + (target_t[3] if will_aerial else target_t[grounded_mode_index])
-        self.needed_jump_time, _ = new_jump_time(max(ball_position.z, 0), selected_index == 2)
+        self.needed_jump_time, _ = new_jump_time(max(ball_position.z, 0), double_jump)
         self.jumping = not has_wheel_contact
 
         distance_to_travel = ball_position.flatten().dist(car_location.flatten())
@@ -5959,10 +5959,10 @@ class jump_shot:
     def run(self, agent: VirxERLU):
         if not getattr(self, "_noob_state_initialized", False):
             self._noob_state_initialized = True
-            self._noob_previous_rotation = None
-            self._noob_previous_frame = None
-            self._noob_jump_tick = -10000
-            self._noob_just_flipped = -10000
+            self._noob_previous_rotation = (0.0, 0.0, 0.0)
+            self._noob_previous_frame = 0
+            self._noob_jump_tick = 0
+            self._noob_just_flipped = -100
             self._noob_prev_touch = 0
             self._noob_prev_jump = False
             self._noob_prev_wait = False
