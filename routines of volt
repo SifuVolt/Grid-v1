@@ -6378,21 +6378,11 @@ class recovery:
     def __init__(self, target=None, boost_to_surface=False):
         self.target = target
         self.boost_to_surface = boost_to_surface
-        self.wave_dash_pending = False
 
     def run(self, agent: VirxERLU):
         target = agent.me.velocity.normalize() if self.target is None else (self.target - agent.me.location).normalize()
 
         landing_plane = virxrlcu.find_landing_plane(tuple(agent.me.location), tuple(agent.me.velocity), agent.gravity.z)
-
-        # A car can retain its dodge even if it never jumped: bumps and
-        # demolitions can put it in the air with its flip still available.
-        # VirxERLU's doublejumped state represents a spent dodge
-        # (double-jump or dodge), so do not require me.jumped here.
-        if agent.me.doublejumped:
-            self.wave_dash_pending = False
-        elif landing_plane == 5:
-            self.wave_dash_pending = True
 
         d_switch = [
             "side wall",
@@ -6456,26 +6446,9 @@ class recovery:
                 up=agent.me.local(down_up)
             )
             agent.controller.boost = agent.me.forward.dot(down) > 0.90
-        elif (
-            landing_plane == 5
-            and self.wave_dash_pending
-            and floor_clearance < 240
-        ):
-            # Pitch the nose slightly upward so the rear wheels touch first.
-            # This gives the existing wave_dash routine a clean floor setup.
-            floor_direction = Vector(x=target.x, y=target.y).normalize()
-            if floor_direction.magnitude() < 0.001:
-                floor_direction = agent.me.forward.flatten().normalize()
-            if floor_direction.magnitude() < 0.001:
-                floor_direction = Vector(x=1)
-            rear_wheel_target = floor_direction + Vector(z=0.30)
-            defaultPD(
-                agent,
-                agent.me.local(rear_wheel_target),
-                up=agent.me.local(Vector(z=1))
-            )
         else:
-            # Normal wheels-down landing orientation.
+            # This is the normal upright landing controller. It also takes
+            # over for the final 260 units so the wheels are facing the floor.
             defaultPD(
                 agent,
                 agent.me.local(t_switch[landing_plane]),
@@ -6484,15 +6457,6 @@ class recovery:
 
         if not agent.me.airborne:
             agent.pop()
-            if self.wave_dash_pending:
-                dash_target = (
-                    agent.me.local_location(self.target)
-                    if self.target is not None
-                    else None
-                )
-                print("[RECOVERY] Flip preserved; starting wavedash", flush=True)
-                agent.push(wave_dash(dash_target))
-            self.wave_dash_pending = False
 
 
 class ball_recovery:
