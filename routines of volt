@@ -6385,12 +6385,13 @@ class recovery:
 
         landing_plane = virxrlcu.find_landing_plane(tuple(agent.me.location), tuple(agent.me.velocity), agent.gravity.z)
 
-        # A dodge remains available after the first jump until it is used.
-        # Remember that state while approaching a floor landing so it can be
-        # spent in the existing wavedash routine immediately after touchdown.
+        # A car can retain its dodge even if it never jumped: bumps and
+        # demolitions can put it in the air with its flip still available.
+        # VirxERLU's doublejumped state represents a spent dodge
+        # (double-jump or dodge), so do not require me.jumped here.
         if agent.me.doublejumped:
             self.wave_dash_pending = False
-        elif landing_plane == 5 and agent.me.jumped:
+        elif landing_plane == 5:
             self.wave_dash_pending = True
 
         d_switch = [
