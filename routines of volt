@@ -5482,7 +5482,7 @@ class jump_shot:
                 self.noob_candidate = candidate
             else:
                 candidate = _noob_jump_shot_candidate(
-                    agent, self.targets, 5.0
+                    agent, self.targets, min(5.0, max(T, 0.05))
                 )
                 if candidate is None:
                     agent.pop()
