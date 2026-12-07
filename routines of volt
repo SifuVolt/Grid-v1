@@ -5642,7 +5642,7 @@ class jump_shot:
                 if abs(new_position.x) - 890 + 92.75 * math.sqrt(2) <= abs(new_position.y - goal_location.y):
                     original_ball_position = new_position
                     ball_velocity = ball_states[i][1]
-                    if selected_index == 2:
+                    if double_jump:
                         ball_position = original_ball_position - (
                             target_function(original_ball_position) - original_ball_position
                         ).normalize() * 92.75
@@ -5653,7 +5653,7 @@ class jump_shot:
                     drive_time = i / 60
                     target_t[grounded_mode_index] = drive_time
                     target_f[grounded_mode_index] = ball_states[i]
-                    jump_time, _ = new_jump_time(max(ball_position.z, 0), selected_index == 2)
+                    jump_time, _ = new_jump_time(max(ball_position.z, 0), double_jump)
                     jump_ticks = round((jump_time or 0) * 120)
                     driving_ticks = max(0, min(i * 2 - jump_ticks - 1, 600))
                     if (
@@ -5705,7 +5705,7 @@ class jump_shot:
             and should_boost
             and (
                 wait_for_fall[grounded_mode_index] < 0
-                or travel_d[2] + travel_v[2] * (selected_time - 1 / 60)
+                or travel_d[2] + travel_v[2] * (target_t[grounded_mode_index] - 1 / 60)
                     < distance_to_travel
             )
         )
