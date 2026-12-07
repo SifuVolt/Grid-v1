@@ -5059,7 +5059,7 @@ def _noob_jump_shot_candidate(agent, targets=None, horizon=5.0):
     if not slices or agent.me.airborne:
         return None
 
-    travel_d, travel_v, _, _ = _noob_jump_shot_travel_profiles(agent.me)
+    travel_d, travel_v, boostless_d, boostless_v = _noob_jump_shot_travel_profiles(agent.me)
     max_jump_height = new_max_jump_height(False)
     max_t = min(5.0, max(0.05, float(horizon)))
     max_index = min(300, int(math.ceil(max_t * 60.0)))
