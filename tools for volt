@@ -565,6 +565,19 @@ def find_wall_drive(agent, cap_=5.0):
             continue
 
         axis, wall_side, gap = surface
+
+        # The opponent backwall remains available to ordinary shot finding
+        # (including teammate-centering touches), but it must not activate
+        # this King wall-reposition route. Side-wall approaches are unchanged.
+        if axis == "y" and wall_side != side(agent.team):
+            if debug_due:
+                print(
+                    "[KING WALL FIND] opponent backwall: "
+                    "skip wall reposition; leave normal shot selection active",
+                    flush=True
+                )
+            continue
+
         wall_velocity = (
             ball_slice.physics.velocity.x
             if axis == "x" else ball_slice.physics.velocity.y
