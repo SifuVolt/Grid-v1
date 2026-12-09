@@ -529,12 +529,41 @@ def find_wall_drive(agent, cap_=5.0):
 
     def reachable_aerial(ball_pos, time_value, elapsed_air):
         # A wall aerial can leave the surface and continue into an air-dribble
-        # touch. Unlike a wall jump-shot, it must not be rejected because the
-        # predicted ball/contact point is already close to the car: proximity
-        # makes the aerial easier, not impossible. Let the wall approach own
-        # the route to the surface, then require a usable launch window here.
+        # touch. Do not reject it because the ball/contact point is already
+        # close to the car; proximity makes the aerial easier, not impossible.
+        # Still validate the actual unfolded wall-drive route so a grounded
+        # car is not offered a wall aerial it cannot reach before the intercept.
+        shot_target = target_point(ball_pos)
+        plan = WallShot.king_wall_plan(
+            agent, ball_pos, Vector(), time_value, shot_target,
+            double_jump=False
+        )
+        if plan is None:
+            return False
+
+        transformed_target = used_ball_transform(
+            car_location, plan["target_location"]
+        )
+        if car.location.z <= 50:
+            start_normal = Vector(z=1)
+        else:
+            current_wall = car_wall_surface(car, agent.team)
+            if current_wall is None:
+                return False
+            if current_wall[0] == "x":
+                start_normal = Vector(-current_wall[1], 0, 0)
+            else:
+                start_normal = Vector(0, -current_wall[1], 0)
+
+        drive_eta = king_wall_reachability_eta(
+            agent,
+            car_surface,
+            transformed_target,
+            start_normal,
+            allow_dodges=True
+        )
         minimum_launch_eta = 0.35 if not car.airborne else 0.15
-        return time_value >= minimum_launch_eta
+        return drive_eta + minimum_launch_eta < time_value
 
     for i in range(max_index + 1):
         time_value = i / 60.0
