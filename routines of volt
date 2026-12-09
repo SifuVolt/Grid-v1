@@ -5277,6 +5277,7 @@ class jump_shot:
             "target": shifted_target,
             "distance": distance,
             "target_speed": target_speed,
+            "eta": backwards_eta if backwards else forwards_eta,
             "backwards": backwards,
             "time_remaining": time_remaining
         }
@@ -5679,8 +5680,12 @@ class jump_shot:
             local_vf = agent.me.local(
                 vf if self.wall_shot_active else vf.flatten()
             )
-            time_to_contact = speed_distance_remaining / (
-                velocity + dodge_impulse(agent)
+            time_to_contact = (
+                redutils_arrive["eta"]
+                if redutils_arrive is not None
+                else speed_distance_remaining / (
+                    velocity + dodge_impulse(agent)
+                )
             )
 
             # Keep the existing VirxERLU CLib jump-shot viability check as
