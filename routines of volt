@@ -5392,16 +5392,17 @@ class jump_shot:
         controller; RedUtils' surface routing protects the goal mouth.
         """
         car = agent.me
-        target = self._redutils_limit_floor_surface(target)
+        raw_target = target.flatten()
 
         if (
             car.up.z < 0.85
             or car.location.z > 200
             or not self._redutils_floor_point_supported(car.location)
-            or not self._redutils_floor_point_supported(target)
+            or not self._redutils_floor_point_supported(raw_target)
         ):
             return None
 
+        target = self._redutils_limit_floor_surface(raw_target)
         car_speed = car.velocity.magnitude()
         forwards_eta = self._redutils_drive_eta(agent, target, False)
         backwards_eta = self._redutils_drive_eta(agent, target, True)
