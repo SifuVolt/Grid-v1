@@ -5861,11 +5861,15 @@ class jump_shot:
             jump_acc * tau * (T - 0.5 * tau)
         )
 
-        delta_x = self.offset_target - xf
-        if delta_x.magnitude() > 50:
-            local_aim = agent.me.local(delta_x)
+        # Aim the centre of the front face at the selected ball contact
+        # point. offset_target is the required car-centre position; aiming
+        # directly at it can leave the nose pointed beside/under the contact.
+        # The full 3D vector supplies the pitch needed for a nose-first touch.
+        front_contact_delta = self.contact_point - xf
+        if front_contact_delta.magnitude() > 1:
+            local_aim = agent.me.local(front_contact_delta)
         else:
-            local_aim = agent.me.local(self.shot_vector.flatten())
+            local_aim = agent.me.local(self.shot_vector)
 
         if self.counter < 3 and not self.dodging:
             if self.wall_dodge_direction is not None and self.wall_shot_normal is not None:
@@ -5898,21 +5902,10 @@ class jump_shot:
                     -1, 1
                 )
             else:
+                # defaultPD now receives the 3D front-contact vector above,
+                # so its pitch/yaw solve the nose angle instead of forcing a
+                # fixed S-tilt whenever the ball happens to be above the car.
                 defaultPD(agent, local_aim, upside_down=False)
-                agent.controller.pitch = max(
-                    agent.controller.pitch, -0.35
-                )
-                if (
-                    self.ball_location.z > 130
-                    and self.ball_location.z > agent.me.location.z + 65
-                    and not self.quick_shot
-                ):
-                    agent.controller.pitch = 1.0
-                    agent.controller.roll = (
-                        -0.20 * sign(agent.controller.yaw)
-                        if abs(agent.controller.yaw) > 0.08
-                        else 0.0
-                    )
 
         if (
             self.counter < 3
@@ -5976,11 +5969,14 @@ class jump_shot:
                     ).normalize()
                     dodge_direction = agent.me.local(wall_tangent)
                 else:
-                    dodge_direction = (
-                        local_ball.normalize()
-                        if local_ball.magnitude() > 1
-                        else Vector(x=1)
+                    # The dodge impulse should follow the planned shot vector,
+                    # not the raw car-to-ball bearing. The preceding alignment
+                    # gate ensures this is a forward, nose-first dodge.
+                    dodge_direction = agent.me.local(
+                        self.shot_vector.flatten().normalize()
                     )
+                    if dodge_direction.magnitude() < 0.001:
+                        dodge_direction = Vector(x=1)
                 self.dodge_direction = dodge_direction
                 self.counter = 4
                 agent.last_flip_time = agent.time
