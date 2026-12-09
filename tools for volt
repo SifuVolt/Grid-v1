@@ -528,19 +528,13 @@ def find_wall_drive(agent, cap_=5.0):
         )
 
     def reachable_aerial(ball_pos, time_value, elapsed_air):
-        shot_target = target_point(ball_pos)
-        offset = (shot_target - ball_pos).normalize()
-        if offset.magnitude() < 0.001:
-            return False
-        contact = ball_pos - offset * 92.75
-        predicted_car = (
-            car_location
-            + car_velocity * time_value
-            + Vector(z=-325.0) * elapsed_air
-            + up_direction * jump_vec
-        )
-        required_distance = contact.dist(predicted_car)
-        return required_distance <= (2975.0 / 6.0) * elapsed_air
+        # A wall aerial can leave the surface and continue into an air-dribble
+        # touch. Unlike a wall jump-shot, it must not be rejected because the
+        # predicted ball/contact point is already close to the car: proximity
+        # makes the aerial easier, not impossible. Let the wall approach own
+        # the route to the surface, then require a usable launch window here.
+        minimum_launch_eta = 0.35 if not car.airborne else 0.15
+        return time_value >= minimum_launch_eta
 
     for i in range(max_index + 1):
         time_value = i / 60.0
@@ -624,28 +618,26 @@ def find_wall_drive(agent, cap_=5.0):
             else:
                 air_t += (2 * i + 1) / 3600.0
 
-    # Select the earliest King-reachable single- or double-jump intercept.
+    # Wall aerials are an independent option, not a fallback that requires
+    # a reachable ground/single/double jump candidate first. Their contact
+    # range is handled by Aerial's launch controller; this scan only requires
+    # a real ETA window and enough boost for the selected flight.
     jump_options = [
         index for index in (0, 1)
         if target_f[index] is not None and target_t[index] < max_t
     ]
-    if not jump_options:
-        if debug_due:
-            print(
-                f"[KING WALL FIND] no reachable wall contact "
-                f"mode={transform_name} single={target_t[0]:.2f} "
-                f"double={target_t[1]:.2f} aerial={target_t[3]:.2f}",
-                flush=True
-            )
-        return None
-
-    jump_index = min(jump_options, key=lambda index: target_t[index])
+    jump_index = (
+        min(jump_options, key=lambda index: target_t[index])
+        if jump_options else None
+    )
     aerial_available = (
         target_f[3] is not None
         and target_t[3] < max_t
-        and wait_for_fall[jump_index] >= 0
-        and car.boost / 100.0 * 3.0 >= (
-            target_t[3] + 0.1 * (not car.airborne)
+        and (
+            agent.boost_amount == "unlimited"
+            or car.boost / 100.0 * 3.0 >= (
+                target_t[3] + 0.1 * (not car.airborne)
+            )
         )
     )
     if aerial_available:
@@ -653,11 +645,21 @@ def find_wall_drive(agent, cap_=5.0):
         selected_time = target_t[3]
         selected_ball = target_f[3]
         selected_mode = "aerial"
-    else:
+    elif jump_index is not None:
         selected_index = jump_index
         selected_time = target_t[selected_index]
         selected_ball = target_f[selected_index]
         selected_mode = "double" if selected_index == 1 else "single"
+    else:
+        if debug_due:
+            print(
+                f"[KING WALL FIND] no reachable wall contact "
+                f"mode={transform_name} single={target_t[0]:.2f} "
+                f"double={target_t[1]:.2f} aerial={target_t[3]:.2f} "
+                f"boost={car.boost:.0f}",
+                flush=True
+            )
+        return None
 
     raw = selected_ball.physics.location
     selected_pos = Vector(raw.x, raw.y, raw.z)
