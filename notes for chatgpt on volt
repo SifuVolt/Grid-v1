@@ -1670,3 +1670,12 @@ Important validation limits:
 - The existing jump hold, release counter, dodge timing window, wall-shot orientation path, shot selection, approach target, intercept, and contact-point calculations are intentionally unchanged.
 - This targets the centre of the front face; the front-left and front-right corners act as the face bounds around that centre, rather than being treated as two separate simultaneous collision points.
 - Static source verification was performed after the edit. No Python compile, simulation, or in-game test has been run; actual collision quality and shot power still require in-game validation.
+
+
+## Wall approach handoff and wall aerial eligibility (2026-12-10)
+
+- The wall approach now transfers its already-computed King wall plan and current predicted ball state into the selected jump_shot, including the plan timestamp. The jump-shot routine owns the remaining surface-relative alignment, launch timing, orientation and dodge rather than immediately recomputing a separate wall plan after handoff.
+- A wall-selected Aerial is marked as a wall handoff. It skips Aerial's independent side-wall climb/setup routine because wall_approach has already driven the car onto the matching wall; Aerial's own boost/contact feasibility and normal launch/flight controller take over from that position.
+- Wall aerial candidate scanning no longer rejects a candidate based on straight-line predicted car-to-contact distance. A close ball on the wall is valid for an aerial/air-dribble touch. The scan requires a minimum launch ETA (0.35 s from ground, 0.15 s when already airborne), and final mode selection independently checks available boost (or unlimited boost). Aerial is no longer conditional on a separate single/double-jump candidate existing.
+- The existing wall-ball surface qualification, wall route, jump-shot King wall geometry, Aerial's own contact target and flight controller remain in place. The change does not make an aerial unconditional: it still needs the wall candidate ETA and Aerial's live launch feasibility/boost checks to pass.
+- Static source verification only; no Python compile, simulation, or in-game test has been run.
