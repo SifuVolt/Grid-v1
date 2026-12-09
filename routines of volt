@@ -5084,184 +5084,15 @@ class jump_shot:
         dot = round(first.dot(second), 4)
         return math.acos(cap(dot, -1.0, 1.0))
 
-    @staticmethod
-    def _redutils_floor_surface(pos):
-        """
-        RedUtils Field.NearestSurface for the two coplanar drivable floor
-        surfaces used by a ground jump-shot approach: Ground and Goal Ground.
-        Sidewalls/backwalls remain owned by Volt's existing wall routines.
-        """
-        candidates = [
-            ("Ground", -4096.0, 4096.0, -5120.0, 5120.0)
-        ]
-        for goal_side in (-1, 1):
-            if goal_side < 0:
-                candidates.append((
-                    "Goal Ground", -890.0, 890.0, -5970.0, -5120.0
-                ))
-            else:
-                candidates.append((
-                    "Goal Ground", -890.0, 890.0, 5120.0, 5970.0
-                ))
-
-        best_surface = None
-        best_point = None
-        best_distance = float("inf")
-        for key, min_x, max_x, min_y, max_y in candidates:
-            point = Vector(
-                cap(pos.x, min_x, max_x),
-                cap(pos.y, min_y, max_y),
-                0
-            )
-            distance = pos.dist(point)
-            if distance < best_distance:
-                best_distance = distance
-                best_surface = (key, min_x, max_x, min_y, max_y)
-                best_point = point
-        return best_surface, best_point
-
-    @staticmethod
-    def _redutils_surface_limit(pos, surface):
-        _, min_x, max_x, min_y, max_y = surface
-        return Vector(
-            cap(pos.x, min_x, max_x),
-            cap(pos.y, min_y, max_y),
-            0
-        )
-
-    @classmethod
-    def _redutils_limit_floor_surface(cls, pos):
-        surface, point = cls._redutils_floor_surface(pos)
-        return point
-
-    @classmethod
-    def _redutils_surface_distance(cls, pos_a, pos_b):
-        """
-        RedUtils Field.DistanceBetweenPoints across Ground / Goal Ground.
-        This preserves the floor-to-goal transition rather than measuring
-        through the goal back wall as if the entire arena were one rectangle.
-        """
-        surface_a, point_a = cls._redutils_floor_surface(pos_a)
-        surface_b, point_b = cls._redutils_floor_surface(pos_b)
-        middle_surface, middle_point = cls._redutils_floor_surface(
-            (point_a + point_b) * 0.5
-        )
-        a_to_middle = cls._redutils_surface_limit(
-            middle_point, surface_a
-        )
-        middle_to_b = cls._redutils_surface_limit(
-            point_b, middle_surface
-        )
-        return (
-            point_a.dist(a_to_middle)
-            + a_to_middle.dist(middle_to_b)
-            + middle_to_b.dist(point_b)
-        )
-
-    @staticmethod
-    def _redutils_floor_point_supported(pos):
-        """
-        Accept the playable floor polygon and both goal floors. The corner
-        cut-outs and side/back walls are intentionally not treated as floor.
-        """
-        x = abs(pos.x)
-        y = abs(pos.y)
-        if x <= 890.0 and 5120.0 <= y <= 5970.0:
-            return True
-        return (
-            x <= 4096.0
-            and y <= 5120.0
-            and x + y <= 8064.0
-        )
-
-    def _redutils_corner_target(self, agent, target):
-        """
-        RedUtils Drive.FindTargetAroundCorner's ground/goal-post cases.
-        The adjusted point guides floor driving safely through or out of a
-        goal mouth; wall and backboard routing is left to Volt's wall logic.
-        """
-        car = agent.me
-        my_surface, _ = self._redutils_floor_surface(car.location)
-        target_surface, _ = self._redutils_floor_surface(target)
-        my_key = my_surface[0]
-        target_key = target_surface[0]
-
-        if my_key == target_key:
-            return target
-
-        goal_sign = (
-            (1 if target.y >= 0 else -1)
-            if target_key == "Goal Ground"
-            else (1 if car.location.y >= 0 else -1)
-        )
-        left_post = Vector(890.0 * goal_sign, 5120.0 * goal_sign, 320.0)
-        right_post = Vector(-890.0 * goal_sign, 5120.0 * goal_sign, 320.0)
-
-        def post_offset(post, x_amount, y_amount):
-            return Vector(
-                (1 if post.x > 0 else -1) * x_amount,
-                (1 if post.y > 0 else -1) * y_amount,
-                0
-            )
-
-        if my_key == "Ground":
-            enter_left = (
-                left_post - post_offset(left_post, 100.0, 50.0)
-                - car.location
-            ).normalize()
-            enter_right = (
-                right_post - post_offset(right_post, 100.0, 50.0)
-                - car.location
-            ).normalize()
-            exit_left = (
-                left_post + Vector(
-                    (1 if left_post.x > 0 else -1) * 60.0,
-                    -(1 if left_post.y > 0 else -1) * 50.0,
-                    0
-                ) - car.location
-            ).normalize()
-            exit_right = (
-                right_post + Vector(
-                    (1 if right_post.x > 0 else -1) * 60.0,
-                    -(1 if right_post.y > 0 else -1) * 50.0,
-                    0
-                ) - car.location
-            ).normalize()
-
-            direction = (target - car.location).normalize()
-            if target_key == "Goal Ground":
-                target_direction = direction.clamp(
-                    enter_left, enter_right
-                )
-            else:
-                target_direction = direction.clamp(
-                    exit_right, exit_left
-                )
-        else:
-            left_direction = (
-                left_post - post_offset(left_post, 100.0, 50.0)
-                - car.location
-            ).normalize()
-            right_direction = (
-                right_post - post_offset(right_post, 100.0, 50.0)
-                - car.location
-            ).normalize()
-            direction = (target - car.location).normalize()
-            target_direction = direction.clamp(
-                right_direction, left_direction
-            )
-
-        return car.location + target_direction * car.location.dist(target)
-
     def _redutils_drive_distance(self, agent, target, backwards):
         """
-        RedUtilsV5 Drive.GetDistance(Car, target, backwards) for floor and
-        goal-floor approaches. Wall plans remain on Volt's separate controller.
+        Ground-surface port of RedUtilsV5 Drive.GetDistance(Car, target, backwards).
+        Jump-shot ground approaches use the floor surface; wall plans stay on
+        Volt's existing wall-specific path.
         """
         car = agent.me
-        target = self._redutils_limit_floor_surface(target)
-        car_surface, car_pos = self._redutils_floor_surface(car.location)
-        surface_normal = Vector(z=1)
+        target = target.flatten()
+        car_pos = car.location.flatten()
         car_forward = car.forward
         car_right = car_forward.cross(-car.up).normalize()
         current_speed = car.velocity.dot(car_forward)
@@ -5269,21 +5100,18 @@ class jump_shot:
         angle = self._redutils_flat_angle(
             -car_forward if backwards else car_forward,
             target - car_pos,
-            surface_normal
+            Vector(z=1)
         )
         turn_speed = self._redutils_speed_after_turn(
             -current_speed if backwards else current_speed,
             angle,
-            0.4 if backwards else 0.5
+            0.8 if backwards else 0.5
         )
         radius = self._redutils_turn_radius(turn_speed)
 
         turn_side = sign(car_right.dot(target - car_pos))
         turn_center = car_pos + car_right * turn_side * radius
-        turn_center = self._redutils_surface_limit(
-            turn_center, car_surface
-        )
-        distance = self._redutils_surface_distance(turn_center, target)
+        distance = turn_center.flat_dist(target)
 
         if distance < radius:
             target_delta = target - car.location
@@ -5293,15 +5121,10 @@ class jump_shot:
             ).dot(target_flat.normalize())
             if abs(turn_denominator) > 1.0e-6:
                 radius = (
-                    self._redutils_surface_distance(car.location, target) / 2.0
+                    car.location.flat_dist(target) / 2.0
                 ) / turn_denominator
                 turn_center = car_pos + car_right * turn_side * radius
-                turn_center = self._redutils_surface_limit(
-                    turn_center, car_surface
-                )
-                distance = self._redutils_surface_distance(
-                    turn_center, target
-                )
+                distance = turn_center.flat_dist(target)
 
         if distance <= 1.0e-6:
             turn_angle = 0.0
@@ -5310,7 +5133,7 @@ class jump_shot:
                 self._redutils_flat_angle(
                     car_pos - turn_center,
                     target - turn_center,
-                    surface_normal
+                    Vector(z=1)
                 )
                 - (
                     2 * math.pi
@@ -5331,7 +5154,7 @@ class jump_shot:
         return path_distance, turn_angle, radius
 
     def _redutils_drive_eta(self, agent, target, backwards):
-        """RedUtilsV5 Drive.GetEta(..., backwards, allowDodges=False) on floor."""
+        """RedUtilsV5 Drive.GetEta(..., backwards, allowDodges=False) on the floor."""
         car = agent.me
         path_distance, turn_angle, radius = self._redutils_drive_distance(
             agent, target, backwards
@@ -5387,22 +5210,27 @@ class jump_shot:
         self, agent, target, direction, arrival_time, recovery_time
     ):
         """
-        Port RedUtilsV5 Arrive.Run for grounded floor and goal-floor arrivals.
-        Volt keeps its defaultDrive/defaultThrottle executor and jump-shot
-        controller; RedUtils' surface routing protects the goal mouth.
+        Port RedUtilsV5 Arrive.Run's ground-arrival calculations.
+        RedUtils Drive's steering/action executor is intentionally replaced by
+        Volt defaultDrive/defaultThrottle; Volt retains ownership of shot dodge.
         """
         car = agent.me
-        raw_target = target.flatten()
+        target = target.flatten()
 
+        # This is the floor-surface port of RedUtils Drive.GetDistance. Its
+        # original Field implementation also routes across walls, goal
+        # surfaces and corners; leave those cases to Volt's existing approach
+        # until those Field surface calculations are ported as well.
         if (
             car.up.z < 0.85
             or car.location.z > 200
-            or not self._redutils_floor_point_supported(car.location)
-            or not self._redutils_floor_point_supported(raw_target)
+            or abs(car.location.x) > 3500
+            or abs(car.location.y) > 3800
+            or abs(target.x) > 2800
+            or abs(target.y) > 3800
         ):
             return None
 
-        target = self._redutils_limit_floor_surface(raw_target)
         car_speed = car.velocity.magnitude()
         forwards_eta = self._redutils_drive_eta(agent, target, False)
         backwards_eta = self._redutils_drive_eta(agent, target, True)
@@ -5420,15 +5248,18 @@ class jump_shot:
         time_remaining = max(arrival_time - agent.time, 0.001)
         target_speed = distance / time_remaining
 
+        # Arrive shifts its target backwards along the requested final heading
+        # to create room for the car to turn and arrive facing that direction.
         shifted_target = target.copy()
         shot_direction = direction.flatten().normalize()
         if shot_direction.magnitude() > 0:
+            surface_normal = Vector(z=1)
             direction_to_target = (
                 target - car.location
             ).flatten().normalize()
             additional_shift = recovery_time * car_speed
             shift = min(
-                self._redutils_surface_distance(target, car.location) * 0.6,
+                car.location.flat_dist(target) * 0.6,
                 cap(car_speed, 1410.0, 2300.0) * 1.5
             )
             turn_radius = self._redutils_turn_radius(
@@ -5444,25 +5275,25 @@ class jump_shot:
                 shift = 0.0
 
             left_direction = direction_to_target.cross(
-                Vector(z=1)
+                surface_normal
             ).normalize()
             right_direction = direction_to_target.cross(
-                Vector(z=-1)
+                -surface_normal
             ).normalize()
             shift_direction = shot_direction.clamp(
                 left_direction, right_direction
             ).normalize()
-            shifted_target = self._redutils_limit_floor_surface(
+            shifted_target = (
                 target - shift_direction * shift
-            )
+            ).flatten()
+            if (
+                abs(shifted_target.x) > 2800
+                or abs(shifted_target.y) > 3800
+            ):
+                return None
 
-        # RedUtils Drive.Run applies its goal-post/corner steering after
-        # Arrive shifts the target. Keep the actual contact point untouched.
-        drive_target = self._redutils_corner_target(
-            agent, shifted_target
-        )
         return {
-            "target": drive_target,
+            "target": shifted_target,
             "distance": distance,
             "target_speed": target_speed,
             "eta": backwards_eta if backwards else forwards_eta,
@@ -5811,15 +5642,12 @@ class jump_shot:
                 and current_forward_speed > 700
             )
 
-            # RedUtils Arrive handles grounded floor approaches through
-            # the field and both goal floors. The explicit wall-plan path is
-            # kept separate, so sidewall shots retain Volt's surface controller.
+            # RedUtils Arrive uses the same contact destination and intercept
+            # deadline, but shifts the driving target backwards so the car can
+            # arrive with the requested shot direction. The wall plan remains
+            # on Volt's existing surface-relative controller.
             redutils_arrive = None
-            if (
-                not self.wall_shot_active
-                and not self.wall_plan_enabled
-                and not agent.me.airborne
-            ):
+            if not self.wall_shot_active and not agent.me.airborne:
                 redutils_arrive = self._redutils_arrive_ground(
                     agent,
                     final_target,
