@@ -1666,7 +1666,7 @@ Important validation limits:
 
 - The jump-shot planner's existing intercept, shot vector, hitbox-aware standoff target, and ball contact point remain unchanged.
 - During flight, the non-wall jump-shot controller now aims at the selected front-face contact point using the full 3D vector from the predicted car centre. This lets the existing PD controller calculate pitch and yaw from the actual contact geometry instead of aiming at the car-centre standoff target and applying a fixed S-tilt override whenever the ball is above the car.
-- The directional dodge now uses the planned shot vector in car-local coordinates rather than the raw car-to-ball bearing. The existing forward-position and shot-alignment checks remain the eligibility gates.
+- The directional dodge now uses the planned shot vector in car-local coordinates rather than the raw car-to-ball bearing. The existing forward-position and horizontal shot-alignment checks remain, with an added 3D front-contact alignment gate before the dodge (also applied to the close-contact path).
 - The existing jump hold, release counter, dodge timing window, wall-shot orientation path, shot selection, approach target, intercept, and contact-point calculations are intentionally unchanged.
 - This targets the centre of the front face; the front-left and front-right corners act as the face bounds around that centre, rather than being treated as two separate simultaneous collision points.
 - Static source verification was performed after the edit. No Python compile, simulation, or in-game test has been run; actual collision quality and shot power still require in-game validation.
