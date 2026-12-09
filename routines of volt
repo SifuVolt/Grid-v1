@@ -5216,8 +5216,22 @@ class jump_shot:
         """
         car = agent.me
         target = target.flatten()
-        car_speed = car.velocity.magnitude()
 
+        # This is the floor-surface port of RedUtils Drive.GetDistance. Its
+        # original Field implementation also routes across walls, goal
+        # surfaces and corners; leave those cases to Volt's existing approach
+        # until those Field surface calculations are ported as well.
+        if (
+            car.up.z < 0.85
+            or car.location.z > 200
+            or abs(car.location.x) > 3500
+            or abs(car.location.y) > 4500
+            or abs(target.x) > 3500
+            or abs(target.y) > 4500
+        ):
+            return None
+
+        car_speed = car.velocity.magnitude()
         forwards_eta = self._redutils_drive_eta(agent, target, False)
         backwards_eta = self._redutils_drive_eta(agent, target, True)
         backwards = (
@@ -5272,6 +5286,11 @@ class jump_shot:
             shifted_target = (
                 target - shift_direction * shift
             ).flatten()
+            if (
+                abs(shifted_target.x) > 3500
+                or abs(shifted_target.y) > 4500
+            ):
+                return None
 
         return {
             "target": shifted_target,
@@ -5636,7 +5655,8 @@ class jump_shot:
                     self.intercept_time,
                     self.needed_jump_time + 0.1
                 )
-                drive_target = redutils_arrive["target"]
+                if redutils_arrive is not None:
+                    drive_target = redutils_arrive["target"]
 
             local_final_target = agent.me.local_location(drive_target)
             drive_local_target = local_final_target
