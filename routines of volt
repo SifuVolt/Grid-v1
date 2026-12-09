@@ -5861,6 +5861,9 @@ class jump_shot:
             jump_acc * tau * (T - 0.5 * tau)
         )
 
+        # Keep the original car-centre travel vector for boost/throttle planning.
+        delta_x = self.offset_target - xf
+
         # Aim the centre of the front face at the selected ball contact
         # point. offset_target is the required car-centre position; aiming
         # directly at it can leave the nose pointed beside/under the contact.
