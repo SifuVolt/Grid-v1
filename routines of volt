@@ -5639,21 +5639,16 @@ class jump_shot:
                 drive_target = redutils_arrive["target"]
 
             local_final_target = agent.me.local_location(drive_target)
+            drive_local_target = local_final_target
 
             if redutils_arrive is not None:
-                # RedUtils Drive can deliberately reverse only when its ETA
-                # comparison says that is substantially faster. Mirror both
-                # its backwards-facing target and signed throttle request.
-                drive_local_target = (
-                    -local_final_target
-                    if redutils_arrive["backwards"]
-                    else local_final_target
-                )
+                # RedUtils Drive keeps the destination vector but asks AimAt
+                # to face opposite it when reversing; Throttle receives a
+                # negative target speed in that case.
                 drive_speed = redutils_arrive["target_speed"] * (
                     -1 if redutils_arrive["backwards"] else 1
                 )
             else:
-                drive_local_target = local_final_target
                 drive_speed = speed_required
                 if power_dodge_window:
                     drive_speed = max(
@@ -5675,6 +5670,23 @@ class jump_shot:
                     agent, drive_speed, wall_angles, local_final_target
                 )
                 velocity = agent.me.local(agent.me.velocity).x
+            elif redutils_arrive is not None and redutils_arrive["backwards"]:
+                reverse_angles = defaultPD(agent, -drive_local_target)
+                reverse_yaw = math.atan2(
+                    math.sin(reverse_angles[1] + math.pi),
+                    math.cos(reverse_angles[1] + math.pi)
+                )
+                throttle_angles = (
+                    reverse_angles[0],
+                    reverse_yaw,
+                    reverse_angles[2]
+                )
+                velocity = defaultThrottle(
+                    agent,
+                    drive_speed,
+                    throttle_angles,
+                    -drive_local_target
+                )
             else:
                 _, velocity = defaultDrive(
                     agent, drive_speed, drive_local_target
