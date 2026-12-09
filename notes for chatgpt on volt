@@ -1679,3 +1679,12 @@ Important validation limits:
 - Wall aerial candidate scanning no longer rejects a candidate based on straight-line predicted car-to-contact distance. A close ball on the wall is valid for an aerial/air-dribble touch. It validates the same King wall plan and unfolded wall-drive ETA used by the approach, then reserves a minimum launch window (0.35 s from ground, 0.15 s when already airborne). Final mode selection independently checks available boost (or unlimited boost). Aerial is no longer conditional on a separate single/double-jump candidate existing.
 - The existing wall-ball surface qualification, wall route, jump-shot King wall geometry, Aerial's own contact target and flight controller remain in place. The change does not make an aerial unconditional: it still needs the wall candidate ETA and Aerial's live launch feasibility/boost checks to pass.
 - Static source verification only; no Python compile, simulation, or in-game test has been run.
+
+
+## 15. Wall aerial candidate selection (2026-12-10)
+
+- The wall finder evaluates aerial candidates independently from single- and double-jump wall-shot candidates. A missing jump candidate must not veto a feasible aerial.
+- Wall aerial reachability uses the predicted ball position and velocity with `WallShot.king_wall_plan`, unfolds the plan's wall-relative approach target into the active floor/wall route, and checks that route with `king_wall_reachability_eta`.
+- The candidate must leave a launch window (0.35 s when grounded, 0.15 s when already airborne) after the turn-aware route ETA, and must pass the available boost budget check (or unlimited boost).
+- Close car-to-ball distance is not itself a rejection condition. Aerial is preferred whenever a feasible wall-aerial candidate exists; otherwise the earliest reachable single/double wall jump remains the fallback.
+- This changes wall-aerial selection only. It does not alter the Aerial flight controller, wall_approach movement, jump-shot plan handoff, or ordinary non-wall aerial finder. Static verification only; no compile or in-game test has been run.
