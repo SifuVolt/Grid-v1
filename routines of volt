@@ -5942,16 +5942,27 @@ class jump_shot:
                     * agent.me.forward.dot(self.wall_shot_normal)
                 ).normalize()
                 shot_alignment = forward_tangent.dot(shot_tangent)
+                front_alignment = shot_alignment
             else:
                 shot_alignment = (
                     agent.me.forward.flatten().normalize().dot(
                         self.shot_vector.flatten().normalize()
                     )
                 )
-            close_contact = contact_distance < contact_limit
+                front_contact_direction = (
+                    self.contact_point - agent.me.location
+                ).normalize()
+                front_alignment = agent.me.forward.normalize().dot(
+                    front_contact_direction
+                )
+            close_contact = (
+                contact_distance < contact_limit
+                and front_alignment > 0.985
+            )
             aligned_contact = (
                 contact_distance < contact_limit + 65
                 and shot_alignment > 0.985
+                and front_alignment > 0.985
             )
             dodge_window_open = jump_elapsed <= 1.25
 
