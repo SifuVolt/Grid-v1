@@ -565,7 +565,7 @@ class wall_dash:
 
         return (
             not car.airborne
-            and abs(car.location.x) > 3500
+            and abs(car.location.x) > 2800
             and abs(car.up.z) < 0.45
         )
 
@@ -5225,9 +5225,9 @@ class jump_shot:
             car.up.z < 0.85
             or car.location.z > 200
             or abs(car.location.x) > 3500
-            or abs(car.location.y) > 4500
-            or abs(target.x) > 3500
-            or abs(target.y) > 4500
+            or abs(car.location.y) > 3800
+            or abs(target.x) > 2800
+            or abs(target.y) > 3800
         ):
             return None
 
@@ -5287,8 +5287,8 @@ class jump_shot:
                 target - shift_direction * shift
             ).flatten()
             if (
-                abs(shifted_target.x) > 3500
-                or abs(shifted_target.y) > 4500
+                abs(shifted_target.x) > 2800
+                or abs(shifted_target.y) > 3800
             ):
                 return None
 
