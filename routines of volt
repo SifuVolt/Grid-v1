@@ -5708,6 +5708,7 @@ class jump_shot:
                     throttle_angles,
                     -drive_local_target
                 )
+                agent.controller.boost = False
             else:
                 _, velocity = defaultDrive(
                     agent, drive_speed, drive_local_target
