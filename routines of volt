@@ -493,6 +493,11 @@ class wall_approach:
                 next_routine = Aerial(
                     self.intercept_time, self.targets, fast_aerial=True
                 )
+                # wall_approach has already completed the wall drive. Do not
+                # send Aerial back through its own side-wall climb routine;
+                # let its normal launch feasibility and flight controller
+                # take over from this attached-wall position.
+                next_routine.wall_handoff = True
             elif self.selected_mode == "double":
                 next_routine = double_jump(
                     self.intercept_time, self.targets
@@ -501,9 +506,17 @@ class wall_approach:
                 next_routine = jump_shot(
                     self.intercept_time, self.targets
                 )
+                # Transfer the exact King wall plan produced by this
+                # approach. jump_shot now owns the remaining wall-relative
+                # alignment, launch timing, orientation and dodge; it does
+                # not start a second independent wall-plan calculation.
                 next_routine.wall_plan_enabled = True
                 next_routine.wall_plan_mode = self.selected_mode
                 next_routine.wall_plan_target = shot_target
+                next_routine.wall_plan = self.wall_plan
+                next_routine.wall_plan_last_update = agent.time
+                next_routine.ball_location = ball.copy()
+                next_routine.ball_velocity = ball_velocity.copy()
                 next_routine.approach_stage = 1
                 next_routine.approach_initialized = True
             agent.push(next_routine)
@@ -1299,6 +1312,7 @@ class Aerial:
         self.fast_pitchback_logged = False
         self.side_wall_route = False
         self.side_wall_launched = False
+        self.wall_handoff = False
         self.wall_shot_active = False
         self.wall_shot_normal = None
         self.aerial_committed = False
@@ -2309,7 +2323,11 @@ class Aerial:
 
         # Side-wall setup is part of Aerial itself. It can drive up from the
         # floor or continue climbing when already attached to that side wall.
-        if not self.jumping and not self.aerial_committed:
+        if (
+            not self.jumping
+            and not self.aerial_committed
+            and not self.wall_handoff
+        ):
             if self._run_side_wall_takeoff(agent, T):
                 return
 
