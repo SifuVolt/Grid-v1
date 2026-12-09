@@ -535,7 +535,7 @@ def find_wall_drive(agent, cap_=5.0):
         # car is not offered a wall aerial it cannot reach before the intercept.
         shot_target = target_point(ball_pos)
         plan = WallShot.king_wall_plan(
-            agent, ball_pos, Vector(), time_value, shot_target,
+            agent, ball_pos, ball_velocity, time_value, shot_target,
             double_jump=False
         )
         if plan is None:
