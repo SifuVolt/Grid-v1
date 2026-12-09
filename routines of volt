@@ -5639,21 +5639,31 @@ class jump_shot:
                 drive_target = redutils_arrive["target"]
 
             local_final_target = agent.me.local_location(drive_target)
-            angle_to_target = abs(
-                math.atan2(local_final_target.y, local_final_target.x)
-            )
 
             if redutils_arrive is not None:
-                # RedUtils Arrive.Run: targetSpeed = Drive.GetDistance / timeRemaining.
-                # defaultDrive executes that speed toward the shifted target.
-                drive_speed = redutils_arrive["target_speed"]
+                # RedUtils Drive can deliberately reverse only when its ETA
+                # comparison says that is substantially faster. Mirror both
+                # its backwards-facing target and signed throttle request.
+                drive_local_target = (
+                    -local_final_target
+                    if redutils_arrive["backwards"]
+                    else local_final_target
+                )
+                drive_speed = redutils_arrive["target_speed"] * (
+                    -1 if redutils_arrive["backwards"] else 1
+                )
             else:
+                drive_local_target = local_final_target
                 drive_speed = speed_required
                 if power_dodge_window:
                     drive_speed = max(
                         drive_speed,
                         min(current_forward_speed, 1200)
                     )
+
+            angle_to_target = abs(
+                math.atan2(drive_local_target.y, drive_local_target.x)
+            )
 
             if self.wall_shot_active and self.wall_shot_normal is not None:
                 wall_angles = defaultPD(
@@ -5667,7 +5677,7 @@ class jump_shot:
                 velocity = agent.me.local(agent.me.velocity).x
             else:
                 _, velocity = defaultDrive(
-                    agent, drive_speed, local_final_target
+                    agent, drive_speed, drive_local_target
                 )
             if abs(velocity) < 0.001:
                 velocity = 1.0
