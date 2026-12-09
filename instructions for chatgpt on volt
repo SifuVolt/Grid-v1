@@ -1267,7 +1267,7 @@ class Bot(VirxERLU):
                         continue
                     if (
                         message["status"] in {
-                            "SHOT_FOUND", "ANY_SHOT_FOUND", "WALL_PASS"
+                            "SHOT_FOUND", "ANY_SHOT_FOUND"
                         }
                         and message["score"] >= my_score - 8.0
                     ):
@@ -1284,9 +1284,6 @@ class Bot(VirxERLU):
             status = message["status"]
             teammate_score = message["score"]
             teammate_time = message["contact_time"]
-
-            if status == "WALL_PASS":
-                return False
 
             if (
                 status == "DEFEND"
@@ -1400,7 +1397,7 @@ class Bot(VirxERLU):
             None
         )
         if active_wall_shot is not None:
-            status = "WALL_PASS"
+            status = "SHOT_FOUND"
             score = max(score, 78.0)
             contact_time = max(
                 0.0,
@@ -1604,11 +1601,11 @@ class Bot(VirxERLU):
                 attacker_message is not None
                 and attacker_message.get("cover_released", False)
                 and attacker_message.get("status") in {
-                    "SHOT_FOUND", "ANY_SHOT_FOUND", "WALL_PASS"
+                    "SHOT_FOUND", "ANY_SHOT_FOUND"
                 }
                 and (
                     ball_depth < 1280
-                    or attacker_message.get("status") == "WALL_PASS"
+                    or attacker_message.get("wall_approach", False)
                 )
                 and not self.defensive_emergency()
             )
@@ -2438,7 +2435,6 @@ class Bot(VirxERLU):
             if status not in {
                 "SHOT_FOUND",
                 "ANY_SHOT_FOUND",
-                "WALL_PASS",
                 "SHOT_ABANDONED",
                 "LOW_BOOST",
                 "NO_SHOT",
@@ -2504,17 +2500,20 @@ class Bot(VirxERLU):
         # shot announcement. The transition player can use this before the
         # ball is struck instead of guessing from the attacker's current nose.
         receive_plan = {}
-        planned_shot = getattr(self, "teamplay_shot", None)
-        if status == "WALL_PASS":
-            planned_shot = next(
-                (
-                    routine for routine in self.stack
-                    if routine.__class__.__name__ == "wall_approach"
-                ),
-                planned_shot
-            )
+        active_wall_shot = next(
+            (
+                routine for routine in self.stack
+                if routine.__class__.__name__ == "wall_approach"
+            ),
+            None
+        )
+        planned_shot = (
+            active_wall_shot
+            if active_wall_shot is not None
+            else getattr(self, "teamplay_shot", None)
+        )
         if (
-            status in {"SHOT_FOUND", "ANY_SHOT_FOUND", "WALL_PASS"}
+            status in {"SHOT_FOUND", "ANY_SHOT_FOUND"}
             and planned_shot is not None
             and getattr(planned_shot, "intercept_time", None) is not None
         ):
@@ -2563,7 +2562,8 @@ class Bot(VirxERLU):
         message = {
             "protocol": "volt_teamplay_v1",
             "status": status,
-            "shot_type": status if status in {"SHOT_FOUND", "ANY_SHOT_FOUND", "WALL_PASS"} else "NO_SHOT",
+            "shot_type": status if status in {"SHOT_FOUND", "ANY_SHOT_FOUND"} else "NO_SHOT",
+            "wall_approach": active_wall_shot is not None,
             "score": round(max(0, min(100, score)), 1),
             "contact_time": round(max(0, min(10, contact_time)), 2),
             "cover_owner": self.get_cover_role_owner(),
@@ -2584,7 +2584,8 @@ class Bot(VirxERLU):
             message.get("receive_dir_x"),
             message.get("receive_dir_y"),
             message.get("contact_x"),
-            message.get("contact_y")
+            message.get("contact_y"),
+            message["wall_approach"]
         )
 
         # Refresh unchanged messages periodically so teammates don't
