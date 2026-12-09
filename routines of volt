@@ -5034,6 +5034,253 @@ class jump_shot:
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
 
+    @staticmethod
+    def _redutils_turn_radius(speed):
+        """RedUtilsV5 Drive.TurnRadius(float), unchanged piecewise interpolation."""
+        speed = cap(speed, 0.01, 2300.0)
+        if speed <= 500:
+            return lerp(145.0, 251.0, speed / 500.0)
+        if speed <= 1000:
+            return lerp(251.0, 425.0, (speed - 500.0) / 500.0)
+        if speed <= 1500:
+            return lerp(425.0, 727.0, (speed - 1000.0) / 500.0)
+        if speed <= 1750:
+            return lerp(727.0, 909.0, (speed - 1500.0) / 250.0)
+        return lerp(909.0, 1136.0, (speed - 1750.0) / 550.0)
+
+    @staticmethod
+    def _redutils_speed_from_turn_radius(radius):
+        """RedUtilsV5 Drive.SpeedFromTurnRadius, unchanged piecewise interpolation."""
+        radius = cap(radius, 145.0, 1136.0)
+        if radius <= 251:
+            return lerp(0.0, 500.0, (radius - 145.0) / 106.0)
+        if radius <= 425:
+            return lerp(500.0, 1000.0, (radius - 251.0) / 174.0)
+        if radius <= 727:
+            return lerp(1000.0, 1500.0, (radius - 425.0) / 302.0)
+        if radius <= 909:
+            return lerp(1500.0, 1750.0, (radius - 727.0) / 182.0)
+        return lerp(1750.0, 2300.0, (radius - 909.0) / 227.0)
+
+    @staticmethod
+    def _redutils_speed_after_turn(current_speed, angle, modifier=1.0):
+        """RedUtilsV5 Drive.SpeedAfterTurn, preserving its original equation."""
+        turn = math.exp(angle * 0.49 * modifier) * angle * 0.49 * modifier
+        if current_speed > 1234:
+            turn *= 0.2
+        return cap((1234.0 * turn + current_speed) / (turn + 1.0), 0.0, 2300.0)
+
+    @staticmethod
+    def _redutils_flat_angle(first, second, up=None):
+        if up is None:
+            first = first.flatten()
+            second = second.flatten()
+        else:
+            up = up.normalize()
+            first = first - up * first.dot(up)
+            second = second - up * second.dot(up)
+        first = first.normalize()
+        second = second.normalize()
+        dot = round(first.dot(second), 4)
+        return math.acos(cap(dot, -1.0, 1.0))
+
+    def _redutils_drive_distance(self, agent, target, backwards):
+        """
+        Ground-surface port of RedUtilsV5 Drive.GetDistance(Car, target, backwards).
+        Jump-shot ground approaches use the floor surface; wall plans stay on
+        Volt's existing wall-specific path.
+        """
+        car = agent.me
+        target = target.flatten()
+        car_pos = car.location.flatten()
+        car_forward = car.forward
+        car_right = car_forward.cross(-car.up).normalize()
+        current_speed = car.velocity.dot(car_forward)
+
+        angle = self._redutils_flat_angle(
+            -car_forward if backwards else car_forward,
+            target - car_pos,
+            Vector(z=1)
+        )
+        turn_speed = self._redutils_speed_after_turn(
+            -current_speed if backwards else current_speed,
+            angle,
+            0.8 if backwards else 0.5
+        )
+        radius = self._redutils_turn_radius(turn_speed)
+
+        turn_side = sign(car_right.dot(target - car_pos))
+        turn_center = car_pos + car_right * turn_side * radius
+        distance = turn_center.flat_dist(target)
+
+        if distance < radius:
+            target_delta = target - car.location
+            target_flat = target_delta - car.up * target_delta.dot(car.up)
+            turn_denominator = (
+                car.right * sign(car.right.dot(target_delta))
+            ).dot(target_flat.normalize())
+            if abs(turn_denominator) > 1.0e-6:
+                radius = (
+                    car.location.flat_dist(target) / 2.0
+                ) / turn_denominator
+                turn_center = car_pos + car_right * turn_side * radius
+                distance = turn_center.flat_dist(target)
+
+        if distance <= 1.0e-6:
+            turn_angle = 0.0
+        else:
+            turn_angle = abs(
+                self._redutils_flat_angle(
+                    car_pos - turn_center,
+                    target - turn_center,
+                    Vector(z=1)
+                )
+                - (
+                    2 * math.pi
+                    if (target - car_pos).dot(
+                        -car_forward if backwards else car_forward
+                    ) < 0
+                    else 0
+                )
+            )
+            turn_angle = cap(
+                turn_angle - math.acos(cap(radius / distance, 0.0, 1.0)),
+                0.0,
+                2 * math.pi
+            )
+
+        path_distance = math.sqrt(max(distance * distance - radius * radius, 0.0))
+        path_distance += radius * turn_angle
+        return path_distance, turn_angle, radius
+
+    def _redutils_drive_eta(self, agent, target, backwards):
+        """RedUtilsV5 Drive.GetEta(..., backwards, allowDodges=False) on the floor."""
+        car = agent.me
+        path_distance, turn_angle, radius = self._redutils_drive_distance(
+            agent, target, backwards
+        )
+        turn_distance = turn_angle * radius
+        straight_distance = max(path_distance - turn_distance, 0.0)
+        turn_time = turn_distance / max(
+            self._redutils_speed_from_turn_radius(radius), 400.0
+        )
+        current_speed = car.forward.dot(car.velocity)
+
+        if backwards:
+            speed = max(
+                self._redutils_speed_after_turn(-current_speed, turn_angle, 0.8),
+                1400.0
+            )
+            return turn_time + straight_distance / speed
+
+        min_speed = max(
+            self._redutils_speed_after_turn(current_speed, turn_angle),
+            1400.0
+        )
+        final_speed = cap(
+            min_speed + 991.667 * car.boost / 33.3,
+            1400.0,
+            2300.0
+        )
+        distance_while_boosting = (
+            final_speed * final_speed - min_speed * min_speed
+        ) / (2 * 991.667)
+
+        if straight_distance < distance_while_boosting:
+            final_speed = cap(
+                math.sqrt(max(
+                    min_speed * min_speed
+                    + 2 * 991.667 * straight_distance,
+                    0.0
+                )),
+                1400.0,
+                2300.0
+            )
+            return turn_time + straight_distance / (
+                (min_speed + final_speed) / 2.0
+            )
+
+        return (
+            turn_time
+            + distance_while_boosting / ((min_speed + final_speed) / 2.0)
+            + (straight_distance - distance_while_boosting) / final_speed
+        )
+
+    def _redutils_arrive_ground(
+        self, agent, target, direction, arrival_time, recovery_time
+    ):
+        """
+        Port RedUtilsV5 Arrive.Run's ground-arrival calculations.
+        RedUtils Drive's steering/action executor is intentionally replaced by
+        Volt defaultDrive/defaultThrottle; Volt retains ownership of shot dodge.
+        """
+        car = agent.me
+        target = target.flatten()
+        car_speed = car.velocity.magnitude()
+
+        forwards_eta = self._redutils_drive_eta(agent, target, False)
+        backwards_eta = self._redutils_drive_eta(agent, target, True)
+        backwards = (
+            backwards_eta + 0.5 < forwards_eta
+            and car.forward.dot(car.velocity) < 500
+            and self._redutils_flat_angle(
+                car.forward, target - car.location, car.up
+            ) > math.pi * 0.6
+        )
+
+        distance, _, _ = self._redutils_drive_distance(
+            agent, target, backwards
+        )
+        time_remaining = max(arrival_time - agent.time, 0.001)
+        target_speed = distance / time_remaining
+
+        # Arrive shifts its target backwards along the requested final heading
+        # to create room for the car to turn and arrive facing that direction.
+        shifted_target = target.copy()
+        shot_direction = direction.flatten().normalize()
+        if shot_direction.magnitude() > 0:
+            surface_normal = Vector(z=1)
+            direction_to_target = (
+                target - car.location
+            ).flatten().normalize()
+            additional_shift = recovery_time * car_speed
+            shift = min(
+                car.location.flat_dist(target) * 0.6,
+                cap(car_speed, 1410.0, 2300.0) * 1.5
+            )
+            turn_radius = self._redutils_turn_radius(
+                cap(car_speed, 500.0, 2300.0)
+            ) * 1.2
+            if target_speed < 2200.0 or arrival_time < 0:
+                shift *= cap(
+                    (shift - additional_shift) / turn_radius,
+                    0.0,
+                    1.0
+                )
+            else:
+                shift = 0.0
+
+            left_direction = direction_to_target.cross(
+                surface_normal
+            ).normalize()
+            right_direction = direction_to_target.cross(
+                -surface_normal
+            ).normalize()
+            shift_direction = shot_direction.clamp(
+                left_direction, right_direction
+            ).normalize()
+            shifted_target = (
+                target - shift_direction * shift
+            ).flatten()
+
+        return {
+            "target": shifted_target,
+            "distance": distance,
+            "target_speed": target_speed,
+            "backwards": backwards,
+            "time_remaining": time_remaining
+        }
+
     def _predict_air_orientation(self, agent, horizon, controls):
         """Integrate Rocket League's measured aerial-control model at 120 Hz."""
         forward = agent.me.forward.normalize()
@@ -5339,11 +5586,6 @@ class jump_shot:
 
             if not self.wall_shot_active:
                 drive_target = cap_in_field(agent, drive_target)
-            local_final_target = agent.me.local_location(drive_target)
-            angle_to_target = abs(
-                math.atan2(local_final_target.y, local_final_target.x)
-            )
-
             vf = agent.me.velocity + agent.gravity * T
             if self.wall_shot_active:
                 distance_remaining = agent.me.location.dist(final_target)
@@ -5379,12 +5621,38 @@ class jump_shot:
                 and agent.me.local_location(agent.ball.location).x > 0
                 and current_forward_speed > 700
             )
-            drive_speed = speed_required
-            if power_dodge_window:
-                drive_speed = max(
-                    drive_speed,
-                    min(current_forward_speed, 1200)
+
+            # RedUtils Arrive uses the same contact destination and intercept
+            # deadline, but shifts the driving target backwards so the car can
+            # arrive with the requested shot direction. The wall plan remains
+            # on Volt's existing surface-relative controller.
+            redutils_arrive = None
+            if not self.wall_shot_active and not agent.me.airborne:
+                redutils_arrive = self._redutils_arrive_ground(
+                    agent,
+                    final_target,
+                    self.shot_vector,
+                    self.intercept_time,
+                    self.needed_jump_time + 0.1
                 )
+                drive_target = redutils_arrive["target"]
+
+            local_final_target = agent.me.local_location(drive_target)
+            angle_to_target = abs(
+                math.atan2(local_final_target.y, local_final_target.x)
+            )
+
+            if redutils_arrive is not None:
+                # RedUtils Arrive.Run: targetSpeed = Drive.GetDistance / timeRemaining.
+                # defaultDrive executes that speed toward the shifted target.
+                drive_speed = redutils_arrive["target_speed"]
+            else:
+                drive_speed = speed_required
+                if power_dodge_window:
+                    drive_speed = max(
+                        drive_speed,
+                        min(current_forward_speed, 1200)
+                    )
 
             if self.wall_shot_active and self.wall_shot_normal is not None:
                 wall_angles = defaultPD(
