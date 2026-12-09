@@ -1652,3 +1652,11 @@ Important validation limits:
 - This is a grounded floor + goal-floor surface port, not a full port of every RedUtils drivable wall/backboard surface or its airborne landing-surface prediction. Those cases remain with Volt's existing surface-specific/airborne path. The sidewall exception is intentional.
 - Commits in routines of volt: cbf7ed3ac5a44fde7f5d18ff7c7992f9fdb80614 (surface/goal routing extension), 8e983def1eade3830bedaeb3831c44adeab3c915 (preserve Volt sidewall approach for unsupported wall targets).
 - Static GitHub re-fetch checks confirmed the floor/goal surface helpers, goal-post routing, raw-target floor validation, explicit wall-plan bypass, and unchanged contact geometry. No local Python compile, unit test, RocketSim simulation, RLBot launch, or in-game test has been run.
+
+
+## 15. Wall-approach teamplay and opponent-backwall restriction (2026-12-09)
+
+- Active wall approaches now announce as ordinary `SHOT_FOUND` commitments. Teammates use the existing score/contact-time ownership and yield rules; the special `WALL_PASS` status and unconditional yield path are retired.
+- The communication payload retains a boolean `wall_approach` marker so the 3v3 transition player can still recognize an active wall play and support it when the ball is deep in the attacking half. The wall routine's actual intercept time and predicted contact/pass lane are used in the message.
+- The King wall-reposition candidate scan skips the opponent backwall. This disables that specialized reposition route there, while leaving ordinary shot finding and normal touches off the opponent backwall available (including centering touches for teammates). Side-wall wall approaches and the own-backwall exclusion are unchanged.
+- No compile, automated tests, or in-game validation have been run for this change. Pull/copy the commits locally before testing.
