@@ -5692,6 +5692,7 @@ class jump_shot:
                 velocity = agent.me.local(agent.me.velocity).x
             elif redutils_arrive is not None and redutils_arrive["backwards"]:
                 reverse_angles = defaultPD(agent, -drive_local_target)
+                agent.controller.steer *= -1
                 angle_to_target = abs(reverse_angles[1])
                 reverse_yaw = math.atan2(
                     math.sin(reverse_angles[1] + math.pi),
