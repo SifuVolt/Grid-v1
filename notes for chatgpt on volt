@@ -1697,3 +1697,12 @@ Important validation limits:
 - The intended outgoing direction is the planned `shot_vector`. The routine projects that direction onto the expected forward/right axes and converts the result into a local directional dodge. If the intended outgoing direction is opposite the expected contact heading, the local forward component is negative and the dodge becomes a backflip; lateral intent produces side/diagonal dodges.
 - Wall-shot dodge direction and wall orientation remain unchanged. Existing contact gates, jump timing, and dodge execution sequence are unchanged. A debug line reports the selected dodge class and predicted car position.
 - Static source verification only; no compile, simulation, or in-game test has been run.
+
+## 17. Reject distant wall-drive candidates (2026-12-11)
+
+- The wall-drive finder previously passed a 1800-unit maximum ball-to-wall gap to `wall_surface_for_ball`, even though the helper's normal default is 650. The live `wall_approach` routine independently accepted the same 1800-unit gap.
+- This allowed a ball that was still well inside the field to be treated as a wall-shot candidate, causing Volt to commit to a wall route when a central floor interception was more appropriate.
+- Both the finder and the active routine now require the predicted ball centre to be within 650 units of the selected wall plane (after accounting for ball radius). This keeps candidate selection and runtime validation consistent.
+- Existing stable-wall and rolling-up-wall velocity conditions remain unchanged. Genuine close wall contacts and balls actually rolling up the wall remain eligible.
+- Normal ground/jump/fast-intercept shot selection is unchanged and can proceed when the ball is outside the 650-unit wall-contact band.
+- Static source verification only; no compile, simulation, or in-game test has been run.
