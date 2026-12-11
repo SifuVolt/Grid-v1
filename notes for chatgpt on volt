@@ -1706,3 +1706,12 @@ Important validation limits:
 - Existing stable-wall and rolling-up-wall velocity conditions remain unchanged. Genuine close wall contacts and balls actually rolling up the wall remain eligible.
 - Normal ground/jump/fast-intercept shot selection is unchanged and can proceed when the ball is outside the 650-unit wall-contact band.
 - Static source verification only; no compile, simulation, or in-game test has been run.
+
+
+## 18. Prefer sideflips for lower-power lateral jump shots (2026-12-11)
+
+- Normal (non-wall) jump-shot dodge selection still starts from the ball's local bearing. When that bearing is meaningfully lateral (absolute local Y > 0.15 and > 35% of absolute local X), the routine checks predicted post-contact ball speed before allowing the original diagonal dodge.
+- The speed estimate uses Party Cannon's existing post-hit velocity blend: `(predicted_car_velocity_at_contact + 2 * predicted_ball_velocity_at_contact) / 3`. This is the same blend used by `_party_cannon_shot_direction` to predict the ball's post-hit trajectory.
+- If estimated post-hit speed is below 1500 uu/s, the lateral dodge is converted to a pure sideflip (`pitch=0`, `yaw=sign(local_ball.y)`). At or above 1500 uu/s, the original directional/diagonal dodge is retained.
+- This only changes normal jump-shot lateral dodge choice. Straight front/back contacts and the separate wall-shot dodge path are unchanged. Contact gates, jump timing, and dodge execution are unchanged.
+- A diagnostic reports the predicted post-hit speed and whether the lateral contact selected a sideflip. Static source verification only; no compile, simulation, or in-game test has been run.
