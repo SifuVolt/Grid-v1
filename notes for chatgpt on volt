@@ -1688,3 +1688,12 @@ Important validation limits:
 - The candidate must leave a launch window (0.35 s when grounded, 0.15 s when already airborne) after the turn-aware route ETA, and must pass the available boost budget check (or unlimited boost).
 - Close car-to-ball distance is not itself a rejection condition. Aerial is preferred whenever a feasible wall-aerial candidate exists; otherwise the earliest reachable single/double wall jump remains the fallback.
 - This changes wall-aerial selection only. It does not alter the Aerial flight controller, wall_approach movement, jump-shot plan handoff, or ordinary non-wall aerial finder. Static verification only; no compile or in-game test has been run.
+
+
+## 16. Jump-shot directional dodge from predicted contact (2026-12-11)
+
+- The normal (non-wall) jump-shot dodge no longer uses the live car-to-ball local bearing as its dodge vector.
+- At the dodge decision, the routine already predicts the car centre at intercept (`xf`) including current velocity, gravity, and remaining first-jump impulse. It uses `delta_x = offset_target - xf` as the expected forward/contact axis at intercept.
+- The intended outgoing direction is the planned `shot_vector`. The routine projects that direction onto the expected forward/right axes and converts the result into a local directional dodge. If the intended outgoing direction is opposite the expected contact heading, the local forward component is negative and the dodge becomes a backflip; lateral intent produces side/diagonal dodges.
+- Wall-shot dodge direction and wall orientation remain unchanged. Existing contact gates, jump timing, and dodge execution sequence are unchanged. A debug line reports the selected dodge class and predicted car position.
+- Static source verification only; no compile, simulation, or in-game test has been run.
