@@ -5981,15 +5981,43 @@ class jump_shot:
                         if local_ball.magnitude() > 1
                         else Vector(x=1)
                     )
+
+                    # Lateral contacts should favour a pure sideflip unless
+                    # Party Cannon's contact-velocity estimate predicts a
+                    # genuinely fast outgoing ball. This estimate is the same
+                    # post-hit velocity blend used by _party_cannon_shot_direction.
+                    lateral_contact = (
+                        abs(local_ball.y) > 0.15
+                        and abs(local_ball.y) > abs(local_ball.x) * 0.35
+                    )
+                    predicted_post_hit_velocity = (
+                        vf + self.ball_velocity * 2
+                    ) / 3
+                    predicted_post_hit_speed = (
+                        predicted_post_hit_velocity.magnitude()
+                    )
+                    diagonal_speed_threshold = 1500.0
+
+                    if (
+                        lateral_contact
+                        and predicted_post_hit_speed < diagonal_speed_threshold
+                    ):
+                        dodge_direction = Vector(
+                            x=0,
+                            y=sign(local_ball.y)
+                        )
+
+                    print(
+                        f"[RUST JUMP SHOT] "
+                        f"{'SIDEFLIP' if lateral_contact and predicted_post_hit_speed < diagonal_speed_threshold else 'DIRECTIONAL'} "
+                        f"post_hit_speed={predicted_post_hit_speed:.0f} "
+                        f"elapsed={jump_elapsed:.3f} "
+                        f"distance={contact_distance:.1f} T={T:.3f}",
+                        flush=True
+                    )
                 self.dodge_direction = dodge_direction
                 self.counter = 4
                 agent.last_flip_time = agent.time
-                print(
-                    f"[RUST JUMP SHOT] forward dodge "
-                    f"elapsed={jump_elapsed:.3f} "
-                    f"distance={contact_distance:.1f} T={T:.3f}",
-                    flush=True
-                )
                 agent.controller.jump = True
                 agent.controller.pitch = -dodge_direction.x
                 agent.controller.yaw = dodge_direction.y
