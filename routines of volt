@@ -5976,18 +5976,56 @@ class jump_shot:
                     ).normalize()
                     dodge_direction = agent.me.local(wall_tangent)
                 else:
-                    dodge_direction = (
-                        local_ball.normalize()
-                        if local_ball.magnitude() > 1
-                        else Vector(x=1)
+                    # Choose the dodge from the predicted contact geometry,
+                    # not the ball's current bearing from the car. xf is the
+                    # predicted car centre at intercept; delta_x points from
+                    # that position to the hitbox-aware contact standoff.
+                    expected_forward = delta_x.flatten().normalize()
+                    if expected_forward.magnitude() < 0.001:
+                        expected_forward = (
+                            agent.me.forward.flatten().normalize()
+                        )
+
+                    world_up = Vector(z=1)
+                    expected_right = (
+                        world_up.cross(expected_forward)
+                    ).normalize()
+                    if expected_right.magnitude() < 0.001:
+                        expected_right = (
+                            agent.me.up.cross(expected_forward)
+                        ).normalize()
+
+                    intended_ball_direction = (
+                        self.shot_vector.flatten().normalize()
                     )
+                    if intended_ball_direction.magnitude() > 0.001:
+                        dodge_direction = Vector(
+                            x=intended_ball_direction.dot(
+                                expected_forward
+                            ),
+                            y=intended_ball_direction.dot(
+                                expected_right
+                            )
+                        ).normalize()
+                    else:
+                        dodge_direction = Vector(x=1)
+
                 self.dodge_direction = dodge_direction
                 self.counter = 4
                 agent.last_flip_time = agent.time
+                dodge_kind = (
+                    "BACKFLIP" if dodge_direction.x < -0.35 else
+                    "FRONTFLIP" if dodge_direction.x > 0.65
+                    and abs(dodge_direction.y) < 0.45 else
+                    "SIDE/DIAGONAL"
+                )
                 print(
-                    f"[RUST JUMP SHOT] forward dodge "
+                    f"[RUST JUMP SHOT] {dodge_kind} "
                     f"elapsed={jump_elapsed:.3f} "
-                    f"distance={contact_distance:.1f} T={T:.3f}",
+                    f"distance={contact_distance:.1f} T={T:.3f} "
+                    f"predicted_car=({xf.x:.0f},{xf.y:.0f},{xf.z:.0f}) "
+                    f"dodge=({dodge_direction.x:.2f},"
+                    f"{dodge_direction.y:.2f})",
                     flush=True
                 )
                 agent.controller.jump = True
