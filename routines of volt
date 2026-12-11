@@ -264,7 +264,7 @@ class wall_approach:
         ]
         candidates.sort(key=lambda item: item[2])
         for axis, wall_side, gap in candidates:
-            if gap < -8.0 or gap > 1800.0:
+            if gap < -8.0 or gap > 650.0:
                 continue
             if axis == "y":
                 if abs(ball.x) < 900 and ball.z < 700:
