@@ -577,7 +577,7 @@ def find_wall_drive(agent, cap_=5.0):
 
         # Only wall families accepted by Volt's existing policy: side walls
         # and the opponent back wall, never the own back wall or goal mouth.
-        surface = wall_surface_for_ball(raw, 1800.0, agent.team)
+        surface = wall_surface_for_ball(raw, 650.0, agent.team)
         if surface is None or not 0.0 <= ball_pos.z <= 2200.0:
             continue
 
