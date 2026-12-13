@@ -4541,6 +4541,199 @@ class WallShot:
         return adjusted, normal, target_height
 
 
+class wall_shot:
+    """
+    Dedicated Noob Black wall-shot controller.
+
+    Owns the wall intercept from approach through wall contact. It deliberately
+    does not delegate to jump_shot, so a selected wall intercept cannot silently
+    become a later floor shot.
+    """
+    def __init__(self, intercept_time, targets=None):
+        self.intercept_time = intercept_time
+        self.targets = targets
+        self.wall_mode = "single"
+        self.wall_surface = None
+        self.wall_wait_for_fall = -1.0
+        self.wall_intercept_time = intercept_time
+        self.started = False
+        self.jump_started = False
+        self.jump_start_time = -1.0
+        self.last_touch_time = -1.0
+        self.airborne_frames = 0
+
+    def update(self, shot):
+        self.intercept_time = shot.intercept_time
+        self.targets = shot.targets
+        self.wall_mode = shot.wall_mode
+        self.wall_surface = shot.wall_surface
+        self.wall_wait_for_fall = shot.wall_wait_for_fall
+        self.wall_intercept_time = shot.wall_intercept_time
+
+    def _target(self, agent, ball):
+        goal = agent.foe_goal.location
+        height = 470.0 if ball.y * side(agent.team) <= 0 else 300.0
+        return Vector(goal.x, goal.y, height)
+
+    def _unfold(self, agent, point):
+        car = agent.me.location
+        if car.z <= 50:
+            return WallShot.noob_wall_ball_from_ground(car, point), car.flatten()
+        if 4096.0 - abs(car.x) < 5120.0 - abs(car.y):
+            return WallShot.noob_wall_ball_x_to_y(car, point), WallShot.noob_wall_car_xwall(car)
+        return WallShot.noob_wall_ball_y_to_x(car, point), WallShot.noob_wall_car_ywall(car)
+
+    def run(self, agent: VirxERLU):
+        prediction = getattr(agent, "ball_prediction_struct", None)
+        slices = getattr(prediction, "slices", None) if prediction is not None else None
+        if not slices:
+            agent.pop()
+            agent.shooting = False
+            if agent.me.airborne:
+                agent.push(recovery())
+            return
+
+        T = self.intercept_time - agent.time
+        if T <= 0:
+            agent.pop()
+            agent.shooting = False
+            if agent.me.airborne:
+                agent.push(recovery())
+            return
+
+        index = max(0, min(len(slices) - 1, round(T * 120) - 1))
+        sample = slices[index]
+        p = sample.physics.location
+        v = sample.physics.velocity
+        ball = Vector(p.x, p.y, p.z)
+        ball_velocity = Vector(v.x, v.y, v.z)
+        shot_direction = (self._target(agent, ball) - ball).normalize()
+        if shot_direction.magnitude() < 0.001:
+            agent.pop()
+            agent.shooting = False
+            return
+
+        # Noob's wall contact standoff and wall-specific jump-time equation.
+        contact = ball - shot_direction * (92.75 if self.wall_mode == "aerial" else 134.85)
+        wall_height = min(4096.0 - abs(contact.x), 5120.0 - abs(contact.y))
+        jump_time, _ = WallShot.noob_wall_jump_time(wall_height)
+        compensated = contact + Vector(z=325.0 * jump_time * jump_time)
+        drive_target, drive_car = self._unfold(agent, compensated)
+        drive_distance = drive_target.dist(drive_car)
+
+        car = agent.me
+        wall_normal = (
+            Vector(-self.wall_surface[1], 0, 0)
+            if self.wall_surface and self.wall_surface[0] == "x"
+            else Vector(0, -self.wall_surface[1], 0)
+        )
+        axis, wall_side = self.wall_surface
+        attached = (
+            axis == "x" and abs(car.location.x) > 3720
+            and abs(car.up.x) > 0.34 and car.up.x * car.location.x < 0
+            and (1 if car.location.x >= 0 else -1) == wall_side
+        ) or (
+            axis == "y" and abs(car.location.y) > 4740
+            and abs(car.up.y) > 0.34 and car.up.y * car.location.y < 0
+            and (1 if car.location.y >= 0 else -1) == wall_side
+        )
+
+        if not self.started:
+            self.started = True
+            agent.shooting = True
+            print(
+                f"[WALL SHOT START] mode={self.wall_mode} "
+                f"surface={axis}{wall_side:+d} T={T:.2f}",
+                flush=True
+            )
+
+        if self.wall_mode == "aerial":
+            # Original wall_shot aerial fallback: jump off the surface when
+            # aligned, then orient/boost directly at the selected wall ball.
+            predicted_car = car.location + car.velocity * T + Vector(z=-325.0 * T * T)
+            aerial_offset = ball - predicted_car + car.up * (292.0 if not car.airborne else 0.0)
+            local_offset = car.local(aerial_offset)
+            angles = defaultPD(agent, local_offset, up=car.local(ball - car.location))
+            if not car.airborne:
+                drive_angles = defaultPD(agent, car.local(ball - car.location), up=car.local(Vector(z=1)))
+                defaultThrottle(agent, 1.0, drive_angles, car.local(ball - car.location))
+                agent.controller.jump = abs(drive_angles[1]) < 0.2
+            else:
+                agent.controller.throttle = 1
+                agent.controller.boost = (
+                    agent.boost_amount == "unlimited" or
+                    (car.boost > 0 and car.forward.dot(aerial_offset.normalize()) > math.cos(math.pi / 4))
+                )
+                agent.controller.pitch, agent.controller.yaw, agent.controller.roll = angles
+                self.airborne_frames += 1
+                agent.controller.jump = self.airborne_frames <= 24
+            return
+
+        # Direct drive to the unfolded wall-contact point. No goal-side
+        # staging waypoint or floor-shot fallback is involved.
+        speed = cap(drive_distance / max(T - jump_time, 0.12), 500.0, 2200.0)
+        local_target = car.local(drive_target - drive_car)
+        wait_for_fall = self.wall_wait_for_fall >= 0
+        moving_past_target = (
+            car.velocity.flatten().magnitude() * T > drive_distance
+            and (car.velocity.magnitude() == 0 or car.velocity.normalize().dot(car.forward) > 0)
+        )
+        if attached:
+            angles = defaultPD(agent, local_target, up=car.local(wall_normal))
+            velocity = defaultThrottle(agent, speed, angles, local_target)
+        else:
+            _, velocity = defaultDrive(agent, speed, local_target)
+
+        agent.controller.throttle = -1 if wait_for_fall and moving_past_target else 1
+        agent.controller.boost = (
+            not wait_for_fall and not car.airborne and
+            (agent.boost_amount == "unlimited" or car.boost > 0) and
+            car.velocity.magnitude() < 2299
+        )
+
+        # Launch on Noob's wall-specific jump clock, only when facing the
+        # selected contact. Once airborne, keep the dedicated wall controller.
+        local_ball = car.local(ball - car.location)
+        facing = math.atan2(local_ball.y, local_ball.x)
+        if not self.jump_started and not car.airborne and T <= jump_time and abs(facing) <= math.pi / 2:
+            agent.controller.jump = True
+            self.jump_started = True
+            self.jump_start_time = agent.time
+            self.airborne_frames = 0
+            print(
+                f"[WALL SHOT JUMP] T={T:.3f} jt={jump_time:.3f} "
+                f"dist={drive_distance:.0f}",
+                flush=True
+            )
+            return
+
+        if car.airborne:
+            self.airborne_frames += 1
+            local_contact = car.local(ball - car.location)
+            angles = defaultPD(agent, local_contact, up=car.local(wall_normal))
+            agent.controller.pitch, agent.controller.yaw, agent.controller.roll = angles
+            agent.controller.throttle = 1
+            agent.controller.boost = (
+                (agent.boost_amount == "unlimited" or car.boost > 0)
+                and car.forward.dot((ball - car.location).normalize()) > 0.70
+            )
+            # Trigger the second jump/dodge only at the predicted wall contact,
+            # not immediately after the first jump.
+            predicted_next = slices[min(index + 2, len(slices) - 1)].physics.location
+            next_ball = Vector(predicted_next.x, predicted_next.y, predicted_next.z)
+            predicted_car = car.location + car.velocity / 60.0 + agent.gravity / 3600.0
+            if predicted_car.dist(next_ball) <= 150 and self.airborne_frames > 2:
+                if self.last_touch_time != agent.time:
+                    agent.controller.jump = True
+                    self.last_touch_time = agent.time
+                    agent.controller.pitch = -1 if local_contact.x >= 0 else 1
+                    agent.controller.yaw = sign(local_contact.y)
+            elif self.airborne_frames <= 24:
+                agent.controller.jump = True
+            else:
+                agent.controller.jump = False
+
+
 class jump_shot:
     # Hits a target point at a target time towards a target direction
     def __init__(self, intercept_time, targets=None):
