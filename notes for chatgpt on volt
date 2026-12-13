@@ -1715,3 +1715,12 @@ Important validation limits:
 - If estimated post-hit speed is below 1500 uu/s, the lateral dodge is converted to a pure sideflip (`pitch=0`, `yaw=sign(local_ball.y)`). At or above 1500 uu/s, the original directional/diagonal dodge is retained.
 - This only changes normal jump-shot lateral dodge choice. Straight front/back contacts and the separate wall-shot dodge path are unchanged. Contact gates, jump timing, and dodge execution are unchanged.
 - A diagnostic reports the predicted post-hit speed and whether the lateral contact selected a sideflip. Static source verification only; no compile, simulation, or in-game test has been run.
+
+
+## 19. Restore Noob Black wall-shot route and reachability (2026-12-13)
+- Replaced the active King/RedUtils wall-plan execution in `wall_approach` with the Noob Black wall-shot implementation previously recorded at baseline commit `8a93d39bfba8ac640f7bc181267f4dfa44f5bf89`.
+- Restored Noob's dynamic target-height curve, 134.85/92.75 contact offsets (Volt's existing mode selection), wall-specific jump-time model, floor-to-wall and wall-to-corner unfolding, and transformed route-distance calculation. The routine no longer calls `WallShot.king_wall_plan()` or uses its goal-directed surface reposition target.
+- Restored the paired Noob Black `find_wall_drive` reachability scan: 60 Hz prediction candidates, Noob's 120 Hz ground travel profile, wall-specific jump-time compensation, and independent aerial reachability check. Finder and controller now share the same unfolded route model.
+- Kept Volt's routine-stack API, controller objects, `defaultDrive`/`defaultPD` movement interface, selected-mode handoff to existing jump/aerial routines, and current debug timing. These are Volt integration adaptations; this is not an unmodified copy of Noob Black's RLBot-specific `wall_shot` closure.
+- Source reference: `NicEastvillage/Noob-Black-425`, `src/bot.py`, master blob `3d092c438d383f89fef1370a68a6350b1ee3ba0b`; MIT license. The Noob Black license notice must be retained with substantial redistributed portions.
+- Static source replacement only. No Python compile, RLBot launch, simulation, or in-game test has been run.
