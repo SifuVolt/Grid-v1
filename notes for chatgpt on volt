@@ -67,11 +67,11 @@ This file is the project handoff and change checklist. Read it before every code
 ## 5. Wall behavior — live implementation
 
 - The active wall finder is `tools.find_wall_shot()`. It ports Noob Black's `shot_variables_wall()` single-jump reachability calculation and returns a normal Volt `jump_shot`.
-- There is no active `wall_approach` routine. Do not restore a separate wall route, transformed waypoint, King wall plan, ETA-based reposition, or wall climb performed merely to face the enemy net.
+- There is no active `wall_approach` routine or King wall plan. Do not add a goal-facing reposition or a separate wall waypoint. The only unfolded target is Noob's transformation of the same predicted ball-contact point, used to drive directly onto that wall contact.
 - Only consider a predicted ball slice when the ball centre is physically at a vertical wall (wall gap <=15 units, with the existing own-backwall and goal-mouth exclusions). A ball merely moving toward a wall is not a wall-shot candidate.
 - Preserve Noob Black's wall-ball eligibility: stable wall ball (wall jump-time <=1.45s, wall-normal speed <150, height 400–1900) or low rolling-up-wall ball (predicted height <=129 and wall-normal speed >=720).
 - Use Noob Black's dynamic goal target (300/470 height), 134.85-unit single-jump contact standoff, wall-specific jump-time equation, 120 Hz acceleration profile, gravity compensation, and unfolded floor/wall transforms for reachability distance only.
-- The unfolded transforms are never movement targets. The returned `jump_shot` aims directly at the real predicted wall ball using its actual wall normal and Noob wall jump timing. Wall intercept timing must not be shifted by shot patience.
+- The returned `jump_shot` aims at the real predicted wall ball using its actual wall normal and Noob wall jump timing. It reconstructs Noob's unfolded representation of that same contact point for direct floor-to-wall / wall-to-corner driving; it does not select a goal-facing reposition target. Wall intercept timing must not be shifted by shot patience.
 - The normal jump-shot controller owns the approach and contact. Preserve normal ground/jump/aerial shot selection when no physically reachable wall contact exists. The finder is challenger-gated by the existing agent logic.
 
 ## 6. Current Aerial implementation notes
@@ -1729,8 +1729,8 @@ Important validation limits:
 ## 21. Direct Noob Black wall intercept — no wall route (2026-12-13)
 - User rejected the prior `wall_approach`/King wall-plan replacement and reverted it. The desired behavior is only: when the predicted ball is actually travelling/settled at a wall, find a reachable contact at that wall and aim at the ball there. No separate route, reroute, reposition waypoint, or driving up/down the wall just to face goal.
 - Source: `NicEastvillage/Noob-Black-425` commit `9c8a02b5a81f1d4854cb2f6474b99dd83d3e0c6e`, `src/bot.py`, especially `shot_variables_wall()` and its `wall_shot()` contact execution. The Noob Black repository is MIT-licensed; retain its copyright/license attribution when redistributing substantial derived code.
-- `tools.find_wall_shot()` now scans 60 Hz prediction samples, requires actual wall contact (gap <=15), applies Noob's stable/rolling wall eligibility, dynamic goal target, 134.85 contact offset, wall jump-time, 120 Hz acceleration profile, gravity compensation, and unfolded geometry solely for reachability.
-- The finder returns Volt's regular `jump_shot`, not `wall_approach`. The routine aims at the real predicted ball with the inward wall normal and Noob wall jump-time. It bypasses shot patience so the selected wall-contact timestamp remains exact.
+- `tools.find_wall_shot()` now scans 60 Hz prediction samples, requires actual wall contact (gap <=15), applies Noob's stable/rolling wall eligibility, dynamic goal target, 134.85 contact offset, wall jump-time, 120 Hz acceleration profile, gravity compensation, and unfolded geometry for direct-contact reachability.
+- The finder returns Volt's regular `jump_shot`, not `wall_approach`. The routine aims at the real predicted ball with the inward wall normal and Noob wall jump-time, and uses Noob's unfolded contact point to drive straight onto the selected wall. It bypasses shot patience so the selected wall-contact timestamp remains exact.
 - Removed the `wall_approach` class from `routines of volt`; agent selection now calls `find_wall_shot()`. Existing legacy teamplay checks for a routine named `wall_approach` are inert because no active finder constructs one.
 - The direct wall intercept is currently the Noob single-jump mode. Existing ordinary aerial finding remains unchanged; Noob's separate aerial fallback from `wall_shot()` has not been ported into this direct-contact finder.
 - Static source checks only. No Python compile, RLBot run, or in-game test has been performed.
