@@ -848,10 +848,8 @@ def useful_non_aerial_shot(agent, ball_location, ball_velocity, shot, intercept_
         ) else 0.0
         enemy_time = max(0.0, turn_time + drive_time + jump_adjustment)
 
-    # Jump shots need a larger safety margin because they commit Volt
-    # to the jump-and-dodge sequence. Keep the existing margin for every
-    # other non-aerial shot type.
-    enemy_safety_margin = 0.5 if shot.get('shot_type') == 1 else 0.35
+    # Match Main's opponent-arrival safety margin for non-aerial shots.
+    enemy_safety_margin = 0.35
     if enemy_time + enemy_safety_margin < time_remaining:
         agent._opponent_rejected_shot = True
         return False
@@ -1200,14 +1198,11 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                 )
             ):
                 fast_aerial["targets"] = None
-                fast_priority = _shot_priority_rank(
-                    fast_aerial, urgent_save=save_mode
+                return Aerial(
+                    intercept_time,
+                    None,
+                    fast_aerial["fast"]
                 )
-                if best_shot is None or fast_priority < best_priority:
-                    best_shot = fast_aerial
-                    best_priority = fast_priority
-                    best_intercept_time = intercept_time
-                    best_ball_location = Vector(*ball_location)
 
         if shot.get("found") != 1:
             continue
@@ -1240,16 +1235,42 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         ):
             continue
 
-        shot_priority = _shot_priority_rank(
-            shot, urgent_save=save_mode
+        best_targets = (
+            (
+                tuple(shot["targets"][0]),
+                tuple(shot["targets"][1])
+            )
+            if shot.get("targets") is not None
+            else None
         )
-        # Slices are chronological. Keeping the first shot at a given
-        # priority makes the earliest intercept the tie-break automatically.
-        if best_shot is None or shot_priority < best_priority:
-            best_shot = shot
-            best_priority = shot_priority
-            best_intercept_time = intercept_time
-            best_ball_location = Vector(*ball_location)
+
+        if int(shot.get("shot_type", -1)) == 3:
+            return Aerial(
+                intercept_time,
+                best_targets,
+                shot["fast"]
+            )
+
+        shot_routines = [ground_shot, jump_shot, double_jump]
+        routine = shot_routines[int(shot["shot_type"])](
+            intercept_time,
+            best_targets
+        )
+
+        # Main passes parser contact targets directly to jump_shot.
+        # Skip Volt's additional five-angle contact-side selection for it.
+        if int(shot.get("shot_type", -1)) != 1:
+            contact = select_ball_contact(
+                agent,
+                Vector(*ball_location),
+                best_targets
+            )
+            routine.contact_label = contact["label"]
+            routine.contact_point = contact["contact_point"]
+            routine.contact_normal = contact["normal"]
+            routine.contact_approach_target = contact["approach_target"]
+
+        return routine
 
     if best_shot is None:
         return None
@@ -1455,12 +1476,11 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
                 )
             ):
                 fast_aerial["targets"] = None
-                fast_priority = _shot_priority_rank(fast_aerial)
-                if best_shot is None or fast_priority < best_priority:
-                    best_shot = fast_aerial
-                    best_priority = fast_priority
-                    best_intercept_time = intercept_time
-                    best_ball_location = Vector(*ball_location)
+                return Aerial(
+                    intercept_time,
+                    None,
+                    fast_aerial["fast"]
+                )
 
         if shot.get("found") != 1:
             continue
@@ -1474,12 +1494,27 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
         ):
             continue
 
-        shot_priority = _shot_priority_rank(shot)
-        if best_shot is None or shot_priority < best_priority:
-            best_shot = shot
-            best_priority = shot_priority
-            best_intercept_time = intercept_time
-            best_ball_location = Vector(*ball_location)
+        best_targets = (
+            (
+                tuple(shot["targets"][0]),
+                tuple(shot["targets"][1])
+            )
+            if shot.get("targets") is not None
+            else None
+        )
+
+        if int(shot.get("shot_type", -1)) == 3:
+            return Aerial(
+                intercept_time,
+                best_targets,
+                shot["fast"]
+            )
+
+        shot_routines = [ground_shot, jump_shot, double_jump]
+        return shot_routines[int(shot["shot_type"])](
+            intercept_time,
+            best_targets
+        )
 
     if best_shot is None:
         return None
@@ -1620,37 +1655,20 @@ def get_slices(agent, cap_):
     if max_time <= 0.10:
         return None
 
+    # Match Main's prediction sampling: start at 0.10 s and inspect
+    # every third 120 Hz slice (approximately 40 Hz) throughout the horizon.
+    start_slice = 12
+    end_slice = round(max_time * 120)
+    if end_slice <= start_slice:
+        return None
+
+    skip = cap(end_slice - start_slice / 120, 1, 3)
     selected = []
-    last_sample = -999.0
-    urgent_save = _urgent_save_state(agent)
 
-    for ball_slice in struct.slices:
-        relative_time = ball_slice.game_seconds - agent.time
-
-        if relative_time < 0.10:
-            continue
-
-        if relative_time > max_time:
-            break
-
-        # Defensive saves need the earliest reachable contact, not a
-        # cleaner later shot. Sample their prediction much more densely so
-        # the first viable slice is not skipped by the normal 10 Hz horizon.
-        if urgent_save:
-            sample_interval = 1 / 40
-        else:
-            sample_interval = (
-                0.05 if relative_time < 1.5 else 0.10
-            )
-
-        if relative_time - last_sample < sample_interval:
-            continue
-
+    for ball_slice in struct.slices[start_slice:end_slice:skip]:
         if abs(ball_slice.physics.location.y) > 5250:
             break
-
         selected.append(ball_slice)
-        last_sample = relative_time
 
     return selected if selected else None
 
