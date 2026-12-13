@@ -410,11 +410,11 @@ def _noob_wall_car_ywall(pos):
 
 def find_wall_drive(agent, cap_=5.0):
     """
-    Noob Black wall-shot reachability port.
+    King/RedUtils wall-shot reachability with the existing wall-surface scan.
 
-    It tests the predicted 60 Hz ball slices against Noob's wall-specific
-    floor/wall coordinate transforms and 120 Hz acceleration profile. The
-    existing Volt wall_approach routine remains the controller/stack adapter.
+    The ball-surface qualification and unfolded floor/wall route remain the
+    existing wall finder; candidate reachability is decided by the King plan
+    and RedUtils Drive.GetEta port. wall_approach remains the stack adapter.
     """
     car = agent.me
     prediction = getattr(agent, "ball_prediction_struct", None)
@@ -426,7 +426,7 @@ def find_wall_drive(agent, cap_=5.0):
         agent._last_noob_wall_debug = agent.time
         attached = car_wall_surface(car, agent.team)
         print(
-            f"[NOOB WALL SCAN] airborne={car.airborne} wall={attached} "
+            f"[KING WALL SCAN] airborne={car.airborne} wall={attached} "
             f"car=({car.location.x:.0f},{car.location.y:.0f},"
             f"{car.location.z:.0f}) speed={car.velocity.magnitude():.0f} "
             f"boost={car.boost:.0f}",
@@ -437,7 +437,7 @@ def find_wall_drive(agent, cap_=5.0):
         return None
     if not slices:
         if debug_due:
-            print("[NOOB WALL FIND] no prediction", flush=True)
+            print("[KING WALL FIND] no prediction", flush=True)
         return None
 
     max_t = min(5.0, max(0.5, float(cap_)))
@@ -445,7 +445,6 @@ def find_wall_drive(agent, cap_=5.0):
     if len(slices) < 2:
         return None
 
-    travel_d, travel_v = _noob_wall_travel_profile(car)
     car_location = car.location
     car_velocity = car.velocity
     if car.location.z <= 50:
@@ -466,60 +465,101 @@ def find_wall_drive(agent, cap_=5.0):
     goal_y = goal.y
     target_t = [max_t, max_t, max_t, max_t]
     target_f = [None, None, None, None]
-    wait_for_fall = [-1.0, -1.0, -1.0, 0.0]
-    air_t = 0.0
-    up_direction = car.up
-    jumped = bool(getattr(car, "jumped", False))
-    double_jumped = bool(getattr(car, "doublejumped", False))
-    jump_vec = (
-        292.0 * (not double_jumped)
-        + 146.0 * (not jumped)
-    )
 
     def target_point(ball_pos):
-        deviation = abs(ball_pos.y - goal_y)
-        height = deviation * math.tan(
-            min(deviation / 5120.0, 1.0) * math.pi / 4.0
+        height = (
+            470.0 if ball_pos.y * side(agent.team) <= 0 else 300.0
         )
         return Vector(goal.x, goal_y, height)
 
-    def reachable_ground(ball_pos, time_value, contact_offset, double):
-        shot_target = target_point(ball_pos)
-        offset = (shot_target - ball_pos).normalize()
-        if offset.magnitude() < 0.001:
+    def reachable_ground(ball_pos, ball_velocity, time_value, double):
+        plan = WallShot.king_wall_plan(
+            agent,
+            ball_pos,
+            ball_velocity,
+            time_value,
+            target_point(ball_pos),
+            double_jump=bool(double)
+        )
+        if plan is None:
             return False, 0.0
-        approach = ball_pos - offset * contact_offset
-        jump_time, _ = _noob_wall_jump_time(
-            _noob_wall_get_dist(approach), double
-        )
-        approach.z += 325.0 * jump_time * jump_time
-        transformed_target = used_ball_transform(car_location, approach)
-        required_distance = transformed_target.dist(car_surface)
-        ticks_charging = max(0, min(600, round(time_value * 120)))
-        ticks_driving = max(
-            0, min(600, round(min(max(time_value - jump_time, 0.0), 5.0) * 120))
-        )
-        available_distance = (
-            travel_d[ticks_driving]
-            + travel_v[ticks_driving]
-            * (ticks_charging - ticks_driving) / 120.0
-        )
-        return available_distance >= required_distance, jump_time
 
-    def reachable_aerial(ball_pos, time_value, elapsed_air):
-        shot_target = target_point(ball_pos)
-        offset = (shot_target - ball_pos).normalize()
-        if offset.magnitude() < 0.001:
-            return False
-        contact = ball_pos - offset * 92.75
-        predicted_car = (
-            car_location
-            + car_velocity * time_value
-            + Vector(z=-325.0) * elapsed_air
-            + up_direction * jump_vec
+        approach = plan["target_location"]
+        jump_time = plan["jump_time"]
+        jump_height = plan.get("jump_height", 0.0)
+        transformed_target = used_ball_transform(car_location, approach)
+
+        if car.location.z <= 50:
+            start_normal = Vector(z=1)
+        else:
+            current_wall = car_wall_surface(car, agent.team)
+            if current_wall is None:
+                return False, jump_time
+            if current_wall[0] == "x":
+                start_normal = Vector(-current_wall[1], 0, 0)
+            else:
+                start_normal = Vector(0, -current_wall[1], 0)
+
+        # RedUtils JumpShot.IsValid uses Drive.GetEta(car, TargetLocation)
+        # and checks jump time separately; arrival ETA is not reduced by the
+        # jump duration because the jump starts after reaching the standoff.
+        drive_eta = king_wall_reachability_eta(
+            agent,
+            car_surface,
+            transformed_target,
+            start_normal,
+            allow_dodges=True
         )
-        required_distance = contact.dist(predicted_car)
-        return required_distance <= (2975.0 / 6.0) * elapsed_air
+        height_limit = 510.0 if double else 270.0
+        return (
+            jump_height < height_limit
+            and time_value > jump_time
+            and drive_eta < time_value,
+            jump_time
+        )
+
+    def reachable_aerial(ball_pos, ball_velocity, time_value):
+        # Use King's wall-relative contact plan to find the same standoff
+        # point the wall shot controller will drive toward. A wall aerial is
+        # not rejected because the ball is already close to the car: the car
+        # still needs a feasible surface route and enough time to launch.
+        plan = WallShot.king_wall_plan(
+            agent,
+            ball_pos,
+            ball_velocity,
+            time_value,
+            target_point(ball_pos),
+            double_jump=False
+        )
+        if plan is None:
+            return False
+
+        approach = plan["target_location"]
+        transformed_target = used_ball_transform(car_location, approach)
+
+        if car.location.z <= 50:
+            start_normal = Vector(z=1)
+        else:
+            current_wall = car_wall_surface(car, agent.team)
+            if current_wall is None:
+                return False
+            if current_wall[0] == "x":
+                start_normal = Vector(-current_wall[1], 0, 0)
+            else:
+                start_normal = Vector(0, -current_wall[1], 0)
+
+        drive_eta = king_wall_reachability_eta(
+            agent,
+            car_surface,
+            transformed_target,
+            start_normal,
+            allow_dodges=True
+        )
+        launch_window = 0.35 if not car.airborne else 0.15
+        return (
+            time_value > launch_window
+            and drive_eta + launch_window < time_value
+        )
 
     for i in range(max_index + 1):
         time_value = i / 60.0
@@ -529,16 +569,32 @@ def find_wall_drive(agent, cap_=5.0):
             break
         raw = ball_slice.physics.location
         ball_pos = Vector(raw.x, raw.y, raw.z)
+        ball_velocity = Vector(
+            ball_slice.physics.velocity.x,
+            ball_slice.physics.velocity.y,
+            ball_slice.physics.velocity.z
+        )
 
         # Only wall families accepted by Volt's existing policy: side walls
         # and the opponent back wall, never the own back wall or goal mouth.
         surface = wall_surface_for_ball(raw, 1800.0, agent.team)
         if surface is None or not 0.0 <= ball_pos.z <= 2200.0:
-            if target_t[0] == max_t or target_t[1] == max_t:
-                air_t += (2 * i + 1) / 3600.0
             continue
 
         axis, wall_side, gap = surface
+
+        # The opponent backwall remains available to ordinary shot finding
+        # (including teammate-centering touches), but it must not activate
+        # this King wall-reposition route. Side-wall approaches are unchanged.
+        if axis == "y" and wall_side != side(agent.team):
+            if debug_due:
+                print(
+                    "[KING WALL FIND] opponent backwall: "
+                    "skip wall reposition; leave normal shot selection active",
+                    flush=True
+                )
+            continue
+
         wall_velocity = (
             ball_slice.physics.velocity.x
             if axis == "x" else ball_slice.physics.velocity.y
@@ -557,61 +613,59 @@ def find_wall_drive(agent, cap_=5.0):
             and wall_velocity >= 720.0
         )
         if not (stable_wall_ball or rolling_up_wall_ball):
-            air_t += (2 * i + 1) / 3600.0
             continue
 
         if target_t[0] == max_t:
             can_hit, jump_time = reachable_ground(
-                ball_pos, time_value, 134.85, 0
+                ball_pos, ball_velocity, time_value, 0
             )
             if can_hit:
-                if jump_time > 1.45:
-                    if wait_for_fall[0] < 0:
-                        wait_for_fall[0] = time_value
-                else:
-                    target_t[0] = time_value
-                    target_f[0] = ball_slice
+                target_t[0] = time_value
+                target_f[0] = ball_slice
 
         if target_t[1] == max_t:
             can_hit, jump_time = reachable_ground(
-                ball_pos, time_value, 92.75, 1
+                ball_pos, ball_velocity, time_value, 1
             )
             if can_hit:
-                if jump_time > 1.45:
-                    if wait_for_fall[1] < 0:
-                        wait_for_fall[1] = time_value
-                else:
-                    target_t[1] = time_value
-                    target_f[1] = ball_slice
+                target_t[1] = time_value
+                target_f[1] = ball_slice
 
         if target_t[3] == max_t:
-            if reachable_aerial(ball_pos, time_value, air_t):
+            if reachable_aerial(ball_pos, ball_velocity, time_value):
                 target_t[3] = time_value
                 target_f[3] = ball_slice
-            else:
-                air_t += (2 * i + 1) / 3600.0
 
-    # Match Noob Black's wall_shot convention: a valid single-jump wall
-    # route sets this flag so its aerial option can be budgeted as well.
-    wait_for_fall[0] = 1.0
-    jump_index = 0 if target_t[0] < max_t else 1
-    if target_t[jump_index] >= max_t or target_f[jump_index] is None:
+    # Evaluate the aerial independently of single/double wall jumps.
+    # It has its own surface-route ETA, launch window and boost budget; a
+    # missing jump candidate must not veto a feasible wall aerial.
+    aerial_available = (
+        target_f[3] is not None
+        and target_t[3] < max_t
+        and (
+            agent.boost_amount == "unlimited"
+            or car.boost / 100.0 * 3.0 >= (
+                target_t[3] + 0.1 * (not car.airborne)
+            )
+        )
+    )
+    jump_options = [
+        index for index in (0, 1)
+        if target_f[index] is not None and target_t[index] < max_t
+    ]
+    if not aerial_available and not jump_options:
         if debug_due:
             print(
-                f"[NOOB WALL FIND] no reachable wall contact "
+                f"[KING WALL FIND] no reachable wall contact "
                 f"mode={transform_name} single={target_t[0]:.2f} "
                 f"double={target_t[1]:.2f} aerial={target_t[3]:.2f}",
                 flush=True
             )
         return None
 
-    aerial_available = (
-        target_f[3] is not None
-        and target_t[3] < max_t
-        and wait_for_fall[jump_index] >= 0
-        and car.boost / 100.0 * 3.0 >= (
-            target_t[3] + 0.1 * (not car.airborne)
-        )
+    jump_index = (
+        min(jump_options, key=lambda index: target_t[index])
+        if jump_options else None
     )
     if aerial_available:
         selected_index = 3
@@ -627,7 +681,7 @@ def find_wall_drive(agent, cap_=5.0):
     raw = selected_ball.physics.location
     selected_pos = Vector(raw.x, raw.y, raw.z)
     print(
-        f"[NOOB WALL FIND] reachable mode={selected_mode} "
+        f"[KING WALL FIND] reachable mode={selected_mode} "
         f"surface={transform_name} T={selected_time:.2f} "
         f"ball=({selected_pos.x:.0f},{selected_pos.y:.0f},"
         f"{selected_pos.z:.0f}) boost={car.boost:.0f}",
