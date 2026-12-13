@@ -2014,10 +2014,24 @@ class Bot(VirxERLU):
             )
 
         if shot is not None:
-            should_commit = self.should_commit_to_shot(
+            is_wall_shot = shot.__class__.__name__ == "wall_shot"
+            should_commit = is_wall_shot or self.should_commit_to_shot(
                 self.teamplay_score,
                 self.teamplay_contact_time
             )
+
+            # A newly selected wall shot may replace an ordinary pre-launch
+            # floor shot. Never interrupt an airborne/launch-committed routine.
+            if is_wall_shot and not self.is_clear():
+                active = self.stack[0]
+                active_name = active.__class__.__name__
+                if (
+                    active_name in ordinary_ground_shots
+                    and not self.me.airborne
+                    and not getattr(active, "jumping", False)
+                    and not getattr(active, "aerialing", False)
+                ):
+                    committed_routine_lock = False
 
             if not should_commit:
                 # Only interrupt an ordinary shot routine.
@@ -2190,7 +2204,8 @@ class Bot(VirxERLU):
         if shot is not None:
 
             if (
-                not committed_routine_lock
+                shot.__class__.__name__ != "wall_shot"
+                and not committed_routine_lock
                 and routines.half_flip_manager.request_for_shot(self, shot)
             ):
                 return
