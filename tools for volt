@@ -1,3 +1,4 @@
+from util import routines
 from util.routines import Aerial, double_jump, ground_shot, jump_shot, virxrlcu
 from util.utils import Vector, math, side, cap
 
@@ -148,154 +149,126 @@ def _noob_wall_car_ywall(pos):
 
 def find_wall_shot(agent, target, cap_=5.0):
     """
-    Noob Black wall-shot intercept scan, adapted to Volt.
+    Dedicated Noob Black wall-shot selection.
 
-    This only finds a reachable contact on a ball that is actually at a
-    vertical wall. The finder uses Noob's unfolded coordinates for its
-    reachability check; the returned jump_shot independently reconstructs
-    that same direct contact path. No goal-facing reposition plan is created.
+    The wall shot is selected only while the live ball is in a wall-roll or
+    stable wall state. Intercepts are evaluated with Noob's unfolded wall
+    geometry and 120 Hz travel profile. This returns routines.wall_shot,
+    never jump_shot.
     """
     car = agent.me
     prediction = getattr(agent, "ball_prediction_struct", None)
     slices = getattr(prediction, "slices", None) if prediction is not None else None
-    if not slices or len(slices) < 2:
+    if not slices or len(slices) < 2 or (car.airborne and car_wall_surface(car, agent.team) is None):
         return None
 
-    # Noob's wall shot can start on the floor or from the matching wall.
-    attached_wall = car_wall_surface(car, agent.team)
-    if car.airborne and attached_wall is None:
+    live = agent.ball.location
+    live_velocity = agent.ball.velocity
+    live_surface = wall_surface_for_ball(live, 180.0, agent.team)
+    if live_surface is None:
         return None
 
-    max_t = min(5.0, max(0.5, float(cap_)))
-    max_index = min(300, int(max_t * 60), (len(slices) - 1) // 2)
-    if max_index < 1:
+    axis, wall_side, live_gap = live_surface
+    wall_velocity = (live_velocity.x if axis == "x" else live_velocity.y) * wall_side
+    projected_height = live.z + live_velocity.z * live_velocity.z / 1300.0
+    wall_distance = min(4096.0 - abs(live.x), 5120.0 - abs(live.y))
+    wall_jump_time, _ = _noob_wall_jump_time(wall_distance, 0)
+    rolling = projected_height <= (110.875 if axis == "y" else 129.0) and abs(wall_velocity) >= 720.0
+    stable = (
+        wall_jump_time <= 1.45 and abs(wall_velocity) < 150.0
+        and projected_height <= 1900.0
+        and ((live_velocity.z > 0 and projected_height >= 400.0) or live.z >= 400.0)
+    )
+    if axis == "y":
+        car_roll = getattr(getattr(car, "rotation", None), "roll", 0.0)
+        if abs(car_roll) <= math.pi / 4 or live.y * agent.foe_goal.location.y >= 0:
+            rolling = stable = False
+    if not (rolling or stable):
         return None
 
-    car_location = car.location
     if car.location.z <= 50:
-        used_ball_transform = _noob_wall_ball_from_ground
-        used_car_transform = lambda pos: pos.flatten()
-        transform_name = "ground"
+        used_ball = _noob_wall_ball_from_ground
+        used_car = lambda pos: pos.flatten()
     elif 4096.0 - abs(car.location.x) < 5120.0 - abs(car.location.y):
-        used_ball_transform = _noob_wall_ball_x_to_y
-        used_car_transform = _noob_wall_car_xwall
-        transform_name = "x-wall"
+        used_ball = _noob_wall_ball_x_to_y
+        used_car = _noob_wall_car_xwall
     else:
-        used_ball_transform = _noob_wall_ball_y_to_x
-        used_car_transform = _noob_wall_car_ywall
-        transform_name = "y-wall"
+        used_ball = _noob_wall_ball_y_to_x
+        used_car = _noob_wall_car_ywall
 
-    # This is Noob Black's 120 Hz acceleration/travel profile. It is used
-    # only to decide whether the direct wall contact is reachable.
     travel_d, travel_v = _noob_wall_travel_profile(car)
-    transformed_car = used_car_transform(car_location)
+    transformed_car = used_car(car.location)
+    target_points = tuple(target) if target is not None else None
     goal = agent.foe_goal.location
     goal_side = side(agent.team)
-    target_points = (
-        tuple(target[0]),
-        tuple(target[1])
-    ) if target is not None else None
+    max_t = min(5.0, max(0.5, float(cap_)))
+    max_index = min(300, int(max_t * 60), (len(slices) - 1) // 2)
+
+    single_time = single_slice = None
+    aerial_time = aerial_slice = None
+    wait_for_fall = -1.0
+    air_t = 0.0
+    jump_vec = 292.0 + (146.0 if not car.airborne else 0.0)
 
     for i in range(max_index + 1):
-        time_value = i / 60.0
-        ball_slice = slices[min(i * 2, len(slices) - 1)]
-        raw = ball_slice.physics.location
-        ball_pos = Vector(raw.x, raw.y, raw.z)
-        ball_velocity = Vector(
-            ball_slice.physics.velocity.x,
-            ball_slice.physics.velocity.y,
-            ball_slice.physics.velocity.z
-        )
-
-        # Require the predicted ball centre to be in actual wall contact.
-        # A ball merely heading toward a wall is not a wall-shot candidate.
-        surface = wall_surface_for_ball(raw, 15.0, agent.team)
-        if surface is None or not 0.0 <= ball_pos.z <= 1900.0:
+        t = i / 60.0
+        sample = slices[i * 2]
+        raw = sample.physics.location
+        bpos = Vector(raw.x, raw.y, raw.z)
+        target_height = 470.0 if bpos.y * goal_side <= 0 else 300.0
+        target_pos = Vector(goal.x, goal.y, target_height)
+        shot_dir = (target_pos - bpos).normalize()
+        if shot_dir.magnitude() < 0.001:
             continue
 
-        axis, wall_side, wall_gap = surface
-        wall_velocity = (
-            ball_velocity.x if axis == "x" else ball_velocity.y
-        ) * wall_side
-        wall_height = _noob_wall_get_dist(ball_pos)
-        wall_jump_time, _ = _noob_wall_jump_time(wall_height, 0)
+        contact = bpos - shot_dir * 134.85
+        jump_time, _ = _noob_wall_jump_time(_noob_wall_get_dist(contact), 0)
+        compensated = contact + Vector(z=325.0 * jump_time * jump_time)
+        unfolded = used_ball(car.location, compensated)
+        distance = unfolded.dist(transformed_car)
+        charging = min(600, max(0, round(t * 120)))
+        driving = min(600, max(0, round(min(max(t - jump_time, 0.0), 5.0) * 120)))
+        reachable = travel_d[driving] + travel_v[driving] * (charging - driving) / 120.0
+        if single_time is None and reachable >= distance:
+            if jump_time > 1.45:
+                wait_for_fall = t
+            else:
+                single_time, single_slice = t, sample
 
-        predicted_wall_height = (
-            ball_pos.z + ball_velocity.z ** 2 / 1300.0
+        aerial_contact = bpos - shot_dir * 92.75
+        projected_car = (
+            car.location + car.velocity * t
+            + Vector(z=-325.0) * air_t + car.up * jump_vec
         )
-        stable_wall_ball = (
-            wall_jump_time <= 1.45
-            and abs(wall_velocity) < 150.0
-            and predicted_wall_height <= 1900.0
-            and (
-                (ball_velocity.z > 0 and predicted_wall_height >= 400.0)
-                or ball_pos.z >= 400.0
-            )
-        )
-        rolling_height_limit = 110.875 if axis == "y" else 129.0
-        rolling_up_wall_ball = (
-            predicted_wall_height <= rolling_height_limit
-            and abs(wall_velocity) >= 720.0
-        )
-        if not (stable_wall_ball or rolling_up_wall_ball):
-            continue
+        aerial_reach = (2975.0 / 6.0) * air_t
+        if aerial_time is None and aerial_contact.dist(projected_car) <= aerial_reach:
+            aerial_time, aerial_slice = t, sample
+        else:
+            air_t += (2 * i + 1) / 3600.0
 
-        # Noob's dynamic goal target: a higher contact point when the ball
-        # is in the attacking half, with the same 300/470-unit height rule.
-        target_height = 470.0 if ball_pos.y * goal_side <= 0 else 300.0
-        shot_target = Vector(goal.x, goal.y, target_height)
-        offset_vec = (shot_target - ball_pos).normalize()
-        if offset_vec.magnitude() < 0.001:
-            continue
+    use_aerial = (
+        wait_for_fall >= 0 and aerial_time is not None
+        and (agent.boost_amount == "unlimited"
+             or car.boost / 100.0 * 3.0 >= aerial_time + (0.1 if not car.airborne else 0.0))
+    )
+    if use_aerial:
+        selected_time, selected_slice, mode = aerial_time, aerial_slice, "aerial"
+    elif single_time is not None:
+        selected_time, selected_slice, mode = single_time, single_slice, "single"
+    else:
+        return None
 
-        # Noob's single-jump contact standoff and wall-specific jump timing.
-        contact_target = ball_pos - offset_vec * 134.85
-        jump_time, _ = _noob_wall_jump_time(
-            _noob_wall_get_dist(contact_target), 0
-        )
-        if jump_time > 1.45:
-            continue
-
-        # Match Noob's gravity compensation before unfolding the surface
-        # geometry. The unfolded point is strictly an ETA measurement.
-        compensated_target = contact_target + Vector(
-            z=325.0 * jump_time * jump_time
-        )
-        transformed_target = used_ball_transform(
-            car_location, compensated_target
-        )
-        distance = transformed_target.dist(transformed_car)
-
-        ticks_charging = min(600, max(0, round(time_value * 120)))
-        ticks_driving = min(
-            600,
-            max(0, round(min(max(time_value - jump_time, 0.0), 5.0) * 120))
-        )
-        reachable_distance = (
-            travel_d[ticks_driving]
-            + travel_v[ticks_driving]
-            * (ticks_charging - ticks_driving) / 120.0
-        )
-        if reachable_distance < distance:
-            continue
-
-        routine = jump_shot(ball_slice.game_seconds, target_points)
-        routine.wall_intercept = True
-        routine.wall_intercept_normal = (
-            Vector(-wall_side, 0, 0)
-            if axis == "x" else Vector(0, -wall_side, 0)
-        )
-        routine.wall_intercept_surface = (axis, wall_side)
-            print(
-            f"[NOOB WALL SHOT] reachable surface={axis}{wall_side:+d} "
-            f"gap={wall_gap:.1f} mode=single T={time_value:.2f} "
-            f"jump={jump_time:.2f} distance={distance:.0f} "
-            f"reach={reachable_distance:.0f} unfold={transform_name}",
-            flush=True
-        )
-        return routine
-
-    return None
+    routine = routines.wall_shot(selected_slice.game_seconds, target_points)
+    routine.wall_mode = mode
+    routine.wall_surface = (axis, wall_side)
+    routine.wall_wait_for_fall = wait_for_fall
+    routine.wall_intercept_time = selected_time
+    print(
+        f"[NOOB WALL SHOT] mode={mode} surface={axis}{wall_side:+d} "
+        f"live_gap={live_gap:.1f} T={selected_time:.2f} wait={wait_for_fall:.2f}",
+        flush=True
+    )
+    return routine
 
 def find_ground_shot(agent, target, cap_=6):
     return find_shot(agent, target, cap_, can_aerial=False, can_double_jump=False, can_jump=False)
