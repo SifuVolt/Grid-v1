@@ -2052,7 +2052,7 @@ class Bot(VirxERLU):
 
 
         # Rust BotBrain::choose_plan reevaluates strategic decisions every packet.
-        # Keep cached teamplay shots and wall-drive candidates on that cadence too.
+        # Keep cached teamplay shots and wall-shot candidates on that cadence too.
 
         # Evaluate wall-reset setups alongside normal shot selection.
         # Shot routines are usually active, so requiring a clear stack made
@@ -2082,9 +2082,9 @@ class Bot(VirxERLU):
             or self.get_grid_active_challenger() == self.me.index
         )
         if wall_allowed:
-            wall_drive = tools.find_wall_drive(self)
-            if wall_drive is not None:
-                shot = wall_drive
+            wall_shot = tools.find_wall_shot(self, self.foe_goal_shot)
+            if wall_shot is not None:
+                shot = wall_shot
         elif self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5:
             self._last_wall_drive_gate_debug = self.time
             print(
@@ -2203,9 +2203,9 @@ class Bot(VirxERLU):
             or self.get_grid_active_challenger() == self.me.index
         )
 
-        # Prefer a reachable wall drive over waiting for a later ground shot.
+        # Prefer a reachable direct wall contact over waiting for a later ground shot.
         wall_drive = (
-            tools.find_wall_drive(self)
+            tools.find_wall_shot(self, self.foe_goal_shot)
             if can_take_first_challenge
             else None
         )
@@ -2226,8 +2226,8 @@ class Bot(VirxERLU):
             fast_intercept_zone and can_take_first_challenge
         )
 
-        if wall_drive is not None:
-            shot = wall_drive
+        if wall_shot is not None:
+            shot = wall_shot
         elif fast_intercept_searched:
             earliest_time = self.time + (
                 0.03 if transition_followup_active else 0.10
