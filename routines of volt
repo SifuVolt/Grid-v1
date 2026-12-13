@@ -4617,7 +4617,7 @@ class wall_shot:
             return
 
         # Noob's wall contact standoff and wall-specific jump-time equation.
-        contact = ball - shot_direction * (92.75 if self.wall_mode == "aerial" else 134.85)
+        contact = ball - shot_direction * 134.85
         wall_height = min(4096.0 - abs(contact.x), 5120.0 - abs(contact.y))
         jump_time, _ = WallShot.noob_wall_jump_time(wall_height)
         compensated = contact + Vector(z=325.0 * jump_time * jump_time)
@@ -4651,21 +4651,31 @@ class wall_shot:
             )
 
         if self.wall_mode == "aerial":
-            # Original wall_shot aerial fallback: jump off the surface when
-            # aligned, then orient/boost directly at the selected wall ball.
+            # Noob's aerial fallback still drives to the unfolded wall contact
+            # before takeoff; it does not replace the wall route with a floor
+            # aerial directly at the ball.
+            local_target = car.local(drive_target - drive_car)
             predicted_car = car.location + car.velocity * T + Vector(z=-325.0 * T * T)
             aerial_offset = ball - predicted_car + car.up * (292.0 if not car.airborne else 0.0)
-            local_offset = car.local(aerial_offset)
-            angles = defaultPD(agent, local_offset, up=car.local(ball - car.location))
-            if not car.airborne:
-                drive_angles = defaultPD(agent, car.local(ball - car.location), up=car.local(Vector(z=1)))
-                defaultThrottle(agent, 1.0, drive_angles, car.local(ball - car.location))
-                agent.controller.jump = abs(drive_angles[1]) < 0.2
+            if attached:
+                drive_angles = defaultPD(agent, local_target, up=car.local(wall_normal))
+                defaultThrottle(agent, 1.0, drive_angles, local_target)
+                if abs(drive_angles[1]) < 0.2 and not self.jump_started:
+                    agent.controller.jump = True
+                    self.jump_started = True
+            elif not car.airborne:
+                drive_angles = defaultPD(agent, local_target)
+                defaultThrottle(agent, 1.0, drive_angles, local_target)
+                if abs(drive_angles[1]) < 0.2 and not self.jump_started:
+                    agent.controller.jump = True
+                    self.jump_started = True
             else:
+                local_offset = car.local(aerial_offset)
+                angles = defaultPD(agent, local_offset, up=car.local(ball - car.location))
                 agent.controller.throttle = 1
                 agent.controller.boost = (
-                    agent.boost_amount == "unlimited" or
-                    (car.boost > 0 and car.forward.dot(aerial_offset.normalize()) > math.cos(math.pi / 4))
+                    (agent.boost_amount == "unlimited" or car.boost > 0)
+                    and car.forward.dot(aerial_offset.normalize()) > math.cos(math.pi / 4)
                 )
                 agent.controller.pitch, agent.controller.yaw, agent.controller.roll = angles
                 self.airborne_frames += 1
