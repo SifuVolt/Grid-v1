@@ -66,13 +66,14 @@ This file is the project handoff and change checklist. Read it before every code
 
 ## 5. Wall behavior — live implementation
 
-- The active wall finder is `tools.find_wall_shot()`. It ports Noob Black's `shot_variables_wall()` single-jump reachability calculation and returns a normal Volt `jump_shot`.
-- There is no active `wall_approach` routine or King wall plan. Do not add a goal-facing reposition or a separate wall waypoint. The only unfolded target is Noob's transformation of the same predicted ball-contact point, used to drive directly onto that wall contact.
-- Only consider a predicted ball slice when the ball centre is physically at a vertical wall (wall gap <=15 units, with the existing own-backwall and goal-mouth exclusions). A ball merely moving toward a wall is not a wall-shot candidate.
-- Preserve Noob Black's wall-ball eligibility: stable wall ball (wall jump-time <=1.45s, absolute wall-normal speed <150, predicted height <=1900 and either current height >=400 or upward prediction >=400) or low rolling-up-wall ball (predicted height <=129 on side walls / <=110.875 on back walls and absolute wall-normal speed >=720).
-- Use Noob Black's dynamic goal target (300/470 height), 134.85-unit single-jump contact standoff, wall-specific jump-time equation, 120 Hz acceleration profile, gravity compensation, and unfolded floor/wall transforms for reachability plus the direct drive to that same wall contact.
-- The returned `jump_shot` aims at the real predicted wall ball using its actual wall normal and Noob wall jump timing. It reconstructs Noob's unfolded representation of that same contact point for direct floor-to-wall / wall-to-corner driving; it does not select a goal-facing reposition target. Wall intercept timing must not be shifted by shot patience.
-- The normal jump-shot controller owns the approach and contact. Preserve normal ground/jump/aerial shot selection when no physically reachable wall contact exists. The finder is challenger-gated by the existing agent logic.
+- The live wall finder is `tools.find_wall_shot()`. It returns the dedicated `routines.wall_shot` controller, never an ordinary `jump_shot`.
+- Wall mode is triggered from the live ball's wall-roll/stable state. The finder scans predicted ball slices at 60 Hz and evaluates Noob Black's single-jump contact and aerial fallback independently.
+- The dedicated `wall_shot` routine owns approach, unfolding transforms, wall-surface driving, launch, and wall-contact control. It does not hand off to the ordinary floor jump-shot.
+- Preserve Noob's dynamic goal target curve, 134.85 single-jump and 92.75 aerial contact offsets, wall-specific jump-time equation, 120 Hz travel profile, gravity compensation, unfolded floor/wall transforms, wait-for-fall state, and aerial boost-budget check.
+- Do not add a goal-facing reposition route or a waypoint away from the selected ball contact. The drive target is the unfolded representation of the actual predicted wall contact.
+- The active challenger/cover-role gate remains in the agent. Once selected, `wall_shot` is protected as a committed shot so ordinary ground/jump suggestions cannot replace it mid-approach.
+- Volt uses its `defaultDrive`/`defaultPD` control interface as the integration layer. This is a dedicated adaptation of Noob Black's `wall_shot()`, not a claim of byte-for-byte identity with RLBot-specific control APIs.
+- No compile, simulation, or in-game test has yet been performed for this revision.
 
 ## 6. Current Aerial implementation notes
 
