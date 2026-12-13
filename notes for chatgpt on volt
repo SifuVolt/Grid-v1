@@ -38,7 +38,7 @@ This file is the project handoff and change checklist. Read it before every code
 - `instructions for chatgpt on volt`: this is the bot's agent/decision code despite the filename. It controls teamplay, shot selection, routine stack decisions, defensive roles, and when shot finders are called.
 - `routines of volt`: custom routines/actions including `Aerial`, `jump_shot`, `ground_shot`, side shots, defense/recovery and shot-surface geometry.
 - `tools for volt`: shot finding, shot-type priority selection, target/contact selection, wall reachability, and helper logic used by the agent. The normal targeted and untargeted shot finders do not use candidate quality scoring or Grid double-jump injection.
-- `tools for volt` contains the normal find_shot/find_any_shot pipeline and the Noob Black `find_wall_shot` intercept scan. The wall finder returns an ordinary `jump_shot`; it must not create or select a separate wall-driving routine.
+- `tools for volt` contains the normal find_shot/find_any_shot pipeline and the Noob Black `find_wall_shot` selector. Wall candidates return the dedicated `routines.wall_shot` controller; they must never be converted into an ordinary `jump_shot`.
 - `routines of volt` has the `ShotSurfaceGeometry` helper for nearest-surface shot-vector correction. It is geometry only, not a movement routine.
 
 ## 4. Durable behavior requirements
@@ -1734,3 +1734,14 @@ Important validation limits:
 - Removed the `wall_approach` class from `routines of volt`; agent selection now calls `find_wall_shot()`. Existing legacy teamplay checks for a routine named `wall_approach` are inert because no active finder constructs one.
 - The direct wall intercept is currently the Noob single-jump mode. Existing ordinary aerial finding remains unchanged; Noob's separate aerial fallback from `wall_shot()` has not been ported into this direct-contact finder.
 - Static source checks only. No Python compile, RLBot run, or in-game test has been performed.
+
+
+## 22. Dedicated Noob Black wall-shot controller (2026-12-13)
+
+- Corrected the previous false port: the wall finder no longer returns an ordinary `jump_shot`. It now returns a distinct `routines.wall_shot` class.
+- Reworked the finder around the original Noob Black `shot_variables_wall()` flow: live wall-roll/stable eligibility, 60 Hz prediction scan, Noob wall jump-time, 120 Hz travel reachability, gravity compensation, unfolded wall coordinates, wait-for-fall state, and independent aerial fallback/boost budget.
+- Added the dedicated wall controller for direct unfolded wall-contact driving, wall-surface PD/throttle, timed wall jump, and aerial wall-contact control. It does not route through the floor jump-shot.
+- Updated agent stack protection so a selected `wall_shot` remains committed and is not replaced by ordinary shot suggestions.
+- Source reference: `NicEastvillage/Noob-Black-425` commit `9c8a02b5a81f1d4854cb2f6474b99dd83d3e0c6e`, `src/bot.py`, functions `shot_variables_wall()`, `wall_shot()`, and `go_up_wall` conditions. MIT attribution retained in `NOOB-BLACK-LICENSE`.
+- This is a dedicated controller adapted to Volt's controller API; the Noob orientation math and every secondary strategic branch are not claimed as byte-identical.
+- Verification still required: Python 3.11 syntax compile, RLBot simulation, and in-game wall-roll / stable-wall / aerial-fallback tests.
