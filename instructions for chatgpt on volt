@@ -2085,10 +2085,10 @@ class Bot(VirxERLU):
             wall_shot = tools.find_wall_shot(self, self.foe_goal_shot)
             if wall_shot is not None:
                 shot = wall_shot
-        elif self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5:
-            self._last_wall_drive_gate_debug = self.time
+        elif self.time - getattr(self, "_last_wall_shot_gate_debug", -999.0) >= 0.5:
+            self._last_wall_shot_gate_debug = self.time
             print(
-                f"[WALL DRIVE SKIP] team-role gate | "
+                f"[WALL SHOT SKIP] team-role gate | "
                 f"player={self.me.index} "
                 f"active_challenger={self.get_grid_active_challenger()} "
                 f"friends={len(self.friends)}",
@@ -2096,13 +2096,9 @@ class Bot(VirxERLU):
             )
 
         if shot is not None:
-            is_wall_drive = shot.__class__.__name__ == "wall_approach"
-            should_commit = (
-                is_wall_drive
-                or self.should_commit_to_shot(
-                    self.teamplay_score,
-                    self.teamplay_contact_time
-                )
+            should_commit = self.should_commit_to_shot(
+                self.teamplay_score,
+                self.teamplay_contact_time
             )
 
             if not should_commit:
@@ -2204,18 +2200,18 @@ class Bot(VirxERLU):
         )
 
         # Prefer a reachable direct wall contact over waiting for a later ground shot.
-        wall_drive = (
+        wall_shot = (
             tools.find_wall_shot(self, self.foe_goal_shot)
             if can_take_first_challenge
             else None
         )
         if (
             not can_take_first_challenge
-            and self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5
+            and self.time - getattr(self, "_last_wall_shot_gate_debug", -999.0) >= 0.5
         ):
-            self._last_wall_drive_gate_debug = self.time
+            self._last_wall_shot_gate_debug = self.time
             print(
-                f"[WALL DRIVE SKIP] first-challenge gate | "
+                f"[WALL SHOT SKIP] first-challenge gate | "
                 f"player={self.me.index} "
                 f"active_challenger={self.get_grid_active_challenger()} "
                 f"friends={len(self.friends)}",
