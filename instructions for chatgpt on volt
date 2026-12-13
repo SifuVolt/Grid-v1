@@ -2214,7 +2214,6 @@ class Bot(VirxERLU):
                         "side_shot",
                         "Aerial",
                         "Redirect",
-                        "wall_approach"
                     }
 
                     # Don't cancel an ordinary shot just because a
@@ -2416,14 +2415,6 @@ class Bot(VirxERLU):
         # ball is struck instead of guessing from the attacker's current nose.
         receive_plan = {}
         planned_shot = getattr(self, "teamplay_shot", None)
-        if status == "WALL_PASS":
-            planned_shot = next(
-                (
-                    routine for routine in self.stack
-                    if routine.__class__.__name__ == "wall_approach"
-                ),
-                planned_shot
-            )
         if (
             status in {"SHOT_FOUND", "ANY_SHOT_FOUND", "WALL_PASS"}
             and planned_shot is not None
