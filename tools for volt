@@ -1018,27 +1018,13 @@ def elevated_dodge_reachable(agent, ball_location, time_to_intercept):
 
 
 
-def _shot_priority_rank(shot, urgent_save=False):
-    """Lower rank wins: aerial > ground > single jump > double jump."""
-    if urgent_save:
-        # Preserve the urgent-save finder’s earliest-contact scoring.
-        return 0
-    return {
-        3: 0,  # Aerial
-        0: 1,  # Ground
-        1: 2,  # Single jump
-        2: 3,  # Double jump
-    }.get(int(shot.get("shot_type", -1)), 99)
-
-
 def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_shot was ran")
         return
 
-    # Find reachable contacts across the prediction horizon. Shot type
-    # priority is the only ranking rule; for equal priorities, the earliest
-    # reachable intercept wins.
+    # Match Main: return the first valid prediction slice, not the
+    # highest-priority shot type found later in the prediction horizon.
     targets = (
         tuple(target[0]),
         tuple(target[1])
@@ -1073,10 +1059,6 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     if slices is None:
         return
 
-    best_shot = None
-    best_priority = 99
-    best_intercept_time = None
-    best_ball_location = None
     save_mode = _urgent_save_state(agent)
 
     if save_mode:
@@ -1159,16 +1141,11 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         ):
             shot = {**shot, "found": 0}
 
-        # Keep the existing high-ball fallback: if the targeted parser did
-        # not find a normal aerial, check whether an untargeted fast aerial
-        # can reach this same slice.
-        normal_aerial_available = (
-            shot.get("found") == 1
-            and int(shot.get("shot_type", -1)) == 3
-            and not bool(shot.get("fast", False))
-        )
+        # Only use the untargeted aerial fallback when the targeted parser
+        # found no shot at this slice. A valid ground/jump candidate wins,
+        # as it does in Main's first-valid-slice flow.
         if (
-            not normal_aerial_available
+            shot.get("found") != 1
             and slice_can_aerial
             and (
                 agent.boost_amount == "unlimited"
@@ -1272,54 +1249,6 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
 
         return routine
 
-    if best_shot is None:
-        return None
-
-    best_targets = (
-        (
-            tuple(best_shot["targets"][0]),
-            tuple(best_shot["targets"][1])
-        )
-        if best_shot.get("targets") is not None
-        else None
-    )
-
-    contact = select_ball_contact(
-        agent,
-        best_ball_location,
-        best_targets
-    )
-
-    if best_shot["shot_type"] == 3:
-        routine = Aerial(
-            best_intercept_time,
-            best_targets,
-            best_shot["fast"],
-        )
-    elif best_shot["shot_type"] == 1:
-        routine = jump_shot(best_intercept_time, best_targets)
-    else:
-        shot_routines = [ground_shot, jump_shot, double_jump]
-        routine = shot_routines[best_shot["shot_type"]](
-            best_intercept_time,
-            best_targets
-        )
-
-    routine.contact_label = contact["label"]
-    routine.contact_point = contact["contact_point"]
-    routine.contact_normal = contact["normal"]
-    routine.contact_approach_target = contact["approach_target"]
-
-    print(
-        f"[BALL CONTACT] {contact['label']} "
-        f"point={contact['contact_point']} "
-        f"approach={contact['approach_target']}",
-        flush=True
-    )
-
-    return routine
-
-
 def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
                   can_jump=True, can_ground=True):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
@@ -1363,11 +1292,6 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
     slices = get_slices(agent, cap_)
     if slices is None:
         return None
-
-    best_shot = None
-    best_priority = 99
-    best_intercept_time = None
-    best_ball_location = None
 
     for ball_slice in slices:
         intercept_time = ball_slice.game_seconds
@@ -1440,13 +1364,8 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
         ):
             shot = {**shot, "found": 0}
 
-        normal_aerial_available = (
-            shot.get("found") == 1
-            and int(shot.get("shot_type", -1)) == 3
-            and not bool(shot.get("fast", False))
-        )
         if (
-            not normal_aerial_available
+            shot.get("found") != 1
             and slice_can_aerial
             and (
                 agent.boost_amount == "unlimited"
@@ -1515,42 +1434,6 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
             intercept_time,
             best_targets
         )
-
-    if best_shot is None:
-        return None
-
-    best_targets = (
-        (
-            tuple(best_shot["targets"][0]),
-            tuple(best_shot["targets"][1])
-        )
-        if best_shot.get("targets") is not None
-        else None
-    )
-
-    if best_shot["shot_type"] == 3:
-        routine = Aerial(
-            best_intercept_time,
-            best_targets,
-            best_shot["fast"],
-        )
-        contact = select_ball_contact(
-            agent,
-            best_ball_location,
-            best_targets
-        )
-        routine.contact_label = contact["label"]
-        routine.contact_point = contact["contact_point"]
-        routine.contact_normal = contact["normal"]
-        routine.contact_approach_target = contact["approach_target"]
-        return routine
-
-    shot_routines = [ground_shot, jump_shot, double_jump]
-    return shot_routines[best_shot["shot_type"]](
-        best_intercept_time,
-        best_targets
-    )
-
 
 def find_pass_shot(agent, cap_=4):
     """Try a simple ground/jump pass toward a point ahead of a teammate.
