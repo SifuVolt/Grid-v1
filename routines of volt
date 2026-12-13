@@ -4572,8 +4572,11 @@ class wall_shot:
 
     def _target(self, agent, ball):
         goal = agent.foe_goal.location
-        height = 470.0 if ball.y * side(agent.team) <= 0 else 300.0
-        return Vector(goal.x, goal.y, height)
+        deviation = abs(ball.y - goal.y)
+        height = deviation * math.tan(
+            min(deviation / 5120.0, 1.0) * math.pi / 4.0
+        )
+        return Vector(0.0, goal.y, height)
 
     def _unfold(self, agent, point):
         car = agent.me.location
