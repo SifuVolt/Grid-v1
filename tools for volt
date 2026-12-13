@@ -180,7 +180,10 @@ def find_wall_shot(agent, target, cap_=5.0):
         and ((live_velocity.z > 0 and projected_height >= 400.0) or live.z >= 400.0)
     )
     if axis == "y":
-        car_roll = getattr(getattr(car, "rotation", None), "roll", 0.0)
+        try:
+            car_roll = car.get_raw(agent).physics.rotation.roll
+        except (AttributeError, TypeError):
+            car_roll = 0.0
         if abs(car_roll) <= math.pi / 4 or live.y * agent.foe_goal.location.y >= 0:
             rolling = stable = False
     if not (rolling or stable):
