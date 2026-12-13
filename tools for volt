@@ -5,13 +5,13 @@ from util.utils import Vector, math, side, cap
 
 def wall_surface_for_ball(loc, max_gap=650.0, team=None):
     """
-    Return (axis, side, gap) for a ball close to a vertical arena wall.
+    Return (axis, side, gap) for a ball close to a vertical wall-shot surface.
     The ceiling and the goal interiors are deliberately not wall surfaces.
     """
     radius = 92.75
     # Side walls and the opponent's back wall are driveable. Our own
     # back wall is deliberately excluded so defensive positioning never
-    # turns into a wall-drive attack.
+    # turns into a wall-shot attack.
     candidates = [
         ("x", 1 if loc.x >= 0 else -1, 4096.0 - abs(loc.x) - radius),
         ("y", 1 if loc.y >= 0 else -1, 5120.0 - abs(loc.y) - radius),
@@ -151,10 +151,9 @@ def find_wall_shot(agent, target, cap_=5.0):
     Noob Black wall-shot intercept scan, adapted to Volt.
 
     This only finds a reachable contact on a ball that is actually at a
-    vertical wall. The unfolded coordinates are used for reachability
-    distance only; they are never passed to a driving controller. The
-    returned action is Volt's ordinary jump_shot aimed at the real wall
-    contact point, not a wall_approach route or reposition plan.
+    vertical wall. The finder uses Noob's unfolded coordinates for its
+    reachability check; the returned jump_shot independently reconstructs
+    that same direct contact path. No goal-facing reposition plan is created.
     """
     car = agent.me
     prediction = getattr(agent, "ball_prediction_struct", None)
@@ -279,8 +278,7 @@ def find_wall_shot(agent, target, cap_=5.0):
             if axis == "x" else Vector(0, -wall_side, 0)
         )
         routine.wall_intercept_surface = (axis, wall_side)
-        routine.wall_intercept_target = shot_target
-        print(
+            print(
             f"[NOOB WALL SHOT] reachable surface={axis}{wall_side:+d} "
             f"gap={wall_gap:.1f} mode=single T={time_value:.2f} "
             f"jump={jump_time:.2f} distance={distance:.0f} "
