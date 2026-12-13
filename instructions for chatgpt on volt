@@ -1367,7 +1367,6 @@ class Bot(VirxERLU):
             "double_jump",
             "Aerial",
             "Redirect",
-            "wall_approach",
             "short_shot"
         }
 
@@ -1391,21 +1390,6 @@ class Bot(VirxERLU):
         status = self.teamplay_status
         score = self.teamplay_score
         contact_time = self.teamplay_contact_time
-
-        active_wall_shot = next(
-            (
-                routine for routine in self.stack
-                if routine.__class__.__name__ == "wall_approach"
-            ),
-            None
-        )
-        if active_wall_shot is not None:
-            status = "WALL_PASS"
-            score = max(score, 78.0)
-            contact_time = max(
-                0.0,
-                min(10.0, active_wall_shot.intercept_time - self.time)
-            )
 
         if status == "NO_SHOT" and self.me.boost < 18:
             status = "LOW_BOOST"
@@ -1492,72 +1476,6 @@ class Bot(VirxERLU):
                 )
                 self.push(routines.goto_boost(closest_boost))
 
-
-        # A selected wall-drive is a committed surface-driving action.
-        # Keep it alive until its own routine ends; teamplay/shot selection
-        # must not replace it on the next packet.
-        if (
-            not self.is_clear()
-            and self.stack[0].__class__.__name__ == "wall_approach"
-        ):
-            # Once the wall drive has attached to the matching side wall,
-            # look for an aerial intercept. The aerial routine owns the
-            # double-jump launch from the wall; otherwise keep wall driving.
-            car = self.me
-            attached_wall = tools.car_wall_surface(car, self.team)
-            if (
-                attached_wall is not None
-                and (
-                    abs(car.up.x) > 0.65
-                    if attached_wall[0] == "x"
-                    else abs(car.up.y) > 0.65
-                )
-                and not car.doublejumped
-                and self.odd_tick == 0
-            ):
-                aerial = tools.find_any_aerial(self, cap_=6)
-                if aerial is not None:
-                    prediction = self.ball_prediction_struct
-                    slices = (
-                        prediction.slices
-                        if prediction is not None else ()
-                    )
-                    if slices:
-                        aerial_slice = min(
-                            slices,
-                            key=lambda item: abs(
-                                item.game_seconds - aerial.intercept_time
-                            )
-                        )
-                        ball_location = aerial_slice.physics.location
-                        ball_surface = tools.wall_surface_for_ball(
-                            ball_location, max_gap=650.0, team=self.team
-                        )
-                        same_wall = (
-                            ball_surface is not None
-                            and ball_surface[:2] == attached_wall
-                        )
-                        wall_gap = (
-                            ball_surface[2]
-                            if same_wall else 0.0
-                        )
-                    else:
-                        same_wall = False
-                        wall_gap = 0.0
-
-                    # Launch from the wall when the predicted ball is not
-                    # close enough for a direct wall-drive touch.
-                    if same_wall and wall_gap > 100:
-                        print(
-                            f"[WALL DRIVE] wall aerial launch "
-                            f"gap={wall_gap:.0f} "
-                            f"T={aerial.intercept_time - self.time:.2f}",
-                            flush=True
-                        )
-                        self.clear()
-                        self.push(aerial)
-                        return
-            return
 
         # Share and compare shot opportunities with teammates.
         self._opponent_rejected_shot = False
@@ -2118,7 +2036,6 @@ class Bot(VirxERLU):
                     "side_shot",
                     "Aerial",
                     "Redirect",
-                    "wall_approach"
                 }
 
                 if current_name in ordinary_shots:
@@ -2137,7 +2054,6 @@ class Bot(VirxERLU):
             else:
                 if (
                     not committed_routine_lock
-                    and shot.__class__.__name__ != "wall_approach"
                     and routines.half_flip_manager.request_for_shot(self, shot)
                 ):
                     return
@@ -2306,7 +2222,6 @@ class Bot(VirxERLU):
                     if (
                         current_shot_name in ordinary_shots
                         and new_shot_name in ordinary_shots
-                        and new_shot_name != "wall_approach"
                     ):
                         current_intercept = getattr(
                             self.stack[0], "intercept_time", float("inf")
