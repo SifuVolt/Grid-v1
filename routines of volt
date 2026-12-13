@@ -4398,203 +4398,6 @@ class WallShot:
     """
 
     @staticmethod
-    def _king_wall_surface(point):
-        root_half = math.sqrt(0.5)
-        candidates = []
-        for wall_side in (-1, 1):
-            normal = Vector(-wall_side, 0, 0)
-            projected = Vector(
-                wall_side * 4096,
-                cap(point.y, -5120, 5120),
-                cap(point.z, 0, 1950)
-            )
-            candidates.append((point.dist(projected), "side_wall", normal, projected))
-        for wall_side in (-1, 1):
-            normal = Vector(0, -wall_side, 0)
-            if abs(point.x) <= 890 and point.z >= 640:
-                projected = Vector(
-                    cap(point.x, -890, 890), wall_side * 5120,
-                    cap(point.z, 640, 1950)
-                )
-                candidates.append((point.dist(projected), "backboard", normal, projected))
-            else:
-                for x_side in (-1, 1):
-                    centre_x = x_side * 1986
-                    projected = Vector(
-                        cap(point.x, centre_x - 1027, centre_x + 1027),
-                        wall_side * 5120,
-                        cap(point.z, 0, 1950)
-                    )
-                    candidates.append((point.dist(projected), "back_wall", normal, projected))
-        # RedUtils' finite diagonal corner planes. The current wall-drive
-        # unfolding route cannot traverse a corner, so these are rejected.
-        corner_data = [
-            (1, 1, Vector(-root_half, -root_half, 0), Vector(-root_half, root_half, 0)),
-            (-1, 1, Vector(root_half, -root_half, 0), Vector(root_half, root_half, 0)),
-            (-1, -1, Vector(root_half, root_half, 0), Vector(root_half, -root_half, 0)),
-            (1, -1, Vector(-root_half, root_half, 0), Vector(-root_half, -root_half, 0))
-        ]
-        for xs, ys, normal, tangent in corner_data:
-            centre = Vector(xs * 3520, ys * 4544, 975)
-            relative = point - centre
-            projected = (
-                centre
-                + tangent * cap(tangent.dot(relative), -814.5, 814.5)
-                + Vector(0, 0, cap(relative.z, -975, 975))
-            )
-            candidates.append((point.dist(projected), "corner", normal, projected))
-        best = min(candidates, key=lambda item: item[0])
-        return best[1], best[2], best[3]
-
-    @staticmethod
-    def _king_shot_power(value):
-        value = cap(value, 0, 4600)
-        if value <= 500:
-            return 0.65
-        if value <= 2300:
-            return 0.65 + (0.55 - 0.65) * ((value - 500) / 1800)
-        return 0.55 + (0.3 - 0.55) * ((value - 2300) / 4600)
-
-    @staticmethod
-    def _king_time_to_jump(normal, height, gravity_world, double_jump=False):
-        gravity = normal.dot(gravity_world)
-        if abs(gravity) < 0.001:
-            gravity = -0.001
-        duration = 0.2
-        jump_velocity = 291.667
-        jump_acceleration = 1458.333
-        sticky_acceleration = 325.0
-        base_height = (
-            jump_velocity * duration
-            + jump_acceleration * duration * duration / 2
-            - sticky_acceleration * 0.05 * (duration - 0.025)
-            + gravity * duration * duration / 2
-        )
-        multiplier = 2 if double_jump else 1
-        velocity_after_jump = (
-            jump_velocity * multiplier - 16.25
-            + (gravity + jump_acceleration) * duration
-        )
-        final_velocity = math.sqrt(max(
-            velocity_after_jump * velocity_after_jump
-            + 2 * gravity * (height - base_height), 0
-        ))
-        if height < base_height:
-            low_velocity = math.sqrt(max(
-                (jump_velocity - 16.25) ** 2
-                + 2 * (gravity + jump_acceleration) * height, 0
-            ))
-            return (low_velocity - jump_velocity + 16.25) / (
-                gravity + jump_acceleration
-            )
-        return duration + (final_velocity - velocity_after_jump) / gravity
-
-    @staticmethod
-    def _king_predict_rotation(acceleration, time):
-        maximum = 5.5
-        if acceleration * time > maximum:
-            ramp = maximum / acceleration
-            return acceleration * 0.5 * ramp * ramp + maximum * (time - ramp)
-        return acceleration * 0.5 * time * time
-
-    @classmethod
-    def king_wall_plan(
-        cls, agent, ball, ball_velocity, time_remaining, shot_target,
-        double_jump=False
-    ):
-        """King/RedUtils JumpShot.SetTargetLocation for wall contacts."""
-        if time_remaining <= 0.05:
-            return None
-        car_to_ball = (ball - agent.me.location).flatten()
-        if car_to_ball.magnitude() < 1:
-            return None
-        car_final_velocity = (
-            (ball - agent.me.location) / time_remaining
-            + car_to_ball.normalize() * 500
-        ).cap(0, 2300)
-        velocity_for_power = (car_final_velocity * 6 + ball_velocity) / 7
-        goal_direction = (shot_target - ball).flatten().normalize()
-        velocity_difference = (car_final_velocity - ball_velocity).magnitude()
-        scoring_speed = cap(
-            velocity_difference * cls._king_shot_power(velocity_difference)
-            + velocity_for_power.dot(goal_direction), 500, 6000
-        )
-        time_to_score = ball.flatten().dist(shot_target.flatten()) / scoring_speed
-        predicted_ball_velocity = (car_final_velocity + ball_velocity * 2) / 3
-        predicted_after_hit = (
-            ball + predicted_ball_velocity * time_to_score
-            + agent.gravity * (0.5 * time_to_score * time_to_score)
-        )
-        shot_direction = (shot_target - predicted_after_hit).normalize()
-
-        surface_name, normal, ball_surface = cls._king_wall_surface(ball)
-        if surface_name == "corner":
-            return None
-        target = ball - shot_direction * 165
-        target_surface_name, target_surface_normal, target_surface = cls._king_wall_surface(target)
-        if target_surface_normal.dot(normal) < 0.75:
-            return None
-        target_height = (target - target_surface).dot(normal)
-        shot_angle = math.asin(cap(shot_direction.dot(normal), -1, 1))
-        jump_time_for_angle = cls._king_time_to_jump(
-            normal, max(target_height, 50) - 17, agent.gravity, double_jump
-        )
-        dodge_angle = min(
-            shot_angle + 0.25,
-            math.pi * 0.4,
-            max(cls._king_predict_rotation(12.46, jump_time_for_angle) + 0.2, 0.6)
-        )
-        flat_direction = shot_direction - normal * shot_direction.dot(normal)
-        if flat_direction.magnitude() < 0.001:
-            return None
-        flat_direction = flat_direction.normalize()
-        shot_direction = (
-            flat_direction * math.cos(dodge_angle - 0.25)
-            + normal * math.sin(dodge_angle - 0.25)
-        ).normalize()
-        dodge_direction = (
-            flat_direction * math.cos(dodge_angle)
-            + normal * math.sin(dodge_angle)
-        ).normalize()
-
-        target = ball - shot_direction * 165
-        _, _, target_surface = cls._king_wall_surface(target)
-        ball_height = (ball - ball_surface).dot(normal)
-        target_height = (target - target_surface).dot(normal)
-        if target_height < 40:
-            angle = math.asin(cap((ball_height - 40) / 165, -1, 1))
-            shot_direction = (
-                flat_direction * math.cos(angle) + normal * math.sin(angle)
-            ).normalize()
-            dodge_direction = (
-                flat_direction * math.cos(angle + 0.25)
-                + normal * math.sin(angle + 0.25)
-            ).normalize()
-            target = ball - shot_direction * 165
-            target_surface_name, target_surface_normal, target_surface = cls._king_wall_surface(target)
-            if target_surface_normal.dot(normal) < 0.75:
-                return None
-            target_height = (target - target_surface).dot(normal)
-
-        jump_time = cls._king_time_to_jump(
-            normal, max(target_height, 40) - 17, agent.gravity, double_jump
-        )
-        if normal.dot(Vector(z=1)) < 0.95:
-            target = target.flatten() + Vector(
-                z=ball.z + cap(target.z - ball.z, -120, 120)
-            )
-            target -= agent.gravity * (0.5 * jump_time * jump_time)
-
-        return {
-            "surface_name": surface_name,
-            "surface_normal": normal,
-            "shot_direction": shot_direction,
-            "dodge_direction": dodge_direction,
-            "target_location": target,
-            "jump_time": jump_time
-        }
-
-    @staticmethod
     def nearest_wall(point):
         candidates = [
             (abs(4096 - point.x), "x", 4096.0, Vector(-1, 0, 0)),
@@ -4712,11 +4515,6 @@ class jump_shot:
         self.wall_intercept = False
         self.wall_intercept_normal = None
         self.wall_intercept_surface = None
-        self.wall_plan_enabled = False
-        self.wall_plan_mode = "single"
-        self.wall_plan = None
-        self.wall_plan_last_update = -1.0
-        self.wall_plan_target = None
         self.wall_dodge_direction = None
         self.contact_face_label = None
         self._last_air_prediction_debug = -1.0
@@ -5217,38 +5015,7 @@ class jump_shot:
                 agent.gravity.z
             )
 
-        wall_plan = self.wall_plan
-        if self.wall_plan_enabled and not self.jumping:
-            if (
-                self.wall_plan is None
-                or self.wall_plan_last_update < 0
-                or (
-                    agent.time - self.wall_plan_last_update >= 0.2
-                    and T > self.wall_plan["jump_time"] + 0.2
-                )
-            ):
-                wall_plan = WallShot.king_wall_plan(
-                    agent, self.ball_location, self.ball_velocity, T,
-                    self.wall_plan_target or goal_aim,
-                    double_jump=self.wall_plan_mode == "double"
-                )
-                self.wall_plan_last_update = agent.time
-                if wall_plan is None:
-                    self.wall_plan_enabled = False
-                    self.wall_plan = None
-                else:
-                    self.wall_plan = wall_plan
-            else:
-                wall_plan = self.wall_plan
-
-        if wall_plan is not None and self.wall_plan_enabled:
-            self.shot_vector = wall_plan["shot_direction"]
-            self.offset_target = wall_plan["target_location"]
-            self.wall_shot_active = True
-            self.wall_shot_normal = wall_plan["surface_normal"]
-            self.wall_dodge_direction = wall_plan["dodge_direction"]
-            self.needed_jump_time = wall_plan["jump_time"]
-        elif self.wall_intercept:
+        if self.wall_intercept:
             # Noob Black wall shot: aim directly from the predicted wall ball
             # to the goal target. No wall-plan waypoint or unfolded coordinate
             # is used by the controller; those coordinates were finder-only
@@ -5462,8 +5229,7 @@ class jump_shot:
             # Keep the existing VirxERLU CLib jump-shot viability check as
             # the Python-side equivalent of Rust's runtime reachability gate.
             runtime_reachable = (
-                wall_plan is not None
-                or self.wall_intercept
+                self.wall_intercept
                 or virxrlcu.jump_shot_is_viable(
                     T,
                     agent.boost_accel,
