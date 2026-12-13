@@ -208,12 +208,11 @@ class wave_dash:
 
 class wall_approach:
     """
-    Noob Black wall-shot execution adapted to Volt's routine stack.
+    King/RedUtils wall-shot geometry with Volt's unfolded wall-drive route.
 
-    The finder supplies a contact that passed Noob's wall transforms and
-    120 Hz reachability test. This routine drives to the corresponding
-    unfolded floor/wall point, then hands the contact to Volt's existing
-    jump-shot or aerial controller.
+    The routine refreshes King's surface-relative contact and jump plan,
+    drives to the corresponding unfolded floor/wall point, then hands the
+    validated plan to Volt's jump-shot or aerial controller.
     """
 
     def __init__(
@@ -227,6 +226,8 @@ class wall_approach:
         self.start_time = -1.0
         self.last_debug_time = -1.0
         self.handed_off = False
+        self.wall_plan = None
+        self.wall_plan_update_time = -1.0
 
     def update(self, shot):
         self.intercept_time = shot.intercept_time
@@ -370,29 +371,44 @@ class wall_approach:
             return
 
         goal = agent.foe_goal.location
-        deviation = abs(ball.y - goal.y)
-        target_height = deviation * math.tan(
-            min(deviation / 5120.0, 1.0) * math.pi / 4.0
+        target_height = (
+            470.0 if ball.y * side(agent.team) <= 0 else 300.0
         )
         shot_target = Vector(goal.x, goal.y, target_height)
-        shot_direction = (shot_target - ball).normalize()
-        if shot_direction.magnitude() < 0.001:
+        if (
+            self.wall_plan is None
+            or self.wall_plan_update_time < 0
+            or (
+                agent.time - self.wall_plan_update_time >= 0.2
+                and T > self.wall_plan["jump_time"] + 0.2
+            )
+        ):
+            self.wall_plan = WallShot.king_wall_plan(
+                agent, ball, ball_velocity, T, shot_target,
+                double_jump=self.selected_mode == "double"
+            )
+            self.wall_plan_update_time = agent.time
+        wall_plan = self.wall_plan
+        if wall_plan is None:
             agent.pop()
             agent.shooting = False
+            print("[KING WALL SHOT] Abort: no valid wall surface plan", flush=True)
             return
-
-        contact_offset = (
-            92.75 if self.selected_mode in {"double", "aerial"}
-            else 134.85
+        expected_normal = (
+            Vector(-wall_side, 0, 0)
+            if axis == "x" else Vector(0, -wall_side, 0)
         )
-        target_og_pos = ball - shot_direction * contact_offset
-        jump_index = 1 if self.selected_mode == "double" else 0
-        jump_time, _ = self._jump_time_wall(
-            min(4096.0 - abs(target_og_pos.x),
-                5120.0 - abs(target_og_pos.y)),
-            jump_index
-        )
-        target_og_pos += Vector(z=325.0 * jump_time * jump_time)
+        if wall_plan["surface_normal"].dot(expected_normal) < 0.75:
+            agent.pop()
+            agent.shooting = False
+            print(
+                f"[KING WALL SHOT] Abort: surface mismatch {wall_plan['surface_name']}",
+                flush=True
+            )
+            return
+        shot_direction = wall_plan["shot_direction"]
+        target_og_pos = wall_plan["target_location"]
+        jump_time = wall_plan["jump_time"]
 
         # Noob Black unfolds the floor-to-wall and wall-to-corner geometry
         # before measuring distance. This is the key part of its wall-shot
@@ -485,6 +501,11 @@ class wall_approach:
                 next_routine = jump_shot(
                     self.intercept_time, self.targets
                 )
+                next_routine.wall_plan_enabled = True
+                next_routine.wall_plan_mode = self.selected_mode
+                next_routine.wall_plan_target = shot_target
+                next_routine.approach_stage = 1
+                next_routine.approach_initialized = True
             agent.push(next_routine)
             print(
                 f"[NOOB WALL SHOT] Handoff mode={self.selected_mode} "
@@ -493,9 +514,6 @@ class wall_approach:
                 flush=True
             )
             return
-
-        if not car.airborne and T <= jump_time and local_angle <= math.pi / 2:
-            agent.controller.jump = True
 
         if car.airborne:
             # Track the ball from the car's nose while the wall shot is
