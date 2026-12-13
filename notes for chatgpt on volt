@@ -38,7 +38,7 @@ This file is the project handoff and change checklist. Read it before every code
 - `instructions for chatgpt on volt`: this is the bot's agent/decision code despite the filename. It controls teamplay, shot selection, routine stack decisions, defensive roles, and when shot finders are called.
 - `routines of volt`: custom routines/actions including `Aerial`, `jump_shot`, `ground_shot`, side shots, defense/recovery and shot-surface geometry.
 - `tools for volt`: shot finding, shot-type priority selection, target/contact selection, wall reachability, and helper logic used by the agent. The normal targeted and untargeted shot finders do not use candidate quality scoring or Grid double-jump injection.
-- `tools for volt` currently imports shot routines and contains the find_shot/find_any_shot pipeline. Do not reintroduce standalone wall approach/shot selection. The King/RedUtils `Drive.GetEta` implementation (`king_wall_reachability_eta` plus its turn-radius/speed helpers) lives in `tools for volt`; wall reachability calls it directly rather than depending on a method attached to `WallShot`.
+- `tools for volt` contains the normal find_shot/find_any_shot pipeline and the Noob Black `find_wall_shot` intercept scan. The wall finder returns an ordinary `jump_shot`; it must not create or select a separate wall-driving routine.
 - `routines of volt` has the `ShotSurfaceGeometry` helper for nearest-surface shot-vector correction. It is geometry only, not a movement routine.
 
 ## 4. Durable behavior requirements
@@ -66,13 +66,13 @@ This file is the project handoff and change checklist. Read it before every code
 
 ## 5. Wall behavior — live implementation
 
-- The active branch currently contains a standalone `wall_approach` routine, selected by `tools.find_wall_drive()` and committed through the agent's shot-selection path. Do not assume the older removal notes below describe the current live branch.
-- The wall-drive routine is limited to side walls. It must not turn the own back wall into an attacking route or pull the goalie away from the goal line.
-- Wall-drive selection must require the predicted ball centre to be physically close to the side-wall collision plane. A ball merely travelling toward a wall is not a valid wall-drive intercept.
-- Car reachability must include the ground approach, rounded floor-to-wall transition, wall climb, current heading/velocity, acceleration, boost budget, and a safety margin. A straight-line distance or fixed climb-speed estimate is not sufficient.
-- The routine must distinguish ground approach, curved transition, stable wall attachment, and free flight after losing the wall. Do not continue wall steering while the car is falling away from the wall; hand off to recovery and let normal shot selection reconsider after landing.
-- Party Cannon's `Drive.cs`, `Car.cs`, and `Field.cs` are the reference for surface-aware distance, turn-radius, landing prediction, and smooth surface transitions. Volt's current arena model is still a side-wall approximation, not a full mesh simulation.
-- Preserve ordinary ground/jump/aerial shot geometry and defensive behaviour when no physically reachable wall intercept exists.
+- The active wall finder is `tools.find_wall_shot()`. It ports Noob Black's `shot_variables_wall()` single-jump reachability calculation and returns a normal Volt `jump_shot`.
+- There is no active `wall_approach` routine. Do not restore a separate wall route, transformed waypoint, King wall plan, ETA-based reposition, or wall climb performed merely to face the enemy net.
+- Only consider a predicted ball slice when the ball centre is physically at a vertical wall (wall gap <=15 units, with the existing own-backwall and goal-mouth exclusions). A ball merely moving toward a wall is not a wall-shot candidate.
+- Preserve Noob Black's wall-ball eligibility: stable wall ball (wall jump-time <=1.45s, wall-normal speed <150, height 400–1900) or low rolling-up-wall ball (predicted height <=129 and wall-normal speed >=720).
+- Use Noob Black's dynamic goal target (300/470 height), 134.85-unit single-jump contact standoff, wall-specific jump-time equation, 120 Hz acceleration profile, gravity compensation, and unfolded floor/wall transforms for reachability distance only.
+- The unfolded transforms are never movement targets. The returned `jump_shot` aims directly at the real predicted wall ball using its actual wall normal and Noob wall jump timing. Wall intercept timing must not be shifted by shot patience.
+- The normal jump-shot controller owns the approach and contact. Preserve normal ground/jump/aerial shot selection when no physically reachable wall contact exists. The finder is challenger-gated by the existing agent logic.
 
 ## 6. Current Aerial implementation notes
 
@@ -1724,3 +1724,13 @@ Important validation limits:
 - Kept Volt's routine-stack API, controller objects, `defaultDrive`/`defaultPD` movement interface, selected-mode handoff to existing jump/aerial routines, and current debug timing. These are Volt integration adaptations; this is not an unmodified copy of Noob Black's RLBot-specific `wall_shot` closure.
 - Source reference: `NicEastvillage/Noob-Black-425`, `src/bot.py`, master blob `3d092c438d383f89fef1370a68a6350b1ee3ba0b`; MIT license. The Noob Black license notice must be retained with substantial redistributed portions.
 - Static source replacement only. No Python compile, RLBot launch, simulation, or in-game test has been run.
+
+
+## 21. Direct Noob Black wall intercept — no wall route (2026-12-13)
+- User rejected the prior `wall_approach`/King wall-plan replacement and reverted it. The desired behavior is only: when the predicted ball is actually travelling/settled at a wall, find a reachable contact at that wall and aim at the ball there. No separate route, reroute, reposition waypoint, or driving up/down the wall just to face goal.
+- Source: `NicEastvillage/Noob-Black-425` commit `9c8a02b5a81f1d4854cb2f6474b99dd83d3e0c6e`, `src/bot.py`, especially `shot_variables_wall()` and its `wall_shot()` contact execution. The Noob Black repository is MIT-licensed; retain its copyright/license attribution when redistributing substantial derived code.
+- `tools.find_wall_shot()` now scans 60 Hz prediction samples, requires actual wall contact (gap <=15), applies Noob's stable/rolling wall eligibility, dynamic goal target, 134.85 contact offset, wall jump-time, 120 Hz acceleration profile, gravity compensation, and unfolded geometry solely for reachability.
+- The finder returns Volt's regular `jump_shot`, not `wall_approach`. The routine aims at the real predicted ball with the inward wall normal and Noob wall jump-time. It bypasses shot patience so the selected wall-contact timestamp remains exact.
+- Removed the `wall_approach` class from `routines of volt`; agent selection now calls `find_wall_shot()`. Existing legacy teamplay checks for a routine named `wall_approach` are inert because no active finder constructs one.
+- The direct wall intercept is currently the Noob single-jump mode. Existing ordinary aerial finding remains unchanged; Noob's separate aerial fallback from `wall_shot()` has not been ported into this direct-contact finder.
+- Static source checks only. No Python compile, RLBot run, or in-game test has been performed.
