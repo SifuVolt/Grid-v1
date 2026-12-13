@@ -1573,7 +1573,7 @@ def find_wall_shot_candidate(agent, target, cap_=4):
     return aerial
 
 
-def find_wall_shot(agent, target, cap_=6):
+def find_wall_shot_legacy(agent, target, cap_=6):
     print(
         f"[WALL SHOT] Finder | "
         f"ball=({agent.ball.location.x:.0f}, "
