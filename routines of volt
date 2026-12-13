@@ -4698,7 +4698,7 @@ class wall_shot:
         # selected contact. Once airborne, keep the dedicated wall controller.
         local_ball = car.local(ball - car.location)
         facing = math.atan2(local_ball.y, local_ball.x)
-        if not self.jump_started and not car.airborne and T <= jump_time and abs(facing) <= math.pi / 2:
+        if not self.jump_started and (not car.airborne or attached) and T <= jump_time and abs(facing) <= math.pi / 2:
             agent.controller.jump = True
             self.jump_started = True
             self.jump_start_time = agent.time
@@ -4710,7 +4710,7 @@ class wall_shot:
             )
             return
 
-        if car.airborne:
+        if car.airborne and not attached:
             self.airborne_frames += 1
             local_contact = car.local(ball - car.location)
             angles = defaultPD(agent, local_contact, up=car.local(wall_normal))
