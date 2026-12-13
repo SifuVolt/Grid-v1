@@ -972,9 +972,6 @@ class Aerial:
         self.side_wall_launched = False
         self.wall_shot_active = False
         self.wall_shot_normal = None
-        self.wall_intercept = False
-        self.wall_intercept_normal = None
-        self.wall_intercept_surface = None
         self.aerial_committed = False
         self.immediate_launch = None
         self.aerial_launch_debug_time = -1.0
@@ -4712,6 +4709,9 @@ class jump_shot:
         self.patience_applied = False
         self.wall_shot_active = False
         self.wall_shot_normal = None
+        self.wall_intercept = False
+        self.wall_intercept_normal = None
+        self.wall_intercept_surface = None
         self.wall_plan_enabled = False
         self.wall_plan_mode = "single"
         self.wall_plan = None
@@ -5166,7 +5166,11 @@ class jump_shot:
 
         # Rust applies shot_patience once when the routine first owns the
         # intercept. Do not keep moving the committed intercept every packet.
-        if not getattr(self, "patience_applied", False):
+        if self.wall_intercept:
+            # Noob Black's wall intercept is tied to the exact predicted
+            # wall-contact slice; do not move it with shot patience.
+            self.patience_applied = True
+        elif not getattr(self, "patience_applied", False):
             self.intercept_time = self.patience.adjust(
                 agent, self.intercept_time, self.targets
             )
