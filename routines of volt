@@ -5293,9 +5293,10 @@ class jump_shot:
                     local_final_target,
                     up=agent.me.local(self.wall_shot_normal)
                 )
-                velocity = defaultThrottle(
+                defaultThrottle(
                     agent, drive_speed, wall_angles, local_final_target
                 )
+                velocity = agent.me.local(agent.me.velocity).x
             elif self.wall_intercept:
                 _, velocity = defaultDrive(
                     agent, drive_speed, drive_local_target
@@ -5379,9 +5380,20 @@ class jump_shot:
                 )
                 and local_offset_target.x > 0
             )
+            wall_ready = (
+                self.wall_intercept
+                and not agent.me.airborne
+                and T <= self.needed_jump_time
+                and (
+                    self.offset_target - agent.me.location
+                ).normalize().dot(agent.me.forward) >= 0
+            )
             normal_ready = (
-                (close_enough or aligned)
-                and T <= self.needed_jump_time * 1.08
+                wall_ready
+                or (
+                    (close_enough or aligned)
+                    and T <= self.needed_jump_time * 1.08
+                )
             )
 
             if normal_ready and runtime_reachable:
