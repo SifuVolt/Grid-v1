@@ -4455,6 +4455,63 @@ class WallShot:
             return 0.0, 1
         return -b / (2 * a) + math.sqrt(root), 1
 
+    @staticmethod
+    def noob_wall_ball_from_ground(origin, pos):
+        dx = 4096.0 - abs(pos.x)
+        dy = 5120.0 - abs(pos.y)
+        if dx < dy:
+            return Vector(
+                (1 if pos.x >= 0 else -1) * (4096.0 + pos.z),
+                pos.y, 0
+            )
+        return Vector(
+            pos.x, (1 if pos.y >= 0 else -1) * (5120.0 + pos.z), 0
+        )
+
+    @staticmethod
+    def noob_wall_ball_x_to_y(origin, pos):
+        dx = 4096.0 - abs(pos.x)
+        dy = 5120.0 - abs(pos.y)
+        if dx < dy:
+            return Vector(
+                (1 if pos.x >= 0 else -1) * 4096.0, pos.y, pos.z
+            )
+        origin_x = 1 if origin.x >= 0 else -1
+        return Vector(
+            origin_x * 4096.0,
+            (1 if pos.y >= 0 else -1) * (
+                5120.0 + abs(pos.x - origin_x * 4096.0)
+            ),
+            pos.z
+        )
+
+    @staticmethod
+    def noob_wall_ball_y_to_x(origin, pos):
+        dx = 4096.0 - abs(pos.x)
+        dy = 5120.0 - abs(pos.y)
+        if dx < dy:
+            origin_y = 1 if origin.y >= 0 else -1
+            return Vector(
+                (1 if pos.x >= 0 else -1) * (
+                    4096.0 + abs(pos.y - origin_y * 5120.0)
+                ),
+                origin_y * 5120.0,
+                pos.z
+            )
+        return Vector(
+            pos.x, (1 if pos.y >= 0 else -1) * 5120.0, pos.z
+        )
+
+    @staticmethod
+    def noob_wall_car_xwall(pos):
+        return Vector(
+            (1 if pos.x >= 0 else -1) * 4096.0, pos.y, pos.z
+        )
+
+    @staticmethod
+    def noob_wall_car_ywall(pos):
+        return Vector(pos.x, (1 if pos.y >= 0 else -1) * 5120.0, pos.z)
+
     @classmethod
     def adjust_aerial(cls, ball_location, shot_direction, approach_distance=155):
         """
@@ -5015,11 +5072,13 @@ class jump_shot:
                 agent.gravity.z
             )
 
+        wall_attached = False
+        wall_drive_target = None
+        wall_drive_car = None
         if self.wall_intercept:
             # Noob Black wall shot: aim directly from the predicted wall ball
-            # to the goal target. No wall-plan waypoint or unfolded coordinate
-            # is used by the controller; those coordinates were finder-only
-            # reachability measurements.
+            # to the goal target, then unfold only this contact point so the
+            # car can drive straight into/climb the selected wall.
             goal = agent.foe_goal.location
             target_height = (
                 470.0
@@ -5043,6 +5102,47 @@ class jump_shot:
             self.needed_jump_time = WallShot.noob_wall_jump_time(
                 wall_height
             )[0]
+
+            compensated_target = self.offset_target + Vector(
+                z=325.0 * self.needed_jump_time * self.needed_jump_time
+            )
+            car_location = agent.me.location
+            if car_location.z <= 50:
+                wall_drive_target = WallShot.noob_wall_ball_from_ground(
+                    car_location, compensated_target
+                )
+                wall_drive_car = car_location.flatten()
+            elif (
+                4096.0 - abs(car_location.x)
+                < 5120.0 - abs(car_location.y)
+            ):
+                wall_drive_target = WallShot.noob_wall_ball_x_to_y(
+                    car_location, compensated_target
+                )
+                wall_drive_car = WallShot.noob_wall_car_xwall(car_location)
+            else:
+                wall_drive_target = WallShot.noob_wall_ball_y_to_x(
+                    car_location, compensated_target
+                )
+                wall_drive_car = WallShot.noob_wall_car_ywall(car_location)
+
+            axis, wall_side = self.wall_intercept_surface
+            wall_attached = (
+                (
+                    axis == "x"
+                    and abs(car_location.x) > 3720
+                    and abs(agent.me.up.x) > 0.34
+                    and agent.me.up.x * car_location.x < 0
+                    and (1 if car_location.x >= 0 else -1) == wall_side
+                )
+                or (
+                    axis == "y"
+                    and abs(car_location.y) > 4740
+                    and abs(agent.me.up.y) > 0.34
+                    and agent.me.up.y * car_location.y < 0
+                    and (1 if car_location.y >= 0 else -1) == wall_side
+                )
+            )
         else:
             goal_shot_direction = (
                 goal_aim - self.ball_location
@@ -5086,21 +5186,29 @@ class jump_shot:
         if not self.jumping:
             t_j = T - self.needed_jump_time * 1.15
             final_target = (
-                self.offset_target.copy()
-                if self.wall_shot_active
-                else self.offset_target.copy().flatten()
+                wall_drive_target
+                if self.wall_intercept
+                else (
+                    self.offset_target.copy()
+                    if self.wall_shot_active
+                    else self.offset_target.copy().flatten()
+                )
             )
             if not self.wall_shot_active:
                 final_target = cap_in_field(agent, final_target)
 
-            # Drive directly toward the hitbox-aware contact target.
-            # The temporary flank/drive-out stage is intentionally disabled.
+            # Drive directly toward the actual contact target. For a Noob
+            # wall intercept, final_target is its unfolded representation of
+            # that same point, not a goal-facing reposition waypoint.
             drive_target = final_target
 
             if not self.wall_shot_active:
                 drive_target = cap_in_field(agent, drive_target)
             vf = agent.me.velocity + agent.gravity * T
-            if self.wall_shot_active:
+            if self.wall_intercept:
+                distance_remaining = wall_drive_target.dist(wall_drive_car)
+                drive_distance_remaining = distance_remaining
+            elif self.wall_shot_active:
                 distance_remaining = agent.me.location.dist(final_target)
                 drive_distance_remaining = agent.me.location.dist(drive_target)
             elif agent.me.airborne:
@@ -5116,6 +5224,12 @@ class jump_shot:
                 distance_remaining, drive_distance_remaining
             )
             speed_required = speed_distance_remaining / time_remaining
+            if self.wall_intercept:
+                speed_required = cap(
+                    distance_remaining / max(T - self.needed_jump_time, 0.12),
+                    500.0,
+                    2200.0
+                )
             ball_speed_toward_shot = agent.ball.velocity.dot(self.shot_vector)
 
             if (
@@ -5173,7 +5287,20 @@ class jump_shot:
                 math.atan2(drive_local_target.y, drive_local_target.x)
             )
 
-            if self.wall_shot_active and self.wall_shot_normal is not None:
+            if self.wall_intercept and wall_attached:
+                wall_angles = defaultPD(
+                    agent,
+                    local_final_target,
+                    up=agent.me.local(self.wall_shot_normal)
+                )
+                velocity = defaultThrottle(
+                    agent, drive_speed, wall_angles, local_final_target
+                )
+            elif self.wall_intercept:
+                _, velocity = defaultDrive(
+                    agent, drive_speed, drive_local_target
+                )
+            elif self.wall_shot_active and self.wall_shot_normal is not None:
                 wall_angles = defaultPD(
                     agent,
                     local_final_target,
