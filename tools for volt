@@ -215,8 +215,11 @@ def find_wall_shot(agent, target, cap_=5.0):
         sample = slices[i * 2]
         raw = sample.physics.location
         bpos = Vector(raw.x, raw.y, raw.z)
-        target_height = 470.0 if bpos.y * goal_side <= 0 else 300.0
-        target_pos = Vector(goal.x, goal.y, target_height)
+        goal_deviation = abs(bpos.y - goal.y)
+        target_height = goal_deviation * math.tan(
+            min(goal_deviation / 5120.0, 1.0) * math.pi / 4.0
+        )
+        target_pos = Vector(0.0, goal.y, target_height)
         shot_dir = (target_pos - bpos).normalize()
         if shot_dir.magnitude() < 0.001:
             continue
@@ -231,7 +234,8 @@ def find_wall_shot(agent, target, cap_=5.0):
         reachable = travel_d[driving] + travel_v[driving] * (charging - driving) / 120.0
         if single_time is None and reachable >= distance:
             if jump_time > 1.45:
-                wait_for_fall = t
+                if wait_for_fall < 0:
+                    wait_for_fall = t
             else:
                 single_time, single_slice = t, sample
 
