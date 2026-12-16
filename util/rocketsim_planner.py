@@ -76,11 +76,14 @@ class RocketSimPlanner:
         try:
             import RocketSim as rs
 
-            # Search only the elected attacker's own vehicle. Teammates are
-            # deliberately omitted so stationary teammate proxies cannot
-            # obstruct or distort the attacker's simulated approach.
-            players = [agent.me]
-            roster_signature = (int(agent.me.index),)
+            # Keep live teammates in the arena as moving bodies, but omit
+            # opponents entirely so attacker selection has no enemy-distance
+            # or enemy-collision gate.
+            players = [agent.me, *agent.friends]
+            roster_signature = (
+                int(agent.me.index),
+                tuple(sorted(int(player.index) for player in agent.friends)),
+            )
             if self.arena is not None and roster_signature == self.roster_signature:
                 return True
             if self.arena is not None:
