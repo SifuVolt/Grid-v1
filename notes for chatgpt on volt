@@ -1792,7 +1792,7 @@ Important validation limits:
 
 ## 25. RocketSim planner controller-fidelity and candidate coverage pass (2026-12-16)
 
-- Ported the current Volt `util.utils.defaultPD`, `steerPD`, `curvature`, `throttle_acceleration`, and the relevant `defaultThrottle` turn-speed/handbrake/boost-decision equations into the RocketSim rollout controller. The PD angular-rate axes match Volt's source: local angular Z for steering derivative, world Y/Z/X for pitch/yaw/roll derivatives. After launch, all jump/double-jump/aerial/wall modes now switch to the same shot-vector `defaultPD` orientation used by live execution.
+- Ported the current Volt `util.utils.defaultPD`, `steerPD`, `curvature`, `throttle_acceleration`, and the relevant `defaultThrottle` turn-speed/handbrake/boost-decision equations into the RocketSim rollout controller. The bridge converts Volt's local car angular velocity into RocketSim's world-space rigid-body state; rollout control then converts it back to Volt-local components. Pitch/yaw/roll derivatives use Volt's stored local Y/Z/X components, while the steer derivative reproduces Volt's additional `local()` transform. After launch, all jump/double-jump/aerial/wall modes switch to the same shot-vector `defaultPD` orientation used by live execution.
 - The rollout's requested speed is bounded from target distance and remaining rollout horizon, then passed through Volt's turn-curvature speed cap, throttle curve, handbrake condition, and boostless-distance estimate. Airborne control uses the same PD orientation terms and an alignment-gated boost. The state bridge also copies live ball angular velocity so RocketSim starts from the packet's spin state.
 - Ground, jump, double-jump, and aerial modes now each test centre, left-offset, and right-offset approaches. Wall mode remains a direct wall-surface approach.
 - Low wall contacts are no longer discarded solely because the ball centre is below 180 units; the wall candidate height floor is now 105 units.
@@ -1829,5 +1829,6 @@ Important validation limits:
   - `b6ce225`: execute that dodge at the planned time with a fixed 25 ms pulse (three 120 Hz simulation ticks).
   - `1ac89a5`, `a820903`: switch simulated airborne launch control to Volt's `defaultPD` shot-vector orientation (pitch/yaw/roll/steer) instead of the earlier simplified pitch/yaw approximation.
   - `2909f4c`: convert Volt's local car angular velocity back into world coordinates before setting RocketSim's rigid-body state.
+  - `e81e783`: match Volt's exact local angular-velocity derivative semantics in both approach and airborne PD.
   - `9041818`: preserve the cached plan's original absolute intercept timestamp so the live countdown continues between full rollouts.
 - Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
