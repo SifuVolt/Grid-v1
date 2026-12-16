@@ -598,8 +598,8 @@ class RocketSimPlanner:
             # Prefer RocketSim's own per-car collision record so a teammate
             # touching the ball cannot be mistaken for our selected car.
             hit_info = getattr(own_state, "ball_hit_info", None)
-            if hit_info is not None:
-                own_touch = bool(getattr(hit_info, "is_valid", False))
+            if hit_info is not None and hasattr(hit_info, "is_valid"):
+                own_touch = bool(hit_info.is_valid)
             else:
                 # Compatibility fallback for bindings without BallHitInfo.
                 own_touch = separation < 255.0 and velocity_change > 45.0
