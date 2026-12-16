@@ -244,6 +244,9 @@ class RocketSimPlanner:
         ball_state = self.rs.BallState()
         ball_state.pos = self.rs.Vec(*_xyz(agent.ball.location))
         ball_state.vel = self.rs.Vec(*_xyz(agent.ball.velocity))
+        ball_angular_velocity = getattr(agent.ball, "angular_velocity", None)
+        if ball_angular_velocity is not None:
+            ball_state.ang_vel = self.rs.Vec(*_xyz(ball_angular_velocity))
         self.arena.ball.set_state(ball_state)
 
     def _goal_data(self, agent):
