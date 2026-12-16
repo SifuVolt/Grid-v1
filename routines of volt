@@ -7178,10 +7178,14 @@ class rocketsim_shot:
             wall_launch_ready = (
                 self.mode != "wall" or attached_wall
             )
+            ground_or_wall_contact = (
+                not car.airborne
+                or (self.mode == "wall" and attached_wall)
+            )
             if (
                 self.jump_started is None
                 and wall_launch_ready
-                and not car.airborne
+                and ground_or_wall_contact
                 and distance <= launch_distance
                 and time_remaining <= launch_window
             ):
