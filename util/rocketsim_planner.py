@@ -76,11 +76,11 @@ class RocketSimPlanner:
         try:
             import RocketSim as rs
 
-            players = [agent.me, *agent.friends]
-            roster_signature = (
-                int(agent.me.index),
-                tuple(sorted(int(player.index) for player in agent.friends)),
-            )
+            # Search only the elected attacker's own vehicle. Teammates are
+            # deliberately omitted so stationary teammate proxies cannot
+            # obstruct or distort the attacker's simulated approach.
+            players = [agent.me]
+            roster_signature = (int(agent.me.index),)
             if self.arena is not None and roster_signature == self.roster_signature:
                 return True
             if self.arena is not None:
@@ -169,9 +169,11 @@ class RocketSimPlanner:
         ) or (
             abs(player.up.y) > 0.35 and abs(player.location.y) > 4700
         )
+        world_contact = not bool(player.airborne) or wall_contact
         optional = {
             "is_on_ground": not bool(player.airborne),
-            "has_world_contact": not bool(player.airborne) or wall_contact,
+            "has_world_contact": world_contact,
+            "wheels_with_contact": (world_contact,) * 4,
             "has_jumped": bool(getattr(player, "has_jumped", False)),
             "has_double_jumped": bool(getattr(player, "has_double_jumped", False)),
             "has_flipped": bool(getattr(player, "has_dodged", False)),
@@ -179,6 +181,8 @@ class RocketSimPlanner:
         for name, value in optional.items():
             if hasattr(state, name):
                 setattr(state, name, value)
+        if hasattr(state, "world_contact_normal") and world_contact:
+            state.world_contact_normal = rs.Vec(*_xyz(player.up))
         return state
 
     def _reset(self, agent):
