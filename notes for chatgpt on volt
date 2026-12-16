@@ -1834,3 +1834,11 @@ Important validation limits:
   - `e9caa5b`: base simulated jump-shot dodge eligibility on the selected outgoing shot vector and match the live 205-unit contact-distance gate.
   - `9041818`: preserve the cached plan's original absolute intercept timestamp so the live countdown continues between full rollouts.
 - Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
+
+
+## 26. RocketSim Python import name correction (2026-12-17)
+
+- Runtime reported `[ROCKETSIM] unavailable: ModuleNotFoundError: No module named 'RocketSim'`.
+- The installed distribution is `rocketsim` (lowercase), and the planner had attempted `import RocketSim as rs` (uppercase). Changed the import to `import rocketsim as rs`.
+- This is a targeted import-name correction only; it does not prove that the user's active interpreter has the package installed. If the error changes to `No module named 'rocketsim'`, install RocketSim into the exact interpreter used by Volt's launcher (`python -m pip install rocketsim==2.2.1`, with that interpreter).
+- Not yet locally compiled or runtime-tested. User must pull/copy the commit before testing.
