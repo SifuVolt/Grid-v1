@@ -7243,6 +7243,8 @@ class rocketsim_shot:
                     self.mode == "jump"
                     and distance < 205
                     and time_remaining < 0.12
+                    and local_aim.x > 0
+                    and abs(Vector(x=1).angle2D(local_aim)) < 0.174
                 ):
                     agent.controller.jump = True
                     agent.controller.pitch = -1.0
