@@ -1764,7 +1764,7 @@ Important validation limits:
 - Implementation commit: `49bc21fda119b876ea28d5f95046685600ae9842`.
 
 
-## 21. RocketSim-native shot planner — first integrated pass (2026-12-16)
+## 24. RocketSim-native shot planner — first integrated pass (2026-12-16)
 
 - The user confirmed that the four authoritative Volt source files are represented under different names/layout on GitHub. Follow the local imports: the instructions/decision file is local `main.py`; it imports `util.routines`, `util.tools`, `util.utils`, and `util.agent`. Do not infer local filenames from GitHub's display names.
 - Added `util/rocketsim_planner.py`. It lazily imports RocketSim, loads the local `collision_meshes` folder (or `RS_COLLISION_MESHES`), builds one reusable Soccar arena, maps Volt car/ball state into RocketSim, and rebuilds the arena if the teammate roster changes.
@@ -1790,7 +1790,7 @@ Important validation limits:
 - Before further tuning, fetch the latest versions of the four authoritative source files and this handoff. Do not claim this pass works in-game until the user tests it locally.
 
 
-## 22. RocketSim planner controller-fidelity and candidate coverage pass (2026-12-16)
+## 25. RocketSim planner controller-fidelity and candidate coverage pass (2026-12-16)
 
 - Ported the current Volt `util.utils.defaultPD`, `steerPD`, `curvature`, `throttle_acceleration`, and the relevant `defaultThrottle` turn-speed/handbrake/boost-decision equations into the RocketSim rollout controller. The PD angular-rate axes now match Volt's source: local angular Z for steering derivative, world Y/Z/X for pitch/yaw/roll derivatives.
 - The rollout's requested speed is bounded from target distance and remaining rollout horizon, then passed through Volt's turn-curvature speed cap, throttle curve, handbrake condition, and boostless-distance estimate. Airborne control uses the same PD orientation terms and an alignment-gated boost.
