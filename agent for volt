@@ -397,7 +397,8 @@ class VirxERLU(Bot):
                     "jump_shot",
                     "double_jump",
                     "ground_shot",
-                    "short_shot"
+                    "short_shot",
+                    "rocketsim_shot"
                 } or committed_jump_shot or committed_aerial:
                     self.shooting = True
                 else:
