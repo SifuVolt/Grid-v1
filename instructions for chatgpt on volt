@@ -1,5 +1,6 @@
 from util import routines, tools, utils
 from util.agent import Vector, VirxERLU
+from util.rocketsim_planner import RocketSimPlanner
 
 import json
 import math
@@ -14,6 +15,7 @@ class Bot(VirxERLU):
     # Wiki -> https\://github.com/VirxEC/VirxERLU/wiki
     def init(self):
         # NOTE This method is ran only once, and it's when the bot starts up
+        self.rocketsim_planner = RocketSimPlanner()
 
         # This is a shot between the opponent's goal posts
         # NOTE When creating these, it must be a tuple of (left_target, right_target)
@@ -584,50 +586,12 @@ class Bot(VirxERLU):
             ):
                 return None, 0.0, 10.0, "NO_SHOT"
 
-        # In the first quarter of our half, favour the earliest
-        # reachable touch over a cleaner, later attacking contact.
-        transition_followup_active = self.is_transition_followup_active()
-        fast_intercept_zone = (
-            transition_followup_active or 0 < ball.y * side <= 1280
-        )
-
-        if fast_intercept_zone:
-            earliest_time = self.time + (
-                0.03 if transition_followup_active else 0.10
-            )
-            shot = routines.fast_intercept_finder().find(
-                self, earliest_time=earliest_time
-            )
-            if shot is not None:
-                shot_type = "ANY_SHOT_FOUND"
-
-        # Outside that zone, retain the normal goal-directed shot planner.
-        elif ball.y * side < 640:
-            shot = tools.find_shot(self, self.foe_goal_shot)
-
-            if shot is not None:
-                shot_type = "SHOT_FOUND"
-
-        # Only fall back to a general touch when a targeted shot isn't available.
-        if (
-            shot is None
-            and not fast_intercept_zone
-            and ball.y * side < self.me.location.y * side
-        ):
-            left_post = self.friend_goal.left_post
-            right_post = self.friend_goal.right_post
-
-            goal_width_direction = (
-                right_post - left_post
-            ).normalize()
-            anti_target = (
-                right_post + goal_width_direction * 150,
-                left_post - goal_width_direction * 150
-            )
-            shot = tools.find_any_shot(self)
-
-            if shot is not None:
-                shot_type = "ANY_SHOT_FOUND"
+        # RocketSim owns intercept selection and shot-mode selection for the
+        # elected challenger. No legacy finder is consulted after this point.
+        plan = self.rocketsim_planner.find_plan(self)
+        if plan is not None:
+            shot = routines.rocketsim_shot(plan)
+            shot_type = "SHOT_FOUND"
 
         if shot is None:
             return None, 0.0, 10.0, "NO_SHOT"
@@ -1368,7 +1332,8 @@ class Bot(VirxERLU):
             "Aerial",
             "Redirect",
             "wall_approach",
-            "short_shot"
+            "short_shot",
+            "rocketsim_shot"
         }
 
         # A candidate alone does NOT count as a commitment.
