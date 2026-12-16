@@ -281,7 +281,7 @@ class RocketSimPlanner:
 
         return target, direction
 
-    def _controls(self, sim_car, target, ball_pos, mode, tick, state):
+    def _controls(self, agent, sim_car, target, ball_pos, mode, tick, state):
         rs = self.rs
         car_state = sim_car.get_state()
         car_pos = _xyz(car_state.pos)
@@ -340,7 +340,7 @@ class RocketSimPlanner:
 
         distance = _distance(car_pos, target)
         speed = math.sqrt(_dot(car_vel, car_vel))
-        car_speed = local_velocity_x = local_target[0] * 0.0 + _dot(car_vel, forward)
+        car_speed = _dot(car_vel, forward)
 
         on_ground = bool(getattr(car_state, "is_on_ground", False))
         drive_surface_contact = on_ground or (
@@ -446,7 +446,7 @@ class RocketSimPlanner:
                 controls.boost = (
                     target_speed > 0
                     and angle_to_target < 0.45
-                    and speed_error > 0.0
+                    and speed_error > float(agent.boost_accel) / 20.0
                     and boostless_speed < target_speed - 50.0
                     and float(car_state.boost) > 1.0
                 )
@@ -567,7 +567,7 @@ class RocketSimPlanner:
             for index, sim_car in self.sim_cars.items():
                 if index == agent.me.index:
                     sim_car.set_controls(
-                        self._controls(own, target, ball_pos, mode, tick, state)
+                        self._controls(agent, own, target, ball_pos, mode, tick, state)
                     )
                 else:
                     sim_car.set_controls(self.rs.CarControls())
