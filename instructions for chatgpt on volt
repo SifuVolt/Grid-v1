@@ -1996,7 +1996,7 @@ class Bot(VirxERLU):
             active_routine = self.stack[0]
             committed_active_shot = active_routine.__class__.__name__ in {
                 "ground_shot", "jump_shot", "elevated_shot", "double_jump",
-                "Aerial", "Redirect", "side_shot"
+                "Aerial", "Redirect", "side_shot", "rocketsim_shot"
             }
 
         # RedUtils AerialShot becomes uninterruptible as soon as its launch
@@ -2034,36 +2034,21 @@ class Bot(VirxERLU):
             "jump_shot",
             "double_jump",
             "Aerial",
-            "Redirect"
+            "Redirect",
+            "rocketsim_shot"
         }
 
         shot = self.teamplay_shot
 
-        # The cached teamplay candidate may be a later ground shot.
-        # Recheck the live prediction first so a reachable wall touch
-        # can replace it instead of waiting for the ball to fall.
-        wall_allowed = (
-            not self.friends
-            or self.get_grid_active_challenger() == self.me.index
-        )
-        if wall_allowed:
-            wall_drive = tools.find_wall_drive(self)
-            if wall_drive is not None:
-                shot = wall_drive
-        elif self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5:
-            self._last_wall_drive_gate_debug = self.time
-            print(
-                f"[WALL DRIVE SKIP] team-role gate | "
-                f"player={self.me.index} "
-                f"active_challenger={self.get_grid_active_challenger()} "
-                f"friends={len(self.friends)}",
-                flush=True
-            )
+        # RocketSim now owns wall as well as floor intercept selection.
+        # Do not let the legacy wall finder replace its selected plan.
 
         if shot is not None:
             is_wall_drive = shot.__class__.__name__ == "wall_approach"
+            is_rocketsim_shot = shot.__class__.__name__ == "rocketsim_shot"
             should_commit = (
                 is_wall_drive
+                or is_rocketsim_shot
                 or self.should_commit_to_shot(
                     self.teamplay_score,
                     self.teamplay_contact_time
@@ -2087,7 +2072,8 @@ class Bot(VirxERLU):
                     "side_shot",
                     "Aerial",
                     "Redirect",
-                    "wall_approach"
+                    "wall_approach",
+                    "rocketsim_shot"
                 }
 
                 if current_name in ordinary_shots:
@@ -2106,7 +2092,7 @@ class Bot(VirxERLU):
             else:
                 if (
                     not committed_routine_lock
-                    and shot.__class__.__name__ != "wall_approach"
+                    and shot.__class__.__name__ not in {"wall_approach", "rocketsim_shot"}
                     and routines.half_flip_manager.request_for_shot(self, shot)
                 ):
                     return
@@ -2129,7 +2115,8 @@ class Bot(VirxERLU):
                             "double_jump",
                             "side_shot",
                             "Aerial",
-                            "Redirect"
+                            "Redirect",
+                            "rocketsim_shot"
                         }
 
                         # Don't cancel an ordinary shot just because a
@@ -2168,82 +2155,26 @@ class Bot(VirxERLU):
             or self.get_grid_active_challenger() == self.me.index
         )
 
-        # Prefer a reachable wall drive over waiting for a later ground shot.
-        wall_drive = (
-            tools.find_wall_drive(self)
-            if can_take_first_challenge
-            else None
-        )
-        if (
-            not can_take_first_challenge
-            and self.time - getattr(self, "_last_wall_drive_gate_debug", -999.0) >= 0.5
-        ):
-            self._last_wall_drive_gate_debug = self.time
-            print(
-                f"[WALL DRIVE SKIP] first-challenge gate | "
-                f"player={self.me.index} "
-                f"active_challenger={self.get_grid_active_challenger()} "
-                f"friends={len(self.friends)}",
-                flush=True
-            )
-
+        # update_teamplay() already ran the RocketSim search. The selected
+        # challenger must not fall back to Volt's legacy intercept finders.
         fast_intercept_searched = (
-            fast_intercept_zone and can_take_first_challenge
+            can_take_first_challenge or self.defensive_emergency()
         )
-
-        if wall_drive is not None:
-            shot = wall_drive
-        elif fast_intercept_searched:
-            earliest_time = self.time + (
-                0.03 if transition_followup_active else 0.10
-            )
-            shot = routines.fast_intercept_finder().find(
-                self, earliest_time=earliest_time
-            )
-
-        elif ball_depth < 640 and can_take_first_challenge:
-            shot = tools.find_shot(self, self.foe_goal_shot)
 
 
 
         # TODO Using an anti-target here could be cool - do to this, pass in a target tuple that's (right_target, left_target) (instead of (left, right)) into tools.find_shot (NOT tools.find_any_shot)
         # TODO When possible, we might want to take a little bit more time to shot the ball anywhere in the opponent's end - this target should probably be REALLY LONG AND HIGH!
         # If we're behind the ball and we couldn't find a shot on target
-        if (
-            shot is None
-            and (
-                not fast_intercept_searched
-                or transition_followup_active
-            )
-            and (
-                len(self.friends) < 2
-                or self.get_grid_active_challenger() == self.me.index
-                or self.defensive_emergency()
-            )
-        ):
-            # Find a shot, but without a target - double_jump, jump_shot, and ground_shot are automatically disabled if we're airborne.
-            shot = tools.find_any_shot(self)
-
-        # Last-resort team option: if neither a goal shot nor a useful
-        # untargeted shot exists, try to send the ball ahead of a teammate.
-        # This is intentionally outside teamplay decision-making and does
-        # not override an existing teamplay shot or the cover-role guard.
-        if (
-            shot is None
-            and self.friends
-            and (
-                len(self.friends) < 2
-                or self.get_grid_active_challenger() == self.me.index
-                or self.defensive_emergency()
-            )
-        ):
-            shot = tools.find_pass_shot(self)
+        # A missing RocketSim plan remains a missing plan; do not substitute
+        # a legacy parser result or pass-shot guess for the elected attacker.
 
         # If we found a shot
         if shot is not None:
 
             if (
                 not committed_routine_lock
+                and shot.__class__.__name__ != "rocketsim_shot"
                 and routines.half_flip_manager.request_for_shot(self, shot)
             ):
                 return
@@ -2267,7 +2198,8 @@ class Bot(VirxERLU):
                         "side_shot",
                         "Aerial",
                         "Redirect",
-                        "wall_approach"
+                        "wall_approach",
+                        "rocketsim_shot"
                     }
 
                     # Don't cancel an ordinary shot just because a
@@ -2300,7 +2232,8 @@ class Bot(VirxERLU):
         # the shot action and fall through into ordinary driving/defence.
         active_shot_names = {
             "ground_shot", "jump_shot", "elevated_shot",
-            "double_jump", "Aerial", "Redirect", "side_shot"
+            "double_jump", "Aerial", "Redirect", "side_shot",
+            "rocketsim_shot"
         }
         if (
             shot is None
@@ -2332,7 +2265,11 @@ class Bot(VirxERLU):
                     or self.get_grid_active_challenger() == self.me.index
                 )
             ):
-                challenge = tools.find_any_shot(self)
+                plan = self.rocketsim_planner.find_plan(self)
+                challenge = (
+                    routines.rocketsim_shot(plan)
+                    if plan is not None else None
+                )
 
                 if challenge is not None:
                     self.push(challenge)
