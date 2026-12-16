@@ -7088,6 +7088,18 @@ class rocketsim_shot:
         self.intercept_time = float(self.plan["intercept_time"])
 
     def _predicted_ball(self, agent, time_remaining):
+        # Follow the exact contact point selected by the RocketSim rollout.
+        # The strategy refreshes this plan every 0.20 s until launch; after
+        # launch, the frozen contact point keeps execution on that trajectory.
+        contact_position = self.plan.get("contact_position")
+        if contact_position is not None:
+            return Vector(
+                x=contact_position[0],
+                y=contact_position[1],
+                z=contact_position[2]
+            )
+
+        # Compatibility fallback for incomplete/older plan payloads.
         ball_slice = _safe_prediction_slice(
             agent, max(0.0, time_remaining), round_up=True
         )
