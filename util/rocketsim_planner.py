@@ -790,9 +790,14 @@ class RocketSimPlanner:
             "required_jump_time": candidate.get("double_jump_time"),
         }
         candidate_ball = tuple(candidate["ball_location"])
-        target, direction = self._contact_target(
+        default_target, direction = self._contact_target(
             agent, candidate_ball, mode, 0
         )
+        target = candidate.get("contact_approach_target")
+        if target is None:
+            target = default_target
+        else:
+            target = tuple(target)
 
         touched = False
         contact_tick = None
@@ -804,6 +809,10 @@ class RocketSimPlanner:
         for tick in range(0, max_ticks, ROLLOUT_STRIDE):
             ball_state = self.arena.ball.get_state()
             ball_pos = _xyz(ball_state.pos)
+            preimpact_ball_pos = _add(
+                ball_pos,
+                _mul(_xyz(ball_state.vel), ROLLOUT_STRIDE / TICK_RATE)
+            )
 
             for index, sim_car in self.sim_cars.items():
                 if tick < CONTROL_DELAY_TICKS:
@@ -837,7 +846,11 @@ class RocketSimPlanner:
 
             if own_touch:
                 contact_elapsed = (tick + ROLLOUT_STRIDE) / TICK_RATE
-                position_error = _distance(current_ball_pos, candidate_ball)
+                # Compare the predicted contact point against the ball's
+                # pre-impact position, not its already-deflected post-hit state.
+                position_error = _distance(
+                    preimpact_ball_pos, candidate_ball
+                )
                 time_error = abs(contact_elapsed - candidate_time)
 
                 # Require the simulated touch to match the parser's
