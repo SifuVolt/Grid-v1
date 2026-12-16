@@ -619,6 +619,10 @@ class RocketSimPlanner:
 
         if not touched:
             return None
+        if mode != "ground" and state["jump_start"] is None:
+            # Do not label an ordinary drive-through touch as a jump/aerial
+            # candidate if the rollout never actually executed its launch.
+            return None
 
         # Let the simulated ball travel after contact without further steering.
         for sim_car in self.sim_cars.values():
@@ -642,6 +646,10 @@ class RocketSimPlanner:
             "approach_side": approach_side,
             "intercept_time": float(agent.time) + contact_time,
             "contact_time": contact_time,
+            "launch_time": (
+                float(agent.time) + state["jump_start"] / TICK_RATE
+                if state["jump_start"] is not None else None
+            ),
             "contact_position": contact_pos,
             "shot_direction": contact_direction,
             "score": score,
