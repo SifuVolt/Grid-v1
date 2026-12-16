@@ -1,6 +1,109 @@
 from util.routines import Aerial, WallShot, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
 from util.utils import Vector, math, side, cap
 
+def _double_jump_candidate_is_viable(agent, ball_location, intercept_time, targets):
+    """Reject parser double-jumps unless Grid predicts a real second-jump need."""
+    try:
+        from util.grid_double_jump import double_jump_candidate_reachable
+
+        return double_jump_candidate_reachable(
+            agent, ball_location, intercept_time, targets
+        )
+    except Exception as exc:
+        if not getattr(agent, "_double_jump_check_error_logged", False):
+            print(
+                f"[DOUBLE JUMP CHECK] fallback rejected: "
+                f"{type(exc).__name__}: {exc}",
+                flush=True
+            )
+            try:
+                agent._double_jump_check_error_logged = True
+            except Exception:
+                pass
+        return None
+
+
+def _aerial_candidate_is_viable(
+    agent, intercept_time, ball_location, ball_velocity, targets, fast_aerial
+):
+    """Run the same Party Cannon launch-feasibility check used by Aerial.run."""
+    ball = Vector(*ball_location)
+    time_remaining = float(intercept_time) - float(agent.time)
+    if time_remaining <= 0:
+        return False
+
+    # A side-wall route has its own climb/launch planner. Leave those cases
+    # to Aerial.run rather than rejecting them with the floor-turn model.
+    side_wall_gap = 4096.0 - abs(ball.x) - 92.75
+    if 0.0 <= side_wall_gap <= 700.0 and ball.z >= 300.0:
+        return True
+
+    try:
+        routine = Aerial(intercept_time, targets, fast_aerial)
+        velocity = Vector(*ball_velocity)
+        shot_direction = routine._party_cannon_shot_direction(
+            agent, ball, velocity, time_remaining
+        )
+        hitbox_half_length = float(
+            getattr(agent.me.hitbox, "length", 118.01)
+        ) * 0.5
+        shot_direction, _wall_normal, _wall_clearance = (
+            WallShot.adjust_aerial(
+                ball,
+                shot_direction,
+                approach_distance=92.75 + hitbox_half_length
+            )
+        )
+        contact_target = routine._party_cannon_hitbox_target(
+            agent, ball, shot_direction
+        )
+        if contact_target.z <= 300.0:
+            return False
+
+        if agent.me.airborne:
+            turn_first = False
+        else:
+            velocity_flat = agent.me.velocity.flatten()
+            target_direction = (
+                contact_target - agent.me.location
+            ).flatten().normalize()
+            velocity_speed = velocity_flat.magnitude()
+            velocity_angle = 0.0
+            if velocity_speed > 1.0 and target_direction.magnitude() > 0.001:
+                velocity_angle = math.acos(cap(
+                    velocity_flat.normalize().dot(target_direction),
+                    -1.0,
+                    1.0
+                ))
+            immediate_launch = (
+                velocity_angle < 0.6 or velocity_speed < 500.0
+            )
+            turn_first = not immediate_launch
+
+        candidate = routine._party_cannon_best_aerial_candidate(
+            agent,
+            contact_target,
+            time_remaining,
+            turn_first=turn_first
+        )
+        return candidate is not None
+
+    except Exception as exc:
+        if not getattr(agent, "_aerial_preflight_error_logged", False):
+            print(
+                f"[AERIAL PREFLIGHT] deferred to runtime controller: "
+                f"{type(exc).__name__}: {exc}",
+                flush=True
+            )
+            try:
+                agent._aerial_preflight_error_logged = True
+            except Exception:
+                pass
+        # The live Aerial routine still performs its own launch validation.
+        return True
+
+
+
 
 
 def wall_surface_for_ball(loc, max_gap=650.0, team=None):
@@ -1249,18 +1352,36 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             ):
                 if candidates:
                     break
-                fast_aerial["targets"] = None
-                return Aerial(
-                    intercept_time,
-                    None,
-                    fast_aerial["fast"]
-                )
+                if _aerial_candidate_is_viable(
+                    agent, intercept_time, ball_location,
+                    ball_info[1], None, fast_aerial["fast"]
+                ):
+                    fast_aerial["targets"] = None
+                    return Aerial(
+                        intercept_time,
+                        None,
+                        fast_aerial["fast"]
+                    )
 
         if shot.get("found") != 1:
             continue
 
         shot_type = int(shot.get("shot_type", -1))
         if shot_type not in (0, 1, 2, 3):
+            continue
+
+        double_jump_plan = None
+        if shot_type == 2:
+            double_jump_plan = _double_jump_candidate_is_viable(
+                agent, ball_location, intercept_time, targets
+            )
+            if double_jump_plan is None:
+                continue
+
+        if shot_type == 3 and not _aerial_candidate_is_viable(
+            agent, intercept_time, ball_location, ball_info[1],
+            targets, bool(shot.get("fast", False))
+        ):
             continue
 
         # At very low boost, a single-jump shot must leave enough time for
@@ -1303,11 +1424,16 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         candidates.append({
             "intercept_time": intercept_time,
             "time_remaining": time_remaining,
+            "sim_time_remaining": intercept_time - agent.time,
             "ball_location": ball_location,
             "ball_velocity": ball_info[1],
             "shot_type": shot_type,
             "targets": best_targets,
             "fast": bool(shot.get("fast", False)),
+            "double_jump_time": (
+                double_jump_plan["jump_time"]
+                if double_jump_plan is not None else None
+            ),
         })
 
         # Emergency saves retain the old earliest-valid-intercept behaviour.
@@ -1479,14 +1605,30 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
                     )
                 )
             ):
-                fast_aerial["targets"] = None
-                return Aerial(
-                    intercept_time,
-                    None,
-                    fast_aerial["fast"]
-                )
+                if _aerial_candidate_is_viable(
+                    agent, intercept_time, ball_location,
+                    ball_info[1], None, fast_aerial["fast"]
+                ):
+                    fast_aerial["targets"] = None
+                    return Aerial(
+                        intercept_time,
+                        None,
+                        fast_aerial["fast"]
+                    )
 
         if shot.get("found") != 1:
+            continue
+
+        shot_type = int(shot.get("shot_type", -1))
+        if shot_type == 2 and _double_jump_candidate_is_viable(
+            agent, ball_location, intercept_time, None
+        ) is None:
+            continue
+
+        if shot_type == 3 and not _aerial_candidate_is_viable(
+            agent, intercept_time, ball_location, ball_info[1],
+            None, bool(shot.get("fast", False))
+        ):
             continue
 
         if not useful_non_aerial_shot(
