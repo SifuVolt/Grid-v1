@@ -583,12 +583,22 @@ class RocketSimPlanner:
             self.arena.step(ROLLOUT_STRIDE)
             current_ball = self.arena.ball.get_state()
             current_velocity = _xyz(current_ball.vel)
-            own_pos = _xyz(own.get_state().pos)
+            own_state = own.get_state()
+            own_pos = _xyz(own_state.pos)
             current_ball_pos = _xyz(current_ball.pos)
             velocity_change = _distance(current_velocity, previous_ball_velocity)
             separation = _distance(current_ball_pos, own_pos)
 
-            if not touched and separation < 255.0 and velocity_change > 45.0:
+            # Prefer RocketSim's own per-car collision record so a teammate
+            # touching the ball cannot be mistaken for our selected car.
+            hit_info = getattr(own_state, "ball_hit_info", None)
+            if hit_info is not None:
+                own_touch = bool(getattr(hit_info, "is_valid", False))
+            else:
+                # Compatibility fallback for bindings without BallHitInfo.
+                own_touch = separation < 255.0 and velocity_change > 45.0
+
+            if not touched and own_touch:
                 touched = True
                 contact_tick = tick + ROLLOUT_STRIDE
                 contact_ball_state = current_ball
