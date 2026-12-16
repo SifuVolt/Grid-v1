@@ -7164,11 +7164,23 @@ class rocketsim_shot:
 
         # Use the RocketSim-selected launch family, not the legacy shot
         # routines. Ground contacts remain drive-through contacts.
-        if self.mode in {"jump", "double_jump", "aerial"}:
-            launch_distance = 520.0 if self.mode == "aerial" else 390.0
-            launch_window = 1.25 if self.mode == "aerial" else 0.85
+        if self.mode in {"jump", "double_jump", "aerial", "wall"}:
+            launch_distance = (
+                520.0 if self.mode == "aerial"
+                else 300.0 if self.mode == "wall"
+                else 390.0
+            )
+            launch_window = (
+                1.25 if self.mode == "aerial"
+                else 0.75 if self.mode == "wall"
+                else 0.85
+            )
+            wall_launch_ready = (
+                self.mode != "wall" or attached_wall
+            )
             if (
                 self.jump_started is None
+                and wall_launch_ready
                 and not car.airborne
                 and distance <= launch_distance
                 and time_remaining <= launch_window
