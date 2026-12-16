@@ -329,13 +329,13 @@ class RocketSimPlanner:
             yaw_error, -local_angular_velocity[2] * 0.01
         )
         controls.pitch = _steer_pd(
-            target_angles[0], local_angular_velocity[1] / 4.0
+            target_angles[0], angular_velocity[1] / 4.0
         )
         controls.yaw = _steer_pd(
-            yaw_error, -local_angular_velocity[2] / 4.0
+            yaw_error, -angular_velocity[2] / 4.0
         )
         controls.roll = _steer_pd(
-            target_angles[2], local_angular_velocity[0] / 4.0
+            target_angles[2], angular_velocity[0] / 4.0
         )
 
         distance = _distance(car_pos, target)
