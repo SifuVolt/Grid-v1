@@ -57,6 +57,39 @@ def _flat_normal(value):
     return value[0] / length, value[1] / length, 0.0
 
 
+def _sign(value):
+    return -1 if value < 0 else 1 if value > 0 else 0
+
+
+def _steer_pd(angle, rate):
+    # Exact Volt utils.steerPD curve.
+    return _clamp(((35.0 * (angle + rate)) ** 3) / 10.0, -1.0, 1.0)
+
+
+def _curvature(speed):
+    speed = abs(speed)
+    if 0 <= speed < 500:
+        return 0.0069 - 5.84e-6 * speed
+    if 500 <= speed < 1000:
+        return 0.00561 - 3.26e-6 * speed
+    if 1000 <= speed < 1500:
+        return 0.0043 - 1.95e-6 * speed
+    if 1500 <= speed < 1750:
+        return 0.003025 - 1.1e-7 * speed
+    if 1750 <= speed < 2500:
+        return 0.0018 - 0.4e-7 * speed
+    return 0.0
+
+
+def _throttle_acceleration(speed):
+    speed = abs(speed)
+    if speed >= 1410:
+        return 0.0
+    if speed < 1400:
+        return (-36.0 / 35.0) * speed + 1600.0
+    return -16.0 * (speed - 1400.0) + 160.0
+
+
 class RocketSimPlanner:
     """Search a small, bounded set of RocketSim control rollouts per replan."""
 
@@ -253,54 +286,177 @@ class RocketSimPlanner:
         car_state = sim_car.get_state()
         car_pos = _xyz(car_state.pos)
         car_vel = _xyz(car_state.vel)
+        angular_velocity = _xyz(car_state.ang_vel)
         forward = _xyz(sim_car.get_forward_dir())
+        right = _xyz(sim_car.get_right_dir())
+        up = _xyz(sim_car.get_up_dir())
         to_target = _sub(target, car_pos)
-        flat_target = _flat_normal(to_target)
-        flat_forward = _flat_normal(forward)
 
-        if mode == "wall":
-            up = _xyz(sim_car.get_up_dir())
-            attached_wall = abs(up[0]) > 0.35 or abs(up[1]) > 0.35
-            if attached_wall:
-                up = _mul(up, 1.0 / max(1e-6, math.sqrt(_dot(up, up))))
-                target_tangent = _sub(to_target, _mul(up, _dot(to_target, up)))
-                forward_tangent = _sub(forward, _mul(up, _dot(forward, up)))
-                target_length = math.sqrt(_dot(target_tangent, target_tangent))
-                forward_length = math.sqrt(_dot(forward_tangent, forward_tangent))
-                if target_length > 1e-6 and forward_length > 1e-6:
-                    target_tangent = _mul(target_tangent, 1.0 / target_length)
-                    forward_tangent = _mul(forward_tangent, 1.0 / forward_length)
-                    cross_vector = (
-                        forward_tangent[1] * target_tangent[2] - forward_tangent[2] * target_tangent[1],
-                        forward_tangent[2] * target_tangent[0] - forward_tangent[0] * target_tangent[2],
-                        forward_tangent[0] * target_tangent[1] - forward_tangent[1] * target_tangent[0],
-                    )
-                    cross = _dot(up, cross_vector)
-                    dot = _clamp(_dot(forward_tangent, target_tangent), -1.0, 1.0)
-                    yaw_error = math.atan2(cross, dot)
-                else:
-                    yaw_error = 0.0
-            else:
-                cross = flat_forward[0] * flat_target[1] - flat_forward[1] * flat_target[0]
-                dot = _clamp(_dot(flat_forward, flat_target), -1.0, 1.0)
-                yaw_error = math.atan2(cross, dot)
-        else:
-            cross = flat_forward[0] * flat_target[1] - flat_forward[1] * flat_target[0]
-            dot = _clamp(_dot(flat_forward, flat_target), -1.0, 1.0)
-            yaw_error = math.atan2(cross, dot)
-        distance = _distance(car_pos, target)
-        speed = math.sqrt(_dot(car_vel, car_vel))
+        # Port Volt's defaultPD coordinate transform and cubic PD curves
+        # into the rollout so candidate approaches use the same controller.
+        local_target = (
+            _dot(to_target, forward),
+            _dot(to_target, right),
+            _dot(to_target, up),
+        )
+        local_angular_velocity = (
+            _dot(angular_velocity, forward),
+            _dot(angular_velocity, right),
+            _dot(angular_velocity, up),
+        )
+
+        attached_wall = (
+            abs(up[0]) > 0.35 and abs(car_pos[0]) > 3400.0
+        ) or (
+            abs(up[1]) > 0.35 and abs(car_pos[1]) > 4700.0
+        )
+        surface_up = up if mode == "wall" and attached_wall else (0.0, 0.0, 1.0)
+        local_up = (
+            _dot(surface_up, forward),
+            _dot(surface_up, right),
+            _dot(surface_up, up),
+        )
+
+        target_angles = (
+            math.atan2(local_target[2], local_target[0]),
+            math.atan2(local_target[1], local_target[0]),
+            math.atan2(local_up[1], local_up[2]),
+        )
+        yaw_error = target_angles[1]
 
         controls = rs.CarControls()
-        controls.steer = _clamp(yaw_error * 2.15, -1.0, 1.0)
-        controls.throttle = -1.0 if abs(yaw_error) > 2.25 and speed < 700 else 1.0
-        controls.handbrake = abs(yaw_error) > 1.25 and speed > 650
-        controls.boost = (
-            controls.throttle > 0
-            and abs(yaw_error) < 0.48
-            and speed < 2250
-            and float(car_state.boost) > 1
+        controls.steer = _steer_pd(
+            yaw_error, -local_angular_velocity[2] * 0.01
         )
+        controls.pitch = _steer_pd(
+            target_angles[0], local_angular_velocity[1] / 4.0
+        )
+        controls.yaw = _steer_pd(
+            yaw_error, -local_angular_velocity[2] / 4.0
+        )
+        controls.roll = _steer_pd(
+            target_angles[2], local_angular_velocity[0] / 4.0
+        )
+
+        distance = _distance(car_pos, target)
+        speed = math.sqrt(_dot(car_vel, car_vel))
+        car_speed = local_velocity_x = local_target[0] * 0.0 + _dot(car_vel, forward)
+
+        on_ground = bool(getattr(car_state, "is_on_ground", False))
+        drive_surface_contact = on_ground or (
+            mode == "wall" and attached_wall
+        )
+
+        if drive_surface_contact:
+            # Volt's defaultThrottle target-speed / turn-radius logic.
+            target_speed = _clamp(
+                distance / max(
+                    0.06,
+                    ROLLOUT_SECONDS - tick / TICK_RATE
+                ),
+                500.0,
+                2300.0,
+            )
+            angle_to_target = abs(yaw_error)
+            if target_speed < 0:
+                angle_to_target = math.pi - angle_to_target
+
+            if target_speed > 0 and local_target[0] > 0:
+                target_distance_sq = (
+                    local_target[0] ** 2 + local_target[1] ** 2
+                )
+                if target_distance_sq > 350.0 ** 2:
+                    required_curvature = (
+                        2.0 * abs(local_target[1]) / target_distance_sq
+                    )
+                    if required_curvature > 0.00015:
+                        turn_speed_limit = 0.0
+                        for candidate_speed in range(0, 2301, 25):
+                            if _curvature(candidate_speed) >= required_curvature:
+                                turn_speed_limit = float(candidate_speed)
+                            else:
+                                break
+                        target_speed = min(
+                            target_speed, max(450.0, turn_speed_limit)
+                        )
+
+            turn_curvature = _curvature(abs(car_speed))
+            turn_radius = (
+                1.0 / turn_curvature if turn_curvature > 0 else 0.0
+            )
+            angular_speed = math.sqrt(_dot(angular_velocity, angular_velocity))
+            if abs(local_target[1]) < turn_radius:
+                inside_turn = (
+                    math.hypot(
+                        local_target[0],
+                        local_target[1] + _sign(controls.steer) * turn_radius,
+                    ) < turn_radius
+                )
+            else:
+                inside_turn = abs(local_target[0]) < turn_radius
+
+            controls.handbrake = (
+                speed > 250.0
+                and speed < 1000.0
+                and inside_turn
+                and angular_speed >= min(speed / 500.0, 2.0)
+            )
+
+            if controls.handbrake:
+                if angle_to_target > 2.8:
+                    target_speed = min(abs(target_speed), 950.0) * _sign(target_speed)
+                    controls.steer = float(_sign(controls.steer))
+                    controls.handbrake = False
+                else:
+                    controls.steer = controls.yaw
+
+            speed_error = target_speed - car_speed
+            throttle_accel = _throttle_acceleration(car_speed)
+            if (
+                throttle_accel != 0
+                and (target_speed < 1410.0 or speed_error < -throttle_accel / 10.0)
+            ):
+                controls.throttle = _clamp(
+                    speed_error / throttle_accel, -1.0, 1.0
+                )
+            else:
+                controls.throttle = float(
+                    _sign(speed_error if abs(speed_error) > 117.0 else target_speed)
+                )
+
+            if not controls.handbrake:
+                available_distance = math.hypot(
+                    local_target[0], local_target[1]
+                )
+                boostless_speed = max(0.0, car_speed)
+                boostless_distance = 0.0
+                if target_speed > 0 and available_distance > 0:
+                    for _ in range(360):
+                        acceleration = _throttle_acceleration(boostless_speed)
+                        if boostless_speed >= target_speed - 50.0 or acceleration <= 0:
+                            break
+                        boostless_speed = min(
+                            target_speed,
+                            boostless_speed + acceleration / TICK_RATE,
+                        )
+                        boostless_distance += boostless_speed / TICK_RATE
+                        if boostless_distance >= available_distance:
+                            break
+
+                controls.boost = (
+                    target_speed > 0
+                    and angle_to_target < 0.45
+                    and speed_error > 0.0
+                    and boostless_speed < target_speed - 50.0
+                    and float(car_state.boost) > 1.0
+                )
+        else:
+            controls.throttle = 0.0
+            controls.boost = (
+                float(car_state.boost) > 1.0
+                and local_target[0] > 0.0
+                and abs(yaw_error) < 0.8
+            )
 
         height_delta = ball_pos[2] - car_pos[2]
         jump_start = state["jump_start"]
@@ -311,9 +467,7 @@ class RocketSimPlanner:
                 jump_start = tick
 
         if mode == "wall" and jump_start is None:
-            up = _xyz(sim_car.get_up_dir())
-            attached_to_wall = abs(up[0]) > 0.35 or abs(up[1]) > 0.35
-            if attached_to_wall and distance < 300 and height_delta > 100:
+            if attached_wall and distance < 300.0 and height_delta > 100.0:
                 state["jump_start"] = tick
                 jump_start = tick
 
@@ -325,7 +479,7 @@ class RocketSimPlanner:
                 controls.jump = True
 
             if mode == "jump" and state["dodge_start"] is None:
-                if elapsed >= 27 and distance < 215 and abs(yaw_error) < 0.65:
+                if elapsed >= 27 and distance < 215.0 and abs(yaw_error) < 0.65:
                     state["dodge_start"] = tick
 
             dodge_start = state["dodge_start"]
@@ -334,10 +488,16 @@ class RocketSimPlanner:
                 controls.pitch = -1.0
 
             if mode in ("double_jump", "aerial", "wall") and elapsed >= 30:
-                elevation = math.atan2(to_target[2], max(1.0, math.hypot(to_target[0], to_target[1])))
+                elevation = math.atan2(
+                    to_target[2],
+                    max(1.0, math.hypot(to_target[0], to_target[1])),
+                )
                 controls.pitch = _clamp(elevation * 1.8, -1.0, 1.0)
                 controls.yaw = _clamp(yaw_error * 1.8, -1.0, 1.0)
-                controls.boost = float(car_state.boost) > 1 and abs(yaw_error) < 0.8
+                controls.boost = (
+                    float(car_state.boost) > 1.0
+                    and abs(yaw_error) < 0.8
+                )
 
         return controls
 
