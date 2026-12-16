@@ -765,12 +765,28 @@ class double_jump:
             return direction.clamp2D(left, right)
 
         def double_jump_reachable(ball_location, direction):
-            # double_jump.run() aims its offset target at the ball's height;
-            # use that same vertical target when deciding whether a second
-            # jump is genuinely required.
+            # Rebuild the same goal-directed/contact-side target used by
+            # double_jump.run() before deciding whether a second jump is needed.
+            if self.goal_aim_point is None:
+                self.goal_aim_point = _relative_goal_aim_point(
+                    agent, self.targets
+                )
+            shot_vector = (
+                self.goal_aim_point - ball_location
+            ).flatten().normalize()
+            approach_target = _contact_approach_from_label(
+                ball_location,
+                shot_vector,
+                getattr(self, "contact_label", None),
+                agent.best_shot_value
+            )
+            target_height = (
+                approach_target.z
+                if approach_target is not None
+                else ball_location.z
+            )
             required_height = max(
-                0.0,
-                ball_location.z - agent.me.location.z
+                0.0, target_height - agent.me.location.z
             )
             jump_time, jump_amount = new_jump_time(
                 required_height, True
