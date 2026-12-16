@@ -477,7 +477,9 @@ class RocketSimPlanner:
                 jump_start = tick
 
         if mode == "wall" and jump_start is None:
-            if attached_wall and distance < 300.0 and height_delta > 100.0:
+            # On a side/back wall, world-Z difference is not a useful launch
+            # test: the car and ball can be level while the contact is valid.
+            if attached_wall and distance < 300.0:
                 state["jump_start"] = tick
                 jump_start = tick
 
