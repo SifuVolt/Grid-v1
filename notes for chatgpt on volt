@@ -1810,4 +1810,6 @@ Important validation limits:
   - `7b52e53`: remove foe-proximity-gated secondary challenge fallback.
   - `d41b71c`: correct the fallback shot direction.
   - `5b0d05f`: support RocketSim wheel-contact and dodge field variants.
+  - `602a671`: use RocketSim's per-car ball-hit record to confirm the selected car made contact.
+  - `67ee514`: distinguish floor contact from wall contact and set the corresponding surface normal.
 - Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
