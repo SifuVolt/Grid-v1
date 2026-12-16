@@ -649,9 +649,10 @@ class RocketSimPlanner:
         if agent.time - self.last_plan_time < REPLAN_INTERVAL:
             if self.cached_plan is None:
                 return None
-            cached = dict(self.cached_plan)
-            cached["intercept_time"] = agent.time + cached["contact_time"]
-            return cached
+            # Keep the original absolute contact timestamp while reusing
+            # the cached rollout. Re-basing it on every packet would freeze
+            # the live routine's time-to-contact until the next full search.
+            return dict(self.cached_plan)
 
         self.last_plan_time = agent.time
         try:
