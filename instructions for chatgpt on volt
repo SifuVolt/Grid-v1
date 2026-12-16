@@ -2166,6 +2166,21 @@ class Bot(VirxERLU):
                     self.push(shot)
             return
 
+        # Before launch, a RocketSim routine is valid only while the planner
+        # can still reproduce a feasible contact. Once launched, get_output()
+        # locks the routine and this cancellation path is not reached.
+        if (
+            shot is None
+            and not self.is_clear()
+            and self.stack[0].__class__.__name__ == "rocketsim_shot"
+            and getattr(self.stack[0], "jump_started", None) is None
+        ):
+            print(
+                "[ROCKETSIM] no feasible refreshed contact; cancelling pre-launch plan",
+                flush=True
+            )
+            self.clear()
+            self.shooting = False
 
         # When opponent reachability invalidates every refreshed shot,
         # don't let a stale jump/dodge routine fire anyway. Clear only
