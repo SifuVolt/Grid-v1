@@ -1821,5 +1821,6 @@ Important validation limits:
   - `1ffb1df`: drive live execution toward the RocketSim-selected contact position instead of substituting the RLBot prediction slice.
   - `3c2b718`: include the simulated shot direction in the plan payload.
   - `84f08d5`: use that selected shot direction for the live approach target.
+  - `3ddb6f3`: cancel an unlaunched RocketSim approach when the refreshed planner has no feasible contact.
   - `9041818`: preserve the cached plan's original absolute intercept timestamp so the live countdown continues between full rollouts.
 - Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
