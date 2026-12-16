@@ -852,6 +852,7 @@ class RocketSimPlanner:
             return None
         if not self._load(agent):
             return None
+        self.last_error = None
 
         if agent.time < self.last_refine_time:
             self.last_refine_time = -999.0
