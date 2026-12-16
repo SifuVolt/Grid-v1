@@ -392,6 +392,11 @@ class VirxERLU(Bot):
                     and getattr(routine, "aerial_committed", False)
                     for routine in self.stack
                 )
+                committed_rocketsim = any(
+                    routine.__class__.__name__ == "rocketsim_shot"
+                    and getattr(routine, "jump_started", None) is not None
+                    for routine in self.stack
+                )
 
                 if stack_routine_name in {
                     "jump_shot",
@@ -399,7 +404,7 @@ class VirxERLU(Bot):
                     "ground_shot",
                     "short_shot",
                     "rocketsim_shot"
-                } or committed_jump_shot or committed_aerial:
+                } or committed_jump_shot or committed_aerial or committed_rocketsim:
                     self.shooting = True
                 else:
                     self.shooting = False
@@ -409,7 +414,7 @@ class VirxERLU(Bot):
                     # but once launch commits they cannot be interrupted.
                     # The active stack routine (including nested dodge or
                     # recovery) still runs below.
-                    if not (committed_jump_shot or committed_aerial):
+                    if not (committed_jump_shot or committed_aerial or committed_rocketsim):
                         self.run_logic()
 
                 except Exception:
