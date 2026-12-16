@@ -14,7 +14,7 @@ from pathlib import Path
 BALL_RADIUS = 92.75
 TICK_RATE = 120
 ROLLOUT_SECONDS = 2.35
-ROLLOUT_STRIDE = 2
+ROLLOUT_STRIDE = 1
 REPLAN_INTERVAL = 0.20
 
 
@@ -314,7 +314,7 @@ class RocketSimPlanner:
             elapsed = tick - jump_start
             if elapsed < 24:
                 controls.jump = True
-            elif mode in ("double_jump", "aerial") and 27 <= elapsed < 30:
+            elif mode in ("double_jump", "aerial", "wall") and 27 <= elapsed < 30:
                 controls.jump = True
 
             if mode == "jump" and state["dodge_start"] is None:
