@@ -489,7 +489,10 @@ class RocketSimPlanner:
                 and abs(yaw_error) < 0.8
             )
 
-        height_delta = ball_pos[2] - car_pos[2]
+        target_height = (
+            target[2] if mode == "double_jump" else ball_pos[2]
+        )
+        height_delta = target_height - car_pos[2]
         jump_start = state["jump_start"]
         if mode == "double_jump" and jump_start is None:
             candidate_ticks = state.get("candidate_time_ticks", 0)
