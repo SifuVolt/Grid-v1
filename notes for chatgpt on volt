@@ -1824,5 +1824,6 @@ Important validation limits:
   - `3ddb6f3`: cancel an unlaunched RocketSim approach when the refreshed planner has no feasible contact.
   - `ed701d1`: include the rollout's actual jump-start timestamp in each non-ground plan and reject candidates that never launched.
   - `37a3569`, `509bdbd`: execute and refresh live launch timing from that simulated timestamp.
+  - `7855073`: prevent early routine termination based on distance to the approach waypoint; finish at the planned ball-contact radius or shortly after the intercept.
   - `9041818`: preserve the cached plan's original absolute intercept timestamp so the live countdown continues between full rollouts.
 - Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
