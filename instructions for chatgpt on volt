@@ -2195,25 +2195,8 @@ class Bot(VirxERLU):
         # If the stack is still clear
         if self.is_clear():
             
-            # Challenge a nearby opponent with a poor attacking angle.
-            # Do not use emergency_clear as a fallback here.
-            if (
-                self.ball.location.y * utils.side(self.team) > 640
-                and self.opponent_is_vulnerable()
-                and (
-                    not self.friends
-                    or self.get_grid_active_challenger() == self.me.index
-                )
-            ):
-                plan = self.rocketsim_planner.find_plan(self)
-                challenge = (
-                    routines.rocketsim_shot(plan)
-                    if plan is not None else None
-                )
-
-                if challenge is not None:
-                    self.push(challenge)
-                    return
+            # The elected challenger has already received its RocketSim plan
+            # above. Do not gate a second challenge path on foe proximity.
 
             # Match Grid's rotating roles: exactly one goalie. The other
             # player in 2v2 challenges; in 3v3 both non-goalies use the
