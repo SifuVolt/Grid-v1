@@ -650,6 +650,10 @@ class RocketSimPlanner:
                 float(agent.time) + state["jump_start"] / TICK_RATE
                 if state["jump_start"] is not None else None
             ),
+            "dodge_time": (
+                float(agent.time) + state["dodge_start"] / TICK_RATE
+                if state["dodge_start"] is not None else None
+            ),
             "contact_position": contact_pos,
             "shot_direction": contact_direction,
             "score": score,
