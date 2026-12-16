@@ -1838,7 +1838,8 @@ Important validation limits:
 
 ## 26. RocketSim Python import name correction (2026-12-17)
 
-- Runtime reported `[ROCKETSIM] unavailable: ModuleNotFoundError: No module named 'RocketSim'`.
-- The installed distribution is `rocketsim` (lowercase), and the planner had attempted `import RocketSim as rs` (uppercase). Changed the import to `import rocketsim as rs`.
-- This is a targeted import-name correction only; it does not prove that the user's active interpreter has the package installed. If the error changes to `No module named 'rocketsim'`, install RocketSim into the exact interpreter used by Volt's launcher (`python -m pip install rocketsim==2.2.1`, with that interpreter).
+- Runtime initially reported `[ROCKETSIM] unavailable: ModuleNotFoundError: No module named 'RocketSim'`; after the package was installed into Volt's Python 3.11.9 venv, the runtime instead reported `No module named 'rocketsim'`.
+- Inspection of `rocketsim==2.2.1` in the venv showed the installed extension files are `RocketSim.pyd` and `RocketSim.pyi`, with no lowercase top-level module. The correct import is `import RocketSim as rs`.
+- Corrected `util/rocketsim_planner.py` line 110 back to `import RocketSim as rs` in commit `e7aadbbed72e85c17497223f680f355f8b493435`. Do not infer the Python import name from the lowercase PyPI distribution name; inspect `top_level.txt` / installed files when diagnosing future environments.
+- The user's local OneDrive checkout does not sync GitHub commits automatically. Copy/pull the corrected planner file before retesting. Successful import and `py_compile` still do not validate arena initialization or a live rollout.
 - Not yet locally compiled or runtime-tested. User must pull/copy the commit before testing.
