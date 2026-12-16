@@ -65,17 +65,32 @@ class RocketSimPlanner:
         self.arena = None
         self.sim_cars = {}
         self.player_configs = {}
+        self.roster_signature = None
+        self.initialized_mesh_path = None
         self.last_plan_time = -999.0
         self.cached_plan = None
         self.last_error = None
         self._last_error_log = -999.0
 
     def _load(self, agent):
-        if self.arena is not None:
-            return True
-
         try:
             import RocketSim as rs
+
+            players = [agent.me, *agent.friends]
+            roster_signature = (
+                int(agent.me.index),
+                tuple(sorted(int(player.index) for player in agent.friends)),
+            )
+            if self.arena is not None and roster_signature == self.roster_signature:
+                return True
+            if self.arena is not None:
+                try:
+                    self.arena.stop()
+                except Exception:
+                    pass
+                self.arena = None
+                self.sim_cars = {}
+                self.player_configs = {}
 
             mesh_dir = Path(__file__).resolve().parent.parent / "collision_meshes"
             configured = os.environ.get("RS_COLLISION_MESHES")
@@ -86,12 +101,13 @@ class RocketSimPlanner:
                     f"RocketSim collision meshes not found: {mesh_dir}"
                 )
 
-            rs.init(str(mesh_dir))
+            if self.initialized_mesh_path != str(mesh_dir):
+                rs.init(str(mesh_dir))
+                self.initialized_mesh_path = str(mesh_dir)
             arena = rs.Arena(rs.GameMode.SOCCAR, tick_rate=float(TICK_RATE))
 
             # The elected attacker deliberately ignores opponent distance;
             # keep opponents out of the search arena as well.
-            players = [agent.me, *agent.friends]
             configs = {}
             sim_cars = {}
 
@@ -116,6 +132,7 @@ class RocketSimPlanner:
             self.arena = arena
             self.sim_cars = sim_cars
             self.player_configs = configs
+            self.roster_signature = roster_signature
             return True
 
         except Exception as exc:
