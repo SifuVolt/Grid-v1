@@ -16,6 +16,7 @@ BALL_RADIUS = 92.75
 TICK_RATE = 120
 ROLLOUT_SECONDS = 2.35
 ROLLOUT_STRIDE = 1
+CONTROL_DELAY_TICKS = 1
 REPLAN_INTERVAL = 0.20
 
 
@@ -490,8 +491,31 @@ class RocketSimPlanner:
 
         height_delta = ball_pos[2] - car_pos[2]
         jump_start = state["jump_start"]
-        if mode in ("jump", "double_jump", "aerial") and jump_start is None:
-            trigger_distance = 420.0 if mode != "jump" else 360.0
+        if mode == "double_jump" and jump_start is None:
+            candidate_ticks = state.get("candidate_time_ticks", 0)
+            required_jump_time = state.get("required_jump_time")
+            remaining_time = (candidate_ticks - tick) / TICK_RATE
+            launch_due = (
+                required_jump_time is not None
+                and remaining_time <= required_jump_time + 1 / TICK_RATE
+            )
+            aligned = (
+                local_target[0] > 0
+                and abs(local_target[1]) < 92.0
+            )
+            close_enough = distance < 180.0
+            if (
+                launch_due
+                and distance < 420.0
+                and height_delta > 85.0
+                and (aligned or close_enough)
+            ):
+                state["jump_start"] = tick
+                state["shot_direction"] = shot_direction
+                jump_start = tick
+
+        elif mode in ("jump", "aerial") and jump_start is None:
+            trigger_distance = 420.0 if mode == "aerial" else 360.0
             if distance < trigger_distance and height_delta > 85.0:
                 state["jump_start"] = tick
                 state["shot_direction"] = shot_direction
@@ -509,7 +533,13 @@ class RocketSimPlanner:
             elapsed = tick - jump_start
             if elapsed < 24:
                 controls.jump = True
-            elif mode in ("double_jump", "aerial", "wall") and 27 <= elapsed < 30:
+            elif mode == "double_jump" and elapsed == 25:
+                # Match util.routines.double_jump: release at frame 24,
+                # then send one distinct second-jump press at frame 25.
+                controls.jump = True
+            elif mode in ("aerial", "wall") and 27 <= elapsed < 30:
+                # Party Cannon aerials use three release frames and a
+                # three-frame second-jump hold.
                 controls.jump = True
 
             if mode == "jump" and state["dodge_start"] is None:
@@ -646,11 +676,15 @@ class RocketSimPlanner:
             )
 
             for index, sim_car in self.sim_cars.items():
-                if index == agent.me.index:
+                if tick < CONTROL_DELAY_TICKS:
+                    # The live shot finder reserves one 120 Hz tick for
+                    # controller input latency. Keep that tick neutral here.
+                    sim_car.set_controls(self.rs.CarControls())
+                elif index == agent.me.index:
                     sim_car.set_controls(
                         self._controls(
                             agent, own, target, ball_pos, direction,
-                            mode, tick, state
+                            mode, tick - CONTROL_DELAY_TICKS, state
                         )
                     )
                 else:
@@ -738,7 +772,15 @@ class RocketSimPlanner:
             3: "aerial",
         }[int(candidate["shot_type"])]
 
-        candidate_time = float(candidate["time_remaining"])
+        # Parser viability uses T - one control tick. Simulate the full
+        # absolute intercept horizon and spend the first tick neutral so
+        # RocketSim reproduces the same one-tick input latency.
+        candidate_time = float(
+            candidate.get(
+                "sim_time_remaining",
+                candidate["time_remaining"] + 1 / TICK_RATE
+            )
+        )
         if candidate_time <= 0.0 or candidate_time > 3.0:
             return None
 
@@ -748,6 +790,8 @@ class RocketSimPlanner:
             "jump_start": None,
             "dodge_start": None,
             "shot_direction": None,
+            "candidate_time_ticks": round(candidate_time * TICK_RATE),
+            "required_jump_time": candidate.get("double_jump_time"),
         }
         candidate_ball = tuple(candidate["ball_location"])
         target, direction = self._contact_target(
@@ -887,6 +931,11 @@ class RocketSimPlanner:
         # tools.find_shot supplies only its first three valid parser hits.
         # One centred approach per candidate keeps the simulation bounded.
         for index, candidate in enumerate(candidates[:3]):
+            # The live Aerial routine has its own Party Cannon launch solver.
+            # This planner's simplified jump/boost controller is not a valid
+            # aerial model, so never let it approve or reject aerial timing.
+            if int(candidate["shot_type"]) == 3:
+                continue
             try:
                 result = self._rollout_candidate(agent, candidate)
             except Exception as exc:
