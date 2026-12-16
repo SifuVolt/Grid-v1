@@ -107,7 +107,7 @@ class RocketSimPlanner:
 
     def _load(self, agent):
         try:
-            import RocketSim as rs
+            import rocketsim as rs
 
             # Keep live teammates in the arena as moving bodies, but omit
             # opponents entirely so attacker selection has no enemy-distance
