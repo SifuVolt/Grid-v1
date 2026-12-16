@@ -527,6 +527,9 @@ class RocketSimPlanner:
                     math.atan2(local_aim[1], local_aim[0]),
                     math.atan2(aim_up[1], aim_up[2]),
                 )
+                controls.steer = _steer_pd(
+                    aim_angles[1], -local_angular_velocity[2] * 0.01
+                )
                 controls.pitch = _steer_pd(
                     aim_angles[0], angular_velocity[1] / 4.0
                 )
