@@ -7227,7 +7227,7 @@ class rocketsim_shot:
                 # Three 120 Hz release frames between jump presses.
                 agent.controller.jump = False
             elif (
-                self.mode in {"double_jump", "aerial"}
+                self.mode in {"double_jump", "aerial", "wall"}
                 and elapsed < 0.25
             ):
                 agent.controller.jump = True
