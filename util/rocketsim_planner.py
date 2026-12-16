@@ -140,8 +140,14 @@ class RocketSimPlanner:
 
         # These are RocketSim state fields; set only fields exposed by the
         # installed binding version so minor API differences fail safely.
+        wall_contact = (
+            abs(player.up.x) > 0.35 and abs(player.location.x) > 3400
+        ) or (
+            abs(player.up.y) > 0.35 and abs(player.location.y) > 4700
+        )
         optional = {
             "is_on_ground": not bool(player.airborne),
+            "has_wheel_contact": not bool(player.airborne) or wall_contact,
             "has_jumped": bool(getattr(player, "has_jumped", False)),
             "has_double_jumped": bool(getattr(player, "has_double_jumped", False)),
             "has_dodged": bool(getattr(player, "has_dodged", False)),
@@ -245,7 +251,7 @@ class RocketSimPlanner:
                 controls.jump = True
                 controls.pitch = -1.0
 
-            if mode in ("double_jump", "aerial") and elapsed >= 30:
+            if mode in ("double_jump", "aerial", "wall") and elapsed >= 30:
                 elevation = math.atan2(to_target[2], max(1.0, math.hypot(to_target[0], to_target[1])))
                 controls.pitch = _clamp(elevation * 1.8, -1.0, 1.0)
                 controls.yaw = _clamp(yaw_error * 1.8, -1.0, 1.0)
