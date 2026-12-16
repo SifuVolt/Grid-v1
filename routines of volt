@@ -7113,7 +7113,12 @@ class rocketsim_shot:
                 ball.y - shot_direction.y * standoff,
                 max(17.0, ball.z - 65.0)
             )
-        elif self.mode == "wall" and abs(ball.y) > 4700.0:
+        elif (
+            self.mode == "wall"
+            and abs(ball.y) > 4700.0
+            and ball.y * agent.foe_goal.location.y > 0
+            and not (abs(ball.x) < 900.0 and ball.z < 700.0)
+        ):
             wall_side = 1 if ball.y >= 0 else -1
             target = Vector(
                 ball.x - shot_direction.x * standoff,
