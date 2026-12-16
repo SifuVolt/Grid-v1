@@ -35,6 +35,14 @@ def _aerial_candidate_is_viable(
     if time_remaining <= 0:
         return False
 
+    # Ceiling launches have a separate live trajectory correction.
+    if (
+        agent.me.location.z
+        > 2044 - agent.me.hitbox.height * 2
+        and not agent.me.jumped
+    ):
+        return True
+
     # A side-wall route has its own climb/launch planner. Leave those cases
     # to Aerial.run rather than rejecting them with the floor-turn model.
     side_wall_gap = 4096.0 - abs(ball.x) - 92.75
