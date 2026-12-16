@@ -89,14 +89,13 @@ class RocketSimPlanner:
             rs.init(str(mesh_dir))
             arena = rs.Arena(rs.GameMode.SOCCAR, tick_rate=float(TICK_RATE))
 
-            players = [agent.me, *agent.friends, *agent.foes]
+            # The elected attacker deliberately ignores opponent distance;
+            # keep opponents out of the search arena as well.
             configs = {}
             sim_cars = {}
 
             for player in players:
                 team = rs.Team.BLUE if int(agent.team) == 0 else rs.Team.ORANGE
-                if player in agent.foes:
-                    team = rs.Team.ORANGE if int(agent.team) == 0 else rs.Team.BLUE
 
                 hitbox = player.hitbox
                 config = rs.CarConfig(
@@ -364,17 +363,7 @@ class RocketSimPlanner:
         if score <= -1e8:
             return None
 
-        # Penalize a candidate if a live opponent is already close enough to
-        # contest the simulated contact. Opponents themselves are also present
-        # in the RocketSim arena, so this is an additional conservative margin.
         contact_pos = _xyz(contact_ball_state.pos)
-        if agent.foes:
-            foe_eta = min(
-                _distance(_xyz(foe.location), contact_pos) / max(900.0, foe.velocity.magnitude() + 850.0)
-                for foe in agent.foes
-            )
-            if foe_eta + 0.12 < contact_time:
-                score -= min(120.0, (contact_time - foe_eta) * 55.0)
 
         return {
             "mode": mode,
