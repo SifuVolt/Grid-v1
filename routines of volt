@@ -765,10 +765,12 @@ class double_jump:
             return direction.clamp2D(left, right)
 
         def double_jump_reachable(ball_location, direction):
-            contact_z = ball_location.z - direction.z * 92.75
+            # double_jump.run() aims its offset target at the ball's height;
+            # use that same vertical target when deciding whether a second
+            # jump is genuinely required.
             required_height = max(
                 0.0,
-                contact_z - agent.me.location.z
+                ball_location.z - agent.me.location.z
             )
             jump_time, jump_amount = new_jump_time(
                 required_height, True
