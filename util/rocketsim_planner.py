@@ -222,13 +222,26 @@ class RocketSimPlanner:
                 state["jump_start"] = tick
                 jump_start = tick
 
+        if mode == "wall" and jump_start is None:
+            up = _xyz(sim_car.get_up_dir())
+            attached_to_wall = abs(up[0]) > 0.35 or abs(up[1]) > 0.35
+            if attached_to_wall and distance < 300 and height_delta > 100:
+                state["jump_start"] = tick
+                jump_start = tick
+
         if jump_start is not None:
             elapsed = tick - jump_start
             if elapsed < 24:
                 controls.jump = True
             elif mode in ("double_jump", "aerial") and 27 <= elapsed < 30:
                 controls.jump = True
-            elif mode == "jump" and distance < 215 and abs(yaw_error) < 0.65:
+
+            if mode == "jump" and state["dodge_start"] is None:
+                if elapsed >= 27 and distance < 215 and abs(yaw_error) < 0.65:
+                    state["dodge_start"] = tick
+
+            dodge_start = state["dodge_start"]
+            if dodge_start is not None and tick - dodge_start < 3:
                 controls.jump = True
                 controls.pitch = -1.0
 
@@ -237,9 +250,6 @@ class RocketSimPlanner:
                 controls.pitch = _clamp(elevation * 1.8, -1.0, 1.0)
                 controls.yaw = _clamp(yaw_error * 1.8, -1.0, 1.0)
                 controls.boost = float(car_state.boost) > 1 and abs(yaw_error) < 0.8
-
-        if mode == "wall" and distance < 300 and height_delta > 100:
-            controls.jump = True
 
         return controls
 
@@ -292,7 +302,7 @@ class RocketSimPlanner:
     def _rollout(self, agent, mode, approach_side):
         self._reset(agent)
         own = self.sim_cars[agent.me.index]
-        state = {"jump_start": None}
+        state = {"jump_start": None, "dodge_start": None}
         touched = False
         contact_tick = None
         contact_ball_state = None
