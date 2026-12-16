@@ -1459,71 +1459,9 @@ class Bot(VirxERLU):
                 self.push(routines.goto_boost(closest_boost))
 
 
-        # A selected wall-drive is a committed surface-driving action.
-        # Keep it alive until its own routine ends; teamplay/shot selection
-        # must not replace it on the next packet.
-        if (
-            not self.is_clear()
-            and self.stack[0].__class__.__name__ == "wall_approach"
-        ):
-            # Once the wall drive has attached to the matching side wall,
-            # look for an aerial intercept. The aerial routine owns the
-            # double-jump launch from the wall; otherwise keep wall driving.
-            car = self.me
-            attached_wall = tools.car_wall_surface(car, self.team)
-            if (
-                attached_wall is not None
-                and (
-                    abs(car.up.x) > 0.65
-                    if attached_wall[0] == "x"
-                    else abs(car.up.y) > 0.65
-                )
-                and not car.doublejumped
-                and self.odd_tick == 0
-            ):
-                aerial = tools.find_any_aerial(self, cap_=6)
-                if aerial is not None:
-                    prediction = self.ball_prediction_struct
-                    slices = (
-                        prediction.slices
-                        if prediction is not None else ()
-                    )
-                    if slices:
-                        aerial_slice = min(
-                            slices,
-                            key=lambda item: abs(
-                                item.game_seconds - aerial.intercept_time
-                            )
-                        )
-                        ball_location = aerial_slice.physics.location
-                        ball_surface = tools.wall_surface_for_ball(
-                            ball_location, max_gap=650.0, team=self.team
-                        )
-                        same_wall = (
-                            ball_surface is not None
-                            and ball_surface[:2] == attached_wall
-                        )
-                        wall_gap = (
-                            ball_surface[2]
-                            if same_wall else 0.0
-                        )
-                    else:
-                        same_wall = False
-                        wall_gap = 0.0
-
-                    # Launch from the wall when the predicted ball is not
-                    # close enough for a direct wall-drive touch.
-                    if same_wall and wall_gap > 100:
-                        print(
-                            f"[WALL DRIVE] wall aerial launch "
-                            f"gap={wall_gap:.0f} "
-                            f"T={aerial.intercept_time - self.time:.2f}",
-                            flush=True
-                        )
-                        self.clear()
-                        self.push(aerial)
-                        return
-            return
+        # RocketSim owns all wall and floor shot planning. Legacy
+        # wall_approach routines are no longer allowed to run a separate
+        # aerial finder or take control away from the selected plan.
 
         # Share and compare shot opportunities with teammates.
         self._opponent_rejected_shot = False
