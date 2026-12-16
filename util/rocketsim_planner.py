@@ -101,6 +101,7 @@ class RocketSimPlanner:
         self.roster_signature = None
         self.initialized_mesh_path = None
         self.last_plan_time = -999.0
+        self.last_refine_time = -999.0
         self.cached_plan = None
         self.cached_candidate = None
         self.last_error = None
@@ -844,18 +845,16 @@ class RocketSimPlanner:
         if not candidates or not self._load(agent):
             return None
 
-        if agent.time < self.last_plan_time:
-            self.last_plan_time = -999.0
-            self.cached_plan = None
+        if agent.time < self.last_refine_time:
+            self.last_refine_time = -999.0
             self.cached_candidate = None
 
         # Reuse the last verified choice briefly instead of simulating on
-        # every RLBot packet.
-        if (
-            self.cached_candidate is not None
-            and agent.time - self.last_plan_time < REPLAN_INTERVAL
-        ):
+        # every RLBot packet. A failed search is throttled as well.
+        if agent.time - self.last_refine_time < REPLAN_INTERVAL:
             cached = self.cached_candidate
+            if cached is None:
+                return None
             for index, candidate in enumerate(candidates):
                 if (
                     int(candidate["shot_type"]) == cached["shot_type"]
@@ -871,7 +870,7 @@ class RocketSimPlanner:
                     return index
             return None
 
-        self.last_plan_time = agent.time
+        self.last_refine_time = agent.time
         self.cached_candidate = None
         best_index = None
         best_score = -1e9
