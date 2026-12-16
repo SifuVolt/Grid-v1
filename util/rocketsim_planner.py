@@ -364,7 +364,7 @@ class RocketSimPlanner:
         contact_pos = _xyz(contact_ball_state.pos)
         if agent.foes:
             foe_eta = min(
-                foe.location.dist(agent.ball.location) / max(900.0, foe.velocity.magnitude() + 850.0)
+                _distance(_xyz(foe.location), contact_pos) / max(900.0, foe.velocity.magnitude() + 850.0)
                 for foe in agent.foes
             )
             if foe_eta + 0.12 < contact_time:
