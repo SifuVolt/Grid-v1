@@ -1866,3 +1866,17 @@ Important validation limits:
 - RocketSim contact validation was tightened to 0.14 seconds and 280 units, with a stronger timing penalty. Aerial candidates are intentionally not ranked by RocketSim's simplified aerial controller; the live Party Cannon aerial launch feasibility calculation is run during candidate filtering instead. Side-wall and ceiling aerials are left to their dedicated live launch paths.
 - `find_any_shot()` also rejects parser double-jump candidates that do not require a true second jump and preflights aerial reachability. The original attacker/opponent-distance exemption and teamplay logic remain unchanged.
 - These changes are source-reviewed only. Runtime compilation, RocketSim native simulation, and in-game testing are still required; do not claim they are proven until tested locally.
+
+### Root-cause findings and latest source state
+
+- The previous double-jump reachability check had a major boost-unit bug: `acceleration_table()` expects boost seconds, but the caller supplied raw boost units. For example, 30 boost was treated as 30 seconds instead of 0.9 seconds. This materially overstated how far a car could drive before a double jump.
+- The double-jump routine previously ignored the `jump_amount` returned by `new_jump_time()` and always executed a second jump. Low contacts that only required a single jump could therefore be labelled/executed as double jumps. Both selection and runtime now require `jump_amount == 2`.
+- The old RocketSim candidate rollout applied steering/jump controls immediately, while the shot parser had already reserved one 120 Hz tick. The candidate rollout now starts with one neutral tick and compares against the full intercept horizon.
+- The RocketSim double-jump launch/second-press sequence now follows Volt's actual `double_jump` routine. The planner uses the same contact-side target as the live routine, and the double-jump launch is timed from the candidate's Grid jump-time estimate.
+- RocketSim's simplified aerial controller was not representative of Volt's Party Cannon aerial launch logic. Aerial candidates are no longer scored by that simplified rollout; candidate selection now runs the same Party Cannon launch-feasibility solver as the live Aerial routine, while deferring side-wall/ceiling cases to their dedicated paths.
+- Latest verified source SHAs on `partycannon-python-port`:
+  - `tools for volt`: `d7f074bcb40834daadef35d2905c488376cce394`
+  - `util/rocketsim_planner.py`: `5c1a5d13f0925032ee9d38c2f07229a1a98b9651`
+  - `util/grid_double_jump.py`: `24e13aa292e4916017f4eede002076faf4888513`
+  - `routines of volt`: `fb4f6bb4c6c25b1dcac75f1f3845d804163e2b6f`
+- Source was reviewed after these edits, but no local compile, native RocketSim run, or in-game validation has been performed.
