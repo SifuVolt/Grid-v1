@@ -212,15 +212,14 @@ class RocketSimPlanner:
             _xyz(player.up) if wall_contact else (0.0, 0.0, 1.0)
         )
         optional = {
+            # RocketSim 2.2.x CarState field names.
             "is_on_ground": not bool(player.airborne) and not wall_contact,
-            "has_contact": world_contact,
-            "has_wheel_contact": world_contact,
-            "wheel_contact": world_contact,
-            "contact_normal": rs.Vec(*contact_normal),
+            "wheels_with_contact": (world_contact,) * 4,
+            "has_world_contact": world_contact,
+            "world_contact_normal": rs.Vec(*contact_normal),
             "has_jumped": bool(getattr(player, "has_jumped", False)),
             "has_double_jumped": bool(getattr(player, "has_double_jumped", False)),
             "has_flipped": bool(getattr(player, "has_dodged", False)),
-            "has_dodged": bool(getattr(player, "has_dodged", False)),
         }
         for name, value in optional.items():
             if hasattr(state, name):
