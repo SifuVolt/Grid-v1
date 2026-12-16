@@ -198,15 +198,30 @@ class RocketSimPlanner:
 
         lateral = (-direction[1], direction[0], 0.0)
         standoff = max(145.0, float(agent.me.hitbox.length) * 0.5 + BALL_RADIUS + 28.0)
-        target = _add(ball_pos, _mul(direction, -standoff))
-        target = _add(target, _mul(lateral, approach_side * 95.0))
+        side_offset = _mul(lateral, approach_side * 95.0)
 
-        if mode in ("aerial", "double_jump"):
-            target = (target[0], target[1], max(17.0, ball_pos[2] - 105.0))
-        elif mode == "wall":
-            target = (target[0], target[1], max(17.0, ball_pos[2] - 65.0))
+        if mode == "wall":
+            if abs(ball_pos[0]) > 3650.0:
+                wall_side = 1.0 if ball_pos[0] >= 0 else -1.0
+                target = (
+                    wall_side * (4096.0 - 45.0),
+                    ball_pos[1] - direction[1] * standoff + side_offset[1],
+                    max(17.0, ball_pos[2] - 65.0),
+                )
+            else:
+                wall_side = 1.0 if ball_pos[1] >= 0 else -1.0
+                target = (
+                    ball_pos[0] - direction[0] * standoff + side_offset[0],
+                    wall_side * (5120.0 - 45.0),
+                    max(17.0, ball_pos[2] - 65.0),
+                )
         else:
-            target = (target[0], target[1], 17.0)
+            target = _add(ball_pos, _mul(direction, -standoff))
+            target = _add(target, side_offset)
+            if mode in ("aerial", "double_jump"):
+                target = (target[0], target[1], max(17.0, ball_pos[2] - 105.0))
+            else:
+                target = (target[0], target[1], 17.0)
 
         return target, direction
 
@@ -220,9 +235,36 @@ class RocketSimPlanner:
         flat_target = _flat_normal(to_target)
         flat_forward = _flat_normal(forward)
 
-        cross = flat_forward[0] * flat_target[1] - flat_forward[1] * flat_target[0]
-        dot = _clamp(_dot(flat_forward, flat_target), -1.0, 1.0)
-        yaw_error = math.atan2(cross, dot)
+        if mode == "wall":
+            up = _xyz(sim_car.get_up_dir())
+            attached_wall = abs(up[0]) > 0.35 or abs(up[1]) > 0.35
+            if attached_wall:
+                up = _mul(up, 1.0 / max(1e-6, math.sqrt(_dot(up, up))))
+                target_tangent = _sub(to_target, _mul(up, _dot(to_target, up)))
+                forward_tangent = _sub(forward, _mul(up, _dot(forward, up)))
+                target_length = math.sqrt(_dot(target_tangent, target_tangent))
+                forward_length = math.sqrt(_dot(forward_tangent, forward_tangent))
+                if target_length > 1e-6 and forward_length > 1e-6:
+                    target_tangent = _mul(target_tangent, 1.0 / target_length)
+                    forward_tangent = _mul(forward_tangent, 1.0 / forward_length)
+                    cross_vector = (
+                        forward_tangent[1] * target_tangent[2] - forward_tangent[2] * target_tangent[1],
+                        forward_tangent[2] * target_tangent[0] - forward_tangent[0] * target_tangent[2],
+                        forward_tangent[0] * target_tangent[1] - forward_tangent[1] * target_tangent[0],
+                    )
+                    cross = _dot(up, cross_vector)
+                    dot = _clamp(_dot(forward_tangent, target_tangent), -1.0, 1.0)
+                    yaw_error = math.atan2(cross, dot)
+                else:
+                    yaw_error = 0.0
+            else:
+                cross = flat_forward[0] * flat_target[1] - flat_forward[1] * flat_target[0]
+                dot = _clamp(_dot(flat_forward, flat_target), -1.0, 1.0)
+                yaw_error = math.atan2(cross, dot)
+        else:
+            cross = flat_forward[0] * flat_target[1] - flat_forward[1] * flat_target[0]
+            dot = _clamp(_dot(flat_forward, flat_target), -1.0, 1.0)
+            yaw_error = math.atan2(cross, dot)
         distance = _distance(car_pos, target)
         speed = math.sqrt(_dot(car_vel, car_vel))
 
@@ -407,9 +449,14 @@ class RocketSimPlanner:
         self.last_plan_time = agent.time
         try:
             ball = _xyz(agent.ball.location)
+            goal_y = float(agent.foe_goal.location.y)
             near_wall = (
                 abs(ball[0]) > 3650.0
-                or abs(ball[1]) > 4700.0
+                or (
+                    abs(ball[1]) > 4700.0
+                    and ball[1] * goal_y > 0
+                    and not (abs(ball[0]) < 900.0 and ball[2] < 700.0)
+                )
             )
 
             modes = ["ground", "jump", "double_jump", "aerial"]
