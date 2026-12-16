@@ -7076,9 +7076,6 @@ class rocketsim_shot:
         self.launch_time = self.plan.get("launch_time")
         if self.launch_time is not None:
             self.launch_time = float(self.launch_time)
-        self.launch_time = self.plan.get("launch_time")
-        if self.launch_time is not None:
-            self.launch_time = float(self.launch_time)
         self.jump_started = None
         self.started = None
         self.last_debug = -999.0
@@ -7092,6 +7089,9 @@ class rocketsim_shot:
         self.mode = self.plan["mode"]
         self.approach_side = int(self.plan.get("approach_side", 0))
         self.intercept_time = float(self.plan["intercept_time"])
+        self.launch_time = self.plan.get("launch_time")
+        if self.launch_time is not None:
+            self.launch_time = float(self.launch_time)
 
     def _predicted_ball(self, agent, time_remaining):
         # Follow the exact contact point selected by the RocketSim rollout.
