@@ -220,6 +220,8 @@ class RocketSimPlanner:
             "has_jumped": bool(getattr(player, "has_jumped", False)),
             "has_double_jumped": bool(getattr(player, "has_double_jumped", False)),
             "has_flipped": bool(getattr(player, "has_dodged", False)),
+            "is_supersonic": bool(getattr(player, "supersonic", False)),
+            "is_demoed": bool(getattr(player, "demolished", False)),
         }
         for name, value in optional.items():
             if hasattr(state, name):
