@@ -102,6 +102,7 @@ class RocketSimPlanner:
         self.initialized_mesh_path = None
         self.last_plan_time = -999.0
         self.cached_plan = None
+        self.cached_candidate = None
         self.last_error = None
         self._last_error_log = -999.0
 
@@ -725,6 +726,194 @@ class RocketSimPlanner:
             ),
             "score": score,
         }
+
+    def _rollout_candidate(self, agent, candidate):
+        """Simulate one candidate already accepted by Volt's shot parser."""
+        mode = {
+            0: "ground",
+            1: "jump",
+            2: "double_jump",
+            3: "aerial",
+        }[int(candidate["shot_type"])]
+
+        candidate_time = float(candidate["time_remaining"])
+        if candidate_time <= 0.0 or candidate_time > 3.0:
+            return None
+
+        self._reset(agent)
+        own = self.sim_cars[agent.me.index]
+        state = {
+            "jump_start": None,
+            "dodge_start": None,
+            "shot_direction": None,
+        }
+        candidate_ball = tuple(candidate["ball_location"])
+        target, direction = self._contact_target(
+            agent, candidate_ball, mode, 0
+        )
+
+        touched = False
+        contact_tick = None
+        position_error = float("inf")
+        time_error = float("inf")
+        previous_ball_velocity = _xyz(self.arena.ball.get_state().vel)
+        max_ticks = int(min(3.25, candidate_time + 0.28) * TICK_RATE)
+
+        for tick in range(0, max_ticks, ROLLOUT_STRIDE):
+            ball_state = self.arena.ball.get_state()
+            ball_pos = _xyz(ball_state.pos)
+
+            for index, sim_car in self.sim_cars.items():
+                if index == agent.me.index:
+                    sim_car.set_controls(
+                        self._controls(
+                            agent, own, target, ball_pos, direction,
+                            mode, tick, state
+                        )
+                    )
+                else:
+                    sim_car.set_controls(self.rs.CarControls())
+
+            self.arena.step(ROLLOUT_STRIDE)
+            current_ball = self.arena.ball.get_state()
+            current_velocity = _xyz(current_ball.vel)
+            own_state = own.get_state()
+            own_pos = _xyz(own_state.pos)
+            current_ball_pos = _xyz(current_ball.pos)
+            velocity_change = _distance(current_velocity, previous_ball_velocity)
+            separation = _distance(current_ball_pos, own_pos)
+
+            hit_info = getattr(own_state, "ball_hit_info", None)
+            if hit_info is not None and hasattr(hit_info, "is_valid"):
+                own_touch = bool(hit_info.is_valid)
+            else:
+                own_touch = separation < 255.0 and velocity_change > 45.0
+
+            if own_touch:
+                contact_elapsed = (tick + ROLLOUT_STRIDE) / TICK_RATE
+                position_error = _distance(current_ball_pos, candidate_ball)
+                time_error = abs(contact_elapsed - candidate_time)
+
+                # Require the simulated touch to match the parser's
+                # predicted contact window and location.
+                if time_error > 0.28 or position_error > 350.0:
+                    return None
+
+                touched = True
+                contact_tick = tick + ROLLOUT_STRIDE
+                break
+
+            previous_ball_velocity = current_velocity
+
+        if not touched:
+            return None
+        if mode != "ground" and state["jump_start"] is None:
+            return None
+
+        for sim_car in self.sim_cars.values():
+            sim_car.set_controls(self.rs.CarControls())
+        self.arena.step(int(0.45 * TICK_RATE))
+
+        contact_time = contact_tick / TICK_RATE
+        score = self._score_contact(
+            agent,
+            self.arena.ball.get_state(),
+            contact_time,
+            mode,
+        )
+        if score <= -1e8:
+            return None
+
+        score -= time_error * 55.0
+        score -= position_error * 0.08
+
+        return {
+            "mode": mode,
+            "contact_time": contact_time,
+            "score": score,
+            "position_error": position_error,
+            "time_error": time_error,
+        }
+
+    def refine_candidates(self, agent, candidates):
+        """Return the index of the best RocketSim-validated Volt candidate.
+
+        Candidate generation, shot-type eligibility, teamplay filtering and
+        execution routines remain owned by tools.find_shot().
+        """
+        if not candidates or not self._load(agent):
+            return None
+
+        if agent.time < self.last_plan_time:
+            self.last_plan_time = -999.0
+            self.cached_plan = None
+            self.cached_candidate = None
+
+        # Reuse the last verified choice briefly instead of simulating on
+        # every RLBot packet.
+        if (
+            self.cached_candidate is not None
+            and agent.time - self.last_plan_time < REPLAN_INTERVAL
+        ):
+            cached = self.cached_candidate
+            for index, candidate in enumerate(candidates):
+                if (
+                    int(candidate["shot_type"]) == cached["shot_type"]
+                    and abs(
+                        float(candidate["intercept_time"])
+                        - cached["intercept_time"]
+                    ) <= 0.24
+                    and _distance(
+                        tuple(candidate["ball_location"]),
+                        cached["ball_location"]
+                    ) <= 350.0
+                ):
+                    return index
+            return None
+
+        self.last_plan_time = agent.time
+        self.cached_candidate = None
+        best_index = None
+        best_score = -1e9
+
+        # tools.find_shot supplies only its first three valid parser hits.
+        # One centred approach per candidate keeps the simulation bounded.
+        for index, candidate in enumerate(candidates[:3]):
+            try:
+                result = self._rollout_candidate(agent, candidate)
+            except Exception as exc:
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                if agent.time - self._last_error_log >= 2.0:
+                    self._last_error_log = agent.time
+                    print(
+                        f"[ROCKETSIM REFINE] candidate failed: "
+                        f"{self.last_error}",
+                        flush=True
+                    )
+                continue
+
+            if result is None:
+                continue
+
+            if result["score"] > best_score:
+                best_score = result["score"]
+                best_index = index
+                self.cached_candidate = {
+                    "shot_type": int(candidate["shot_type"]),
+                    "intercept_time": float(candidate["intercept_time"]),
+                    "ball_location": tuple(candidate["ball_location"]),
+                }
+
+        if best_index is not None:
+            chosen = candidates[best_index]
+            print(
+                f"[ROCKETSIM REFINE] validated type={chosen['shot_type']} "
+                f"contact={chosen['time_remaining']:.2f}s "
+                f"score={best_score:.1f}",
+                flush=True
+            )
+
+        return best_index
 
     def find_plan(self, agent):
         """Return the highest-scoring simulated contact plan, or None."""
