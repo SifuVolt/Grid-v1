@@ -523,7 +523,11 @@ class RocketSimPlanner:
                 controls.jump = True
                 controls.pitch = -1.0
 
-            if elapsed >= 30 and state["shot_direction"] is not None:
+            if (
+                elapsed >= 30
+                and state["shot_direction"] is not None
+                and (dodge_start is None or tick - dodge_start >= 3)
+            ):
                 # Match Volt defaultPD's airborne aim at the selected shot
                 # vector, including its world-axis angular-rate derivatives.
                 aim = state["shot_direction"]
