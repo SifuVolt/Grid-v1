@@ -255,7 +255,8 @@ class Bot(VirxERLU):
             "double_jump",
             "Aerial",
             "Redirect",
-            "side_shot"
+            "side_shot",
+            "rocketsim_shot"
         }
         if not self.is_clear() and any(
             routine.__class__.__name__ in active_shot_names
@@ -1758,7 +1759,8 @@ class Bot(VirxERLU):
                     "ground_shot",
                     "jump_shot",
                     "double_jump",
-                    "short_shot"
+                    "short_shot",
+                    "rocketsim_shot"
                 }
 
                 if current_name in ordinary_shots or current_name is None:
