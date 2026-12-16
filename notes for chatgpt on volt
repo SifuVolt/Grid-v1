@@ -1828,5 +1828,6 @@ Important validation limits:
   - `13c95cd`: include the simulated jump-shot dodge timestamp in the RocketSim plan.
   - `b6ce225`: execute that dodge at the planned time with a fixed 25 ms pulse (three 120 Hz simulation ticks).
   - `1ac89a5`, `a820903`: switch simulated airborne launch control to Volt's `defaultPD` shot-vector orientation (pitch/yaw/roll/steer) instead of the earlier simplified pitch/yaw approximation.
+  - `2909f4c`: convert Volt's local car angular velocity back into world coordinates before setting RocketSim's rigid-body state.
   - `9041818`: preserve the cached plan's original absolute intercept timestamp so the live countdown continues between full rollouts.
 - Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
