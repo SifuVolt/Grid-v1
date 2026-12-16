@@ -7062,3 +7062,174 @@ class boost_down:
             agent.pop()
         elif abs(Vector(x=1).angle(target)) < 0.5:
             agent.controller.boost = True
+
+
+
+class rocketsim_shot:
+    """Execute the approach and launch mode selected by RocketSim rollouts."""
+
+    def __init__(self, plan):
+        self.plan = dict(plan)
+        self.mode = self.plan["mode"]
+        self.approach_side = int(self.plan.get("approach_side", 0))
+        self.intercept_time = float(self.plan["intercept_time"])
+        self.jump_started = None
+        self.started = None
+        self.last_debug = -999.0
+        self.contact_seen = False
+
+    def update(self, shot):
+        # Once launch begins, preserve the selected execution sequence.
+        if self.jump_started is not None:
+            return
+        self.plan = dict(shot.plan)
+        self.mode = self.plan["mode"]
+        self.approach_side = int(self.plan.get("approach_side", 0))
+        self.intercept_time = float(self.plan["intercept_time"])
+
+    def _predicted_ball(self, agent, time_remaining):
+        ball_slice = _safe_prediction_slice(
+            agent, max(0.0, time_remaining), round_up=True
+        )
+        if ball_slice is None:
+            return agent.ball.location.copy()
+        location = ball_slice.physics.location
+        return Vector(location.x, location.y, location.z)
+
+    def _target(self, agent, ball):
+        goal = _relative_goal_aim_point(agent)
+        shot_direction = (goal - ball).flatten().normalize()
+        if shot_direction.magnitude() < 0.001:
+            shot_direction = Vector(y=-side(agent.team))
+        lateral = Vector(-shot_direction.y, shot_direction.x, 0).normalize()
+        standoff = max(
+            145.0,
+            agent.me.hitbox.length * 0.5 + 92.75 + 28.0
+        )
+        target = ball - shot_direction * standoff
+        target += lateral * (self.approach_side * 95.0)
+
+        if self.mode in {"aerial", "double_jump"}:
+            target.z = max(17.0, ball.z - 105.0)
+        elif self.mode == "wall":
+            target.z = max(17.0, ball.z - 65.0)
+        else:
+            target.z = 17.0
+
+        return target, shot_direction
+
+    def run(self, agent: VirxERLU):
+        if not agent.shooting:
+            agent.shooting = True
+        if self.started is None:
+            self.started = agent.time
+
+        time_remaining = self.intercept_time - agent.time
+        if time_remaining < -0.30 or agent.time - self.started > 3.0:
+            agent.pop()
+            agent.shooting = False
+            if agent.me.airborne:
+                agent.push(recovery())
+            return
+
+        ball = self._predicted_ball(agent, time_remaining)
+        target, shot_direction = self._target(agent, ball)
+        car = agent.me
+        local_target = car.local_location(target)
+        distance = car.location.dist(target)
+        speed_required = cap(
+            distance / max(0.06, time_remaining),
+            500.0,
+            2300.0
+        )
+
+        # Wall mode uses the attached surface as the PD up axis; floor mode
+        # retains Volt's normal defaultDrive controller.
+        attached_wall = (
+            abs(car.up.x) > 0.35 and abs(car.location.x) > 3400
+        ) or (
+            abs(car.up.y) > 0.35 and abs(car.location.y) > 4700
+        )
+        if self.mode == "wall" and attached_wall:
+            if abs(car.up.x) > abs(car.up.y):
+                surface_up = Vector(-1 if car.location.x > 0 else 1, 0, 0)
+            else:
+                surface_up = Vector(0, -1 if car.location.y > 0 else 1, 0)
+            angles = defaultPD(
+                agent, local_target, up=car.local(surface_up)
+            )
+            defaultThrottle(agent, speed_required, angles, local_target)
+        else:
+            defaultDrive(agent, speed_required, local_target)
+
+        # Use the RocketSim-selected launch family, not the legacy shot
+        # routines. Ground contacts remain drive-through contacts.
+        if self.mode in {"jump", "double_jump", "aerial"}:
+            launch_distance = 520.0 if self.mode == "aerial" else 390.0
+            launch_window = 1.25 if self.mode == "aerial" else 0.85
+            if (
+                self.jump_started is None
+                and not car.airborne
+                and distance <= launch_distance
+                and time_remaining <= launch_window
+            ):
+                self.jump_started = agent.time
+                print(
+                    f"[ROCKETSIM EXEC] launch={self.mode} "
+                    f"distance={distance:.0f} T={time_remaining:.2f}",
+                    flush=True
+                )
+
+        if self.jump_started is not None:
+            elapsed = agent.time - self.jump_started
+            local_aim = car.local(shot_direction)
+            if elapsed < 0.20:
+                agent.controller.jump = True
+                agent.controller.boost = (
+                    self.mode == "aerial" and car.boost > 0
+                )
+            elif elapsed < 0.225:
+                # Three 120 Hz release frames between jump presses.
+                agent.controller.jump = False
+            elif (
+                self.mode in {"double_jump", "aerial"}
+                and elapsed < 0.25
+            ):
+                agent.controller.jump = True
+                agent.controller.boost = self.mode == "aerial" and car.boost > 0
+            else:
+                defaultPD(agent, local_aim)
+                agent.controller.boost = (
+                    car.boost > 0
+                    and abs(Vector(x=1).angle2D(local_aim)) < 0.65
+                    and time_remaining > 0.04
+                )
+                if (
+                    self.mode == "jump"
+                    and distance < 205
+                    and time_remaining < 0.12
+                ):
+                    agent.controller.jump = True
+                    agent.controller.pitch = -1.0
+
+        # Do not keep driving through the ball after the planned contact.
+        if (
+            time_remaining <= 0.04
+            and distance < 190
+            and not self.contact_seen
+        ):
+            self.contact_seen = True
+            agent.pop()
+            agent.shooting = False
+            if car.airborne:
+                agent.push(recovery())
+            return
+
+        if agent.time - self.last_debug >= 0.5:
+            self.last_debug = agent.time
+            print(
+                f"[ROCKETSIM EXEC] mode={self.mode} "
+                f"distance={distance:.0f} T={time_remaining:.2f} "
+                f"jumped={self.jump_started is not None}",
+                flush=True
+            )
