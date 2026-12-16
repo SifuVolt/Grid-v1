@@ -92,8 +92,13 @@ def double_jump_candidate_reachable(
     velocity = _xyz(agent.me.velocity)
     ball = tuple(float(value) for value in ball_location)
 
+    def as_xyz(value):
+        if hasattr(value, "x"):
+            return _xyz(value)
+        return tuple(float(component) for component in value)
+
     if targets is not None:
-        left, right = _xyz(targets[0]), _xyz(targets[1])
+        left, right = as_xyz(targets[0]), as_xyz(targets[1])
         target_center = tuple(
             (left[i] + right[i]) * 0.5 for i in range(3)
         )
@@ -149,7 +154,7 @@ def double_jump_candidate_reachable(
         "shot_type": 2,
         "fast": False,
         "targets": (
-            (tuple(_xyz(targets[0])), tuple(_xyz(targets[1])))
+            (as_xyz(targets[0]), as_xyz(targets[1]))
             if targets is not None else None
         ),
         "time": float(intercept_time),
