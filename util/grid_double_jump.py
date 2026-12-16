@@ -81,71 +81,117 @@ def _normalize(a):
     return a[0] / length, a[1] / length, a[2] / length
 
 
+def double_jump_candidate_reachable(
+    agent, ball_location, intercept_time, targets=None, input_delay=1 / 120
+):
+    """Validate one predicted contact as a genuine, reachable double jump."""
+    if agent.me.airborne:
+        return None
+
+    car = _xyz(agent.me.location)
+    velocity = _xyz(agent.me.velocity)
+    ball = tuple(float(value) for value in ball_location)
+
+    if targets is not None:
+        left, right = _xyz(targets[0]), _xyz(targets[1])
+        target_center = tuple(
+            (left[i] + right[i]) * 0.5 for i in range(3)
+        )
+    else:
+        target_center = _xyz(agent.foe_goal.location)
+
+    direction = _normalize(_subtract(target_center, ball))
+    standoff = float(getattr(agent, "best_shot_value", 155.0))
+    contact = (
+        ball[0] - direction[0] * standoff,
+        ball[1] - direction[1] * standoff,
+        ball[2],
+    )
+
+    # The double_jump routine's offset target is level with the ball;
+    # a single-jump-height contact must never be sent to its double-jump
+    # execution sequence.
+    required_height = max(contact[2] - car[2], 0.0)
+    jump_time, jump_amount = new_jump_time(required_height, True)
+    if jump_time is None or jump_amount != 2:
+        return None
+
+    time_remaining = (
+        float(intercept_time) - float(agent.time) - max(0.0, input_delay)
+    )
+    if time_remaining < jump_time:
+        return None
+
+    flat_speed = sqrt(velocity[0] ** 2 + velocity[1] ** 2)
+    boost_units = max(0.0, float(agent.me.boost))
+    boost_seconds = boost_units / (100 / 3)
+    travel_d, travel_v = acceleration_table(flat_speed, boost_seconds)
+
+    charging_ticks = max(
+        0, min(round(time_remaining * 120), 600)
+    )
+    driving_ticks = max(
+        0,
+        min(round(max(time_remaining - jump_time, 0.0) * 120), 600)
+    )
+    reachable = (
+        travel_d[driving_ticks]
+        + travel_v[driving_ticks]
+        * (charging_ticks - driving_ticks) / 120
+    )
+    distance = _flat_distance(contact, car)
+
+    if reachable < distance + 45.0:
+        return None
+
+    return {
+        "found": 1,
+        "shot_type": 2,
+        "fast": False,
+        "targets": (
+            (tuple(_xyz(targets[0])), tuple(_xyz(targets[1])))
+            if targets is not None else None
+        ),
+        "time": float(intercept_time),
+        "ball_location": ball,
+        "contact_location": contact,
+        "jump_time": jump_time,
+        "jump_amount": jump_amount,
+        "distance": distance,
+        "reachable": reachable,
+        "time_remaining": time_remaining,
+    }
+
+
 def find_double_jump(agent, targets=None, horizon=5.0):
-    """Return Grid's earliest reachable grounded double-jump candidate."""
+    """Return Grid's earliest genuinely reachable grounded double jump."""
     prediction = getattr(agent, "ball_prediction_struct", None)
     slices = getattr(prediction, "slices", None) if prediction else None
     if not slices or agent.me.airborne:
         return None
 
-    car = _xyz(agent.me.location)
-    velocity = _xyz(agent.me.velocity)
-    flat_speed = sqrt(velocity[0] ** 2 + velocity[1] ** 2)
-    travel_d, travel_v = acceleration_table(flat_speed, max(0.0, float(agent.me.boost)))
-
-    if targets is not None:
-        left, right = _xyz(targets[0]), _xyz(targets[1])
-        target_center = tuple((left[i] + right[i]) * 0.5 for i in range(3))
-    else:
-        left = right = target_center = _xyz(agent.foe_goal.location)
-
-    best = None
-    start_time = agent.time
     for ball_slice in slices:
-        t = ball_slice.game_seconds - start_time
-        if t < 0.05:
+        intercept_time = float(ball_slice.game_seconds)
+        raw_time = intercept_time - float(agent.time)
+        if raw_time < 0.05:
             continue
-        if t > horizon:
+        if raw_time > horizon:
             break
-        if abs(round(t * 60) / 60 - t) > 0.009:
+        if abs(round(raw_time * 60) / 60 - raw_time) > 0.009:
             continue
 
         bp = ball_slice.physics
         ball = _xyz(bp.location)
         if abs(ball[1]) > 5212.75:
             break
-        direction = _normalize(_subtract(target_center, ball))
-        contact = (
-            ball[0] - direction[0] * 92.75,
-            ball[1] - direction[1] * 92.75,
-            ball[2] - direction[2] * 92.75
+
+        candidate = double_jump_candidate_reachable(
+            agent, ball, intercept_time, targets
         )
-        distance = _flat_distance(contact, car)
-        jump_time, jump_amount = new_jump_time(max(contact[2] - car[2], 0.0), True)
-        if jump_time is None or contact[2] > car[2] + new_max_jump_height(True) + 60:
-            continue
+        if candidate is not None:
+            return candidate
 
-        charging_ticks = max(0, min(round(t * 120), 600))
-        driving_ticks = max(0, min(round(min(max(t - jump_time, 0.0), 5.0) * 120), 600))
-        reachable = (
-            travel_d[driving_ticks]
-            + travel_v[driving_ticks] * (charging_ticks - driving_ticks) / 120
-        )
-        if reachable < distance:
-            continue
-
-        candidate = {
-            "found": 1, "shot_type": 2, "fast": False,
-            "targets": (tuple(left), tuple(right)),
-            "time": ball_slice.game_seconds, "ball_location": ball,
-            "contact_location": contact, "jump_time": jump_time,
-            "jump_amount": jump_amount, "distance": distance,
-            "reachable": reachable
-        }
-        if best is None or candidate["time"] < best["time"]:
-            best = candidate
-    return best
-
+    return None
 
 def find_aerial_launch(agent, targets=None, horizon=6.0):
     """Find a boosted aerial using Grid's double-jump model as its launch.
