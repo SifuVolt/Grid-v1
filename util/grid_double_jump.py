@@ -82,7 +82,8 @@ def _normalize(a):
 
 
 def double_jump_candidate_reachable(
-    agent, ball_location, intercept_time, targets=None, input_delay=1 / 120
+    agent, ball_location, intercept_time, targets=None,
+    contact_target=None, input_delay=1 / 120
 ):
     """Validate one predicted contact as a genuine, reachable double jump."""
     if agent.me.airborne:
@@ -105,13 +106,16 @@ def double_jump_candidate_reachable(
     else:
         target_center = _xyz(agent.foe_goal.location)
 
-    direction = _normalize(_subtract(target_center, ball))
-    standoff = float(getattr(agent, "best_shot_value", 155.0))
-    contact = (
-        ball[0] - direction[0] * standoff,
-        ball[1] - direction[1] * standoff,
-        ball[2],
-    )
+    if contact_target is not None:
+        contact = as_xyz(contact_target)
+    else:
+        direction = _normalize(_subtract(target_center, ball))
+        standoff = float(getattr(agent, "best_shot_value", 155.0))
+        contact = (
+            ball[0] - direction[0] * standoff,
+            ball[1] - direction[1] * standoff,
+            ball[2],
+        )
 
     # The double_jump routine's offset target is level with the ball;
     # a single-jump-height contact must never be sent to its double-jump
