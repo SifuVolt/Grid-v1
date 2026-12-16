@@ -7106,15 +7106,29 @@ class rocketsim_shot:
             145.0,
             agent.me.hitbox.length * 0.5 + 92.75 + 28.0
         )
-        target = ball - shot_direction * standoff
-        target += lateral * (self.approach_side * 95.0)
-
-        if self.mode in {"aerial", "double_jump"}:
-            target.z = max(17.0, ball.z - 105.0)
-        elif self.mode == "wall":
-            target.z = max(17.0, ball.z - 65.0)
+        if self.mode == "wall" and abs(ball.x) > 3650.0:
+            wall_side = 1 if ball.x >= 0 else -1
+            target = Vector(
+                wall_side * (4096.0 - 45.0),
+                ball.y - shot_direction.y * standoff,
+                max(17.0, ball.z - 65.0)
+            )
+        elif self.mode == "wall" and abs(ball.y) > 4700.0:
+            wall_side = 1 if ball.y >= 0 else -1
+            target = Vector(
+                ball.x - shot_direction.x * standoff,
+                wall_side * (5120.0 - 45.0),
+                max(17.0, ball.z - 65.0)
+            )
         else:
-            target.z = 17.0
+            target = ball - shot_direction * standoff
+            target += lateral * (self.approach_side * 95.0)
+            if self.mode in {"aerial", "double_jump"}:
+                target.z = max(17.0, ball.z - 105.0)
+            elif self.mode == "wall":
+                target.z = max(17.0, ball.z - 65.0)
+            else:
+                target.z = 17.0
 
         return target, shot_direction
 
