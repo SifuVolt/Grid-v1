@@ -510,11 +510,20 @@ class RocketSimPlanner:
                 controls.jump = True
 
             if mode == "jump" and state["dodge_start"] is None:
+                aim = state["shot_direction"] or shot_direction
+                local_shot = (
+                    _dot(aim, forward),
+                    _dot(aim, right),
+                    _dot(aim, up),
+                )
+                shot_yaw_error = math.atan2(
+                    local_shot[1], local_shot[0]
+                )
                 if (
                     elapsed >= 27
-                    and distance < 215.0
-                    and local_target[0] > 0.0
-                    and math.cos(yaw_error) > 0.985
+                    and distance < 205.0
+                    and local_shot[0] > 0.0
+                    and math.cos(shot_yaw_error) > 0.985
                 ):
                     state["dodge_start"] = tick
 
