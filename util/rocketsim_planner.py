@@ -804,7 +804,7 @@ class RocketSimPlanner:
         position_error = float("inf")
         time_error = float("inf")
         previous_ball_velocity = _xyz(self.arena.ball.get_state().vel)
-        max_ticks = int(min(3.25, candidate_time + 0.28) * TICK_RATE)
+        max_ticks = int(min(3.25, candidate_time + 0.18) * TICK_RATE)
 
         for tick in range(0, max_ticks, ROLLOUT_STRIDE):
             ball_state = self.arena.ball.get_state()
@@ -855,7 +855,7 @@ class RocketSimPlanner:
 
                 # Require the simulated touch to match the parser's
                 # predicted contact window and location.
-                if time_error > 0.28 or position_error > 350.0:
+                if time_error > 0.14 or position_error > 280.0:
                     return None
 
                 touched = True
@@ -883,8 +883,10 @@ class RocketSimPlanner:
         if score <= -1e8:
             return None
 
-        score -= time_error * 55.0
-        score -= position_error * 0.08
+        # Contact timing matters more than a small difference in trajectory
+        # score: avoid approving a touch that arrives noticeably off-window.
+        score -= time_error * 180.0
+        score -= position_error * 0.10
 
         return {
             "mode": mode,
