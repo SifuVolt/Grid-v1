@@ -496,8 +496,8 @@ class RocketSimPlanner:
             required_jump_time = state.get("required_jump_time")
             remaining_time = (candidate_ticks - tick) / TICK_RATE
             launch_due = (
-                required_jump_time is not None
-                and remaining_time <= required_jump_time + 1 / TICK_RATE
+                required_jump_time is None
+                or remaining_time <= required_jump_time + 1 / TICK_RATE
             )
             aligned = (
                 local_target[0] > 0
