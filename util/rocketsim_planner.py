@@ -676,15 +676,11 @@ class RocketSimPlanner:
             )
 
             for index, sim_car in self.sim_cars.items():
-                if tick < CONTROL_DELAY_TICKS:
-                    # The live shot finder reserves one 120 Hz tick for
-                    # controller input latency. Keep that tick neutral here.
-                    sim_car.set_controls(self.rs.CarControls())
-                elif index == agent.me.index:
+                if index == agent.me.index:
                     sim_car.set_controls(
                         self._controls(
                             agent, own, target, ball_pos, direction,
-                            mode, tick - CONTROL_DELAY_TICKS, state
+                            mode, tick, state
                         )
                     )
                 else:
