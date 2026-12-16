@@ -350,17 +350,19 @@ class RocketSimPlanner:
         yaw_error = target_angles[1]
 
         controls = rs.CarControls()
-        controls.steer = _steer_pd(
-            yaw_error, -local_angular_velocity[2] * 0.01
-        )
+        # Volt car_object.angular_velocity is already local. defaultPD
+        # applies one further local() transform for steer, while pitch/yaw/
+        # roll use the stored local components directly.
+        steer_rate = -_dot(local_angular_velocity, up) * 0.01
+        controls.steer = _steer_pd(yaw_error, steer_rate)
         controls.pitch = _steer_pd(
-            target_angles[0], angular_velocity[1] / 4.0
+            target_angles[0], local_angular_velocity[1] / 4.0
         )
         controls.yaw = _steer_pd(
-            yaw_error, -angular_velocity[2] / 4.0
+            yaw_error, -local_angular_velocity[2] / 4.0
         )
         controls.roll = _steer_pd(
-            target_angles[2], angular_velocity[0] / 4.0
+            target_angles[2], local_angular_velocity[0] / 4.0
         )
 
         distance = _distance(car_pos, target)
@@ -541,16 +543,16 @@ class RocketSimPlanner:
                     math.atan2(aim_up[1], aim_up[2]),
                 )
                 controls.steer = _steer_pd(
-                    aim_angles[1], -local_angular_velocity[2] * 0.01
+                    aim_angles[1], -_dot(local_angular_velocity, up) * 0.01
                 )
                 controls.pitch = _steer_pd(
-                    aim_angles[0], angular_velocity[1] / 4.0
+                    aim_angles[0], local_angular_velocity[1] / 4.0
                 )
                 controls.yaw = _steer_pd(
-                    aim_angles[1], -angular_velocity[2] / 4.0
+                    aim_angles[1], -local_angular_velocity[2] / 4.0
                 )
                 controls.roll = _steer_pd(
-                    aim_angles[2], angular_velocity[0] / 4.0
+                    aim_angles[2], local_angular_velocity[0] / 4.0
                 )
                 controls.boost = (
                     float(car_state.boost) > 1.0
