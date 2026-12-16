@@ -291,7 +291,9 @@ class RocketSimPlanner:
 
         return target, direction
 
-    def _controls(self, agent, sim_car, target, ball_pos, mode, tick, state):
+    def _controls(
+        self, agent, sim_car, target, ball_pos, shot_direction, mode, tick, state
+    ):
         rs = self.rs
         car_state = sim_car.get_state()
         car_pos = _xyz(car_state.pos)
@@ -474,6 +476,7 @@ class RocketSimPlanner:
             trigger_distance = 420.0 if mode != "jump" else 360.0
             if distance < trigger_distance and height_delta > 85.0:
                 state["jump_start"] = tick
+                state["shot_direction"] = shot_direction
                 jump_start = tick
 
         if mode == "wall" and jump_start is None:
@@ -481,6 +484,7 @@ class RocketSimPlanner:
             # test: the car and ball can be level while the contact is valid.
             if attached_wall and distance < 300.0:
                 state["jump_start"] = tick
+                state["shot_direction"] = shot_direction
                 jump_start = tick
 
         if jump_start is not None:
@@ -504,16 +508,37 @@ class RocketSimPlanner:
                 controls.jump = True
                 controls.pitch = -1.0
 
-            if mode in ("double_jump", "aerial", "wall") and elapsed >= 30:
-                elevation = math.atan2(
-                    to_target[2],
-                    max(1.0, math.hypot(to_target[0], to_target[1])),
+            if elapsed >= 30 and state["shot_direction"] is not None:
+                # Match Volt defaultPD's airborne aim at the selected shot
+                # vector, including its world-axis angular-rate derivatives.
+                aim = state["shot_direction"]
+                local_aim = (
+                    _dot(aim, forward),
+                    _dot(aim, right),
+                    _dot(aim, up),
                 )
-                controls.pitch = _clamp(elevation * 1.8, -1.0, 1.0)
-                controls.yaw = _clamp(yaw_error * 1.8, -1.0, 1.0)
+                aim_up = (
+                    _dot((0.0, 0.0, 1.0), forward),
+                    _dot((0.0, 0.0, 1.0), right),
+                    _dot((0.0, 0.0, 1.0), up),
+                )
+                aim_angles = (
+                    math.atan2(local_aim[2], local_aim[0]),
+                    math.atan2(local_aim[1], local_aim[0]),
+                    math.atan2(aim_up[1], aim_up[2]),
+                )
+                controls.pitch = _steer_pd(
+                    aim_angles[0], angular_velocity[1] / 4.0
+                )
+                controls.yaw = _steer_pd(
+                    aim_angles[1], -angular_velocity[2] / 4.0
+                )
+                controls.roll = _steer_pd(
+                    aim_angles[2], angular_velocity[0] / 4.0
+                )
                 controls.boost = (
                     float(car_state.boost) > 1.0
-                    and abs(yaw_error) < 0.8
+                    and abs(aim_angles[1]) < 0.65
                 )
 
         return controls
@@ -567,7 +592,11 @@ class RocketSimPlanner:
     def _rollout(self, agent, mode, approach_side):
         self._reset(agent)
         own = self.sim_cars[agent.me.index]
-        state = {"jump_start": None, "dodge_start": None}
+        state = {
+            "jump_start": None,
+            "dodge_start": None,
+            "shot_direction": None,
+        }
         touched = False
         contact_tick = None
         contact_ball_state = None
@@ -585,7 +614,10 @@ class RocketSimPlanner:
             for index, sim_car in self.sim_cars.items():
                 if index == agent.me.index:
                     sim_car.set_controls(
-                        self._controls(agent, own, target, ball_pos, mode, tick, state)
+                        self._controls(
+                            agent, own, target, ball_pos, direction,
+                            mode, tick, state
+                        )
                     )
                 else:
                     sim_car.set_controls(self.rs.CarControls())
@@ -655,7 +687,11 @@ class RocketSimPlanner:
                 if state["dodge_start"] is not None else None
             ),
             "contact_position": contact_pos,
-            "shot_direction": contact_direction,
+            "shot_direction": (
+                state["shot_direction"]
+                if state["shot_direction"] is not None
+                else contact_direction
+            ),
             "score": score,
         }
 
