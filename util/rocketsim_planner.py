@@ -91,6 +91,7 @@ class RocketSimPlanner:
 
             # The elected attacker deliberately ignores opponent distance;
             # keep opponents out of the search arena as well.
+            players = [agent.me, *agent.friends]
             configs = {}
             sim_cars = {}
 
