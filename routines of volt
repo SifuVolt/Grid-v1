@@ -7076,6 +7076,10 @@ class rocketsim_shot:
         self.launch_time = self.plan.get("launch_time")
         if self.launch_time is not None:
             self.launch_time = float(self.launch_time)
+        self.dodge_time = self.plan.get("dodge_time")
+        if self.dodge_time is not None:
+            self.dodge_time = float(self.dodge_time)
+        self.dodge_started = None
         self.jump_started = None
         self.started = None
         self.last_debug = -999.0
@@ -7092,6 +7096,10 @@ class rocketsim_shot:
         self.launch_time = self.plan.get("launch_time")
         if self.launch_time is not None:
             self.launch_time = float(self.launch_time)
+        self.dodge_time = self.plan.get("dodge_time")
+        if self.dodge_time is not None:
+            self.dodge_time = float(self.dodge_time)
+        self.dodge_started = None
 
     def _predicted_ball(self, agent, time_remaining):
         # Follow the exact contact point selected by the RocketSim rollout.
@@ -7250,10 +7258,19 @@ class rocketsim_shot:
                 )
                 if (
                     self.mode == "jump"
-                    and distance < 205
-                    and time_remaining < 0.12
+                    and self.dodge_started is None
+                    and self.dodge_time is not None
+                    and self.dodge_time <= agent.time <= self.dodge_time + 0.06
                     and local_aim.x > 0
                     and abs(Vector(x=1).angle2D(local_aim)) < 0.174
+                ):
+                    self.dodge_started = agent.time
+
+                # Match the 3-tick (25 ms at 120 Hz) dodge pulse simulated
+                # by RocketSim, despite RLBot delivering 240 Hz packets.
+                if (
+                    self.dodge_started is not None
+                    and agent.time - self.dodge_started < 0.025
                 ):
                     agent.controller.jump = True
                     agent.controller.pitch = -1.0
