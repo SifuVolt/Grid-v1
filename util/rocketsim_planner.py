@@ -250,7 +250,7 @@ class RocketSimPlanner:
         goal, _left, _right = self._goal_data(agent)
         direction = _flat_normal(_sub(goal, ball_pos))
         if direction == (0.0, 0.0, 0.0):
-            direction = (0.0, -1.0 if int(agent.team) == 0 else 1.0, 0.0)
+            direction = (0.0, 1.0 if int(agent.team) == 0 else -1.0, 0.0)
 
         lateral = (-direction[1], direction[0], 0.0)
         standoff = max(145.0, float(agent.me.hitbox.length) * 0.5 + BALL_RADIUS + 28.0)
