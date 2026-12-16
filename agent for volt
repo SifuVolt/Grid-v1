@@ -909,6 +909,7 @@ class ball_object:
     def __init__(self):
         self.location = Vector()
         self.velocity = Vector()
+        self.angular_velocity = Vector()
 
         # Kept for compatibility with existing VirxERLU code.
         self.latest_touched_time = 0
@@ -936,6 +937,12 @@ class ball_object:
             ball.physics.velocity.x,
             ball.physics.velocity.y,
             ball.physics.velocity.z
+        )
+
+        self.angular_velocity = Vector(
+            ball.physics.angular_velocity.x,
+            ball.physics.angular_velocity.y,
+            ball.physics.angular_velocity.z
         )
 
 
