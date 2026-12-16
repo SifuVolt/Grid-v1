@@ -1773,7 +1773,7 @@ Important validation limits:
 - Added `rocketsim_shot` to `routines of volt`. It executes the selected approach, launch family, wall-surface target when applicable, and contact timing without delegating to legacy ground/jump/aerial shot routines.
 - Routed `find_teamplay_opportunity()` through RocketSim and removed the legacy `find_shot`, `find_any_shot`, `find_pass_shot`, `find_wall_drive`, and fast-intercept finder fallbacks from the challenger's active main shot-selection path. The legacy fast-intercept routine remains available to unrelated follow-up/defensive routines.
 - Added `rocketsim_shot` to the main strategy's active/committed shot sets and to the agent's shooting-state set. Emergency-save logic can still supersede it.
-- IMPORTANT limitations: this is an initial integration, not yet validated. No Python syntax check, RocketSim-in-Volt bridge test, performance benchmark, or in-game test has been run. The wall rollout/controller is an initial surface-aware implementation and still needs match validation. The RocketSim arena currently uses default Soccar mutators; non-default gravity/boost mutators are not yet mirrored. Candidate scoring uses a simulated contact and post-contact trajectory, but no real-match result has been established.
+- IMPORTANT limitations: this is an initial integration, not yet validated. No Python syntax check, RocketSim-in-Volt bridge test, performance benchmark, or in-game test has been run. The wall rollout/controller is an initial surface-aware implementation and still needs match validation. Live gravity and boost acceleration are now copied into RocketSim mutators, and unlimited/no-boost states are handled; slow/fast boost recharge and other uncommon mutators are not yet mirrored. Candidate scoring uses a simulated contact and post-contact trajectory, but no real-match result has been established.
 - Runtime requirement: RocketSim must be installed into the exact Python interpreter that launches Volt, not merely another Python installation. The collision meshes must be present at the Volt root's `collision_meshes/soccar` path or supplied through `RS_COLLISION_MESHES`.
 - GitHub commits on `partycannon-python-port` for this pass:
   - `21db3e9`: add bounded RocketSim planner.
@@ -1785,4 +1785,6 @@ Important validation limits:
   - `51552bc`, `6c9edb9`, `4675a39`, `077f1ac`: align wall launch and execution targets.
   - `9a10936`, `e888e34`: preserve attacker independence from opponent distance and restore the friendly arena roster.
   - `856c3c8`, `ed9a54c`: handle roster changes and add wall-plane search steering.
+  - `565167e`: map RocketSim world-contact/flip state fields.
+  - `1ca708a`: mirror live gravity and boost acceleration into RocketSim mutators.
 - Before further tuning, fetch the latest versions of the four authoritative source files and this handoff. Do not claim this pass works in-game until the user tests it locally.
