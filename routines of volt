@@ -7171,7 +7171,7 @@ class rocketsim_shot:
             self.started = agent.time
 
         time_remaining = self.intercept_time - agent.time
-        if time_remaining < -0.30 or agent.time - self.started > 3.0:
+        if time_remaining < -0.12 or agent.time - self.started > 3.0:
             agent.pop()
             agent.shooting = False
             if agent.me.airborne:
@@ -7258,12 +7258,19 @@ class rocketsim_shot:
                     agent.controller.jump = True
                     agent.controller.pitch = -1.0
 
-        # Do not keep driving through the ball after the planned contact.
+        # Stop only when the car is actually at the planned ball-contact
+        # radius, or shortly after the predicted contact time if it missed.
+        contact_distance = car.location.dist(ball)
+        contact_radius = (
+            car.hitbox.length * 0.5 + 92.75 + 12.0
+        )
         if (
-            time_remaining <= 0.04
-            and distance < 190
-            and not self.contact_seen
-        ):
+            (
+                time_remaining <= 0.04
+                and contact_distance <= contact_radius
+            )
+            or time_remaining < -0.08
+        ) and not self.contact_seen:
             self.contact_seen = True
             agent.pop()
             agent.shooting = False
