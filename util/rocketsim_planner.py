@@ -105,7 +105,9 @@ class RocketSimPlanner:
                 rs.init(str(mesh_dir))
                 self.initialized_mesh_path = str(mesh_dir)
             arena = rs.Arena(rs.GameMode.SOCCAR, tick_rate=float(TICK_RATE))
-            mutators = rs.MutatorConfig()
+            # Start from the arena's game-mode defaults, then mirror the
+            # live match mutators without discarding unrelated defaults.
+            mutators = arena.get_mutator_config()
             mutators.gravity = rs.Vec(0.0, 0.0, float(agent.gravity.z))
             mutators.boost_accel_ground = float(agent.boost_accel)
             mutators.boost_accel_air = float(agent.boost_accel)
@@ -172,17 +174,19 @@ class RocketSimPlanner:
         world_contact = not bool(player.airborne) or wall_contact
         optional = {
             "is_on_ground": not bool(player.airborne),
-            "has_world_contact": world_contact,
-            "wheels_with_contact": (world_contact,) * 4,
+            "has_contact": world_contact,
+            "contact_normal": rs.Vec(*_xyz(player.up)),
             "has_jumped": bool(getattr(player, "has_jumped", False)),
             "has_double_jumped": bool(getattr(player, "has_double_jumped", False)),
             "has_flipped": bool(getattr(player, "has_dodged", False)),
         }
         for name, value in optional.items():
             if hasattr(state, name):
-                setattr(state, name, value)
-        if hasattr(state, "world_contact_normal") and world_contact:
-            state.world_contact_normal = rs.Vec(*_xyz(player.up))
+                try:
+                    setattr(state, name, value)
+                except (AttributeError, TypeError):
+                    # Bindings can expose read-only derived state fields.
+                    pass
         return state
 
     def _reset(self, agent):
@@ -489,10 +493,14 @@ class RocketSimPlanner:
                     continue
                 if mode == "aerial" and (ball[2] < 260.0 or agent.me.boost < 8):
                     continue
-                if mode == "wall" and ball[2] < 180.0:
+                # Keep low balls that are genuinely climbing/settled on
+                # a wall eligible; reject only floor-height wall candidates.
+                if mode == "wall" and ball[2] < 105.0:
                     continue
 
-                sides = (0,) if mode in ("ground", "wall") else (0, -1, 1)
+                # Compare centre and both lateral approaches for every
+                # floor-contact family; wall contact stays surface-normal based.
+                sides = (0,) if mode == "wall" else (0, -1, 1)
                 for approach_side in sides:
                     candidate = self._rollout(agent, mode, approach_side)
                     if candidate is not None:
