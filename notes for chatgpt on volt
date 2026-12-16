@@ -1815,5 +1815,7 @@ Important validation limits:
   - `db65486`: expose the live ball angular velocity from the RLBot packet on `ball_object`.
   - `0e72aa6`: copy live ball spin into each RocketSim ball-state reset.
   - `728eb98`: map RocketSim 2.2.x `has_world_contact`, `world_contact_normal`, and `wheels_with_contact` fields correctly for floor/wall car states.
+  - `c401b83`: also mirror teammate supersonic and demolition state into RocketSim.
+  - `db76b94`: invalidate cached plans if match time rewinds after a reset.
   - `9041818`: preserve the cached plan's original absolute intercept timestamp so the live countdown continues between full rollouts.
 - Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
