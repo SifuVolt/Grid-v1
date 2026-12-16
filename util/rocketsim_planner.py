@@ -211,10 +211,13 @@ class RocketSimPlanner:
         optional = {
             "is_on_ground": not bool(player.airborne),
             "has_contact": world_contact,
+            "has_wheel_contact": world_contact,
+            "wheel_contact": world_contact,
             "contact_normal": rs.Vec(*_xyz(player.up)),
             "has_jumped": bool(getattr(player, "has_jumped", False)),
             "has_double_jumped": bool(getattr(player, "has_double_jumped", False)),
             "has_flipped": bool(getattr(player, "has_dodged", False)),
+            "has_dodged": bool(getattr(player, "has_dodged", False)),
         }
         for name, value in optional.items():
             if hasattr(state, name):
