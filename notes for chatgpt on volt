@@ -1831,5 +1831,6 @@ Important validation limits:
   - `2909f4c`: convert Volt's local car angular velocity back into world coordinates before setting RocketSim's rigid-body state.
   - `e81e783`: match Volt's exact local angular-velocity derivative semantics in both approach and airborne PD.
   - `0bbbaab`: prevent the airborne PD update from overwriting a jump-shot dodge pulse when the simulated dodge starts after the 30-tick launch phase.
+  - `e9caa5b`: base simulated jump-shot dodge eligibility on the selected outgoing shot vector and match the live 205-unit contact-distance gate.
   - `9041818`: preserve the cached plan's original absolute intercept timestamp so the live countdown continues between full rollouts.
 - Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
