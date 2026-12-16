@@ -647,6 +647,12 @@ class RocketSimPlanner:
         if not self._load(agent):
             return None
 
+        # Game time can rewind on a match/map reset while this bot process
+        # remains alive. Never carry an old match's absolute intercept forward.
+        if agent.time < self.last_plan_time:
+            self.last_plan_time = -999.0
+            self.cached_plan = None
+
         if agent.time - self.last_plan_time < REPLAN_INTERVAL:
             if self.cached_plan is None:
                 return None
