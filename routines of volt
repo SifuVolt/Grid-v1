@@ -7109,10 +7109,19 @@ class rocketsim_shot:
         return Vector(location.x, location.y, location.z)
 
     def _target(self, agent, ball):
-        goal = _relative_goal_aim_point(agent)
-        shot_direction = (goal - ball).flatten().normalize()
-        if shot_direction.magnitude() < 0.001:
-            shot_direction = Vector(y=-side(agent.team))
+        # Use the exact direction that produced the simulated contact.
+        planned_direction = self.plan.get("shot_direction")
+        if planned_direction is not None:
+            shot_direction = Vector(
+                x=planned_direction[0],
+                y=planned_direction[1],
+                z=planned_direction[2]
+            )
+        else:
+            goal = _relative_goal_aim_point(agent)
+            shot_direction = (goal - ball).flatten().normalize()
+            if shot_direction.magnitude() < 0.001:
+                shot_direction = Vector(y=-side(agent.team))
         lateral = Vector(-shot_direction.y, shot_direction.x, 0).normalize()
         standoff = max(
             145.0,
