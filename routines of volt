@@ -7073,6 +7073,12 @@ class rocketsim_shot:
         self.mode = self.plan["mode"]
         self.approach_side = int(self.plan.get("approach_side", 0))
         self.intercept_time = float(self.plan["intercept_time"])
+        self.launch_time = self.plan.get("launch_time")
+        if self.launch_time is not None:
+            self.launch_time = float(self.launch_time)
+        self.launch_time = self.plan.get("launch_time")
+        if self.launch_time is not None:
+            self.launch_time = float(self.launch_time)
         self.jump_started = None
         self.started = None
         self.last_debug = -999.0
@@ -7202,39 +7208,21 @@ class rocketsim_shot:
         else:
             defaultDrive(agent, speed_required, local_target)
 
-        # Use the RocketSim-selected launch family, not the legacy shot
-        # routines. Ground contacts remain drive-through contacts.
-        if self.mode in {"jump", "double_jump", "aerial", "wall"}:
-            launch_distance = (
-                520.0 if self.mode == "aerial"
-                else 300.0 if self.mode == "wall"
-                else 390.0
+        # Start the launch at the timestamp recorded by the RocketSim
+        # rollout, rather than using a second, independent distance heuristic.
+        if (
+            self.mode in {"jump", "double_jump", "aerial", "wall"}
+            and self.jump_started is None
+            and self.launch_time is not None
+            and agent.time >= self.launch_time
+            and (self.mode != "wall" or attached_wall)
+        ):
+            self.jump_started = agent.time
+            print(
+                f"[ROCKETSIM EXEC] launch={self.mode} "
+                f"distance={distance:.0f} T={time_remaining:.2f}",
+                flush=True
             )
-            launch_window = (
-                1.25 if self.mode == "aerial"
-                else 0.75 if self.mode == "wall"
-                else 0.85
-            )
-            wall_launch_ready = (
-                self.mode != "wall" or attached_wall
-            )
-            ground_or_wall_contact = (
-                not car.airborne
-                or (self.mode == "wall" and attached_wall)
-            )
-            if (
-                self.jump_started is None
-                and wall_launch_ready
-                and ground_or_wall_contact
-                and distance <= launch_distance
-                and time_remaining <= launch_window
-            ):
-                self.jump_started = agent.time
-                print(
-                    f"[ROCKETSIM EXEC] launch={self.mode} "
-                    f"distance={distance:.0f} T={time_remaining:.2f}",
-                    flush=True
-                )
 
         if self.jump_started is not None:
             elapsed = agent.time - self.jump_started
