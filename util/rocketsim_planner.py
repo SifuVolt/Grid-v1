@@ -105,6 +105,13 @@ class RocketSimPlanner:
                 rs.init(str(mesh_dir))
                 self.initialized_mesh_path = str(mesh_dir)
             arena = rs.Arena(rs.GameMode.SOCCAR, tick_rate=float(TICK_RATE))
+            mutators = rs.MutatorConfig()
+            mutators.gravity = rs.Vec(0.0, 0.0, float(agent.gravity.z))
+            mutators.boost_accel_ground = float(agent.boost_accel)
+            mutators.boost_accel_air = float(agent.boost_accel)
+            if agent.boost_amount == "unlimited":
+                mutators.boost_used_per_second = 0.0
+            arena.set_mutator_config(mutators)
 
             # The elected attacker deliberately ignores opponent distance;
             # keep opponents out of the search arena as well.
@@ -176,7 +183,12 @@ class RocketSimPlanner:
 
     def _reset(self, agent):
         for index, (player, sim_car, _config) in self.player_configs.items():
-            sim_car.set_state(self._car_state(player))
+            state = self._car_state(player)
+            if agent.boost_amount == "unlimited":
+                state.boost = 100.0
+            elif agent.boost_amount == "no boost":
+                state.boost = 0.0
+            sim_car.set_state(state)
             sim_car.set_controls(self.rs.CarControls())
 
         ball_state = self.rs.BallState()
