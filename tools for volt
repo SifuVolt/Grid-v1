@@ -1,13 +1,16 @@
 from util.routines import Aerial, WallShot, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
 from util.utils import Vector, math, side, cap
 
-def _double_jump_candidate_is_viable(agent, ball_location, intercept_time, targets):
+def _double_jump_candidate_is_viable(
+    agent, ball_location, intercept_time, targets, contact_target=None
+):
     """Reject parser double-jumps unless Grid predicts a real second-jump need."""
     try:
         from util.grid_double_jump import double_jump_candidate_reachable
 
         return double_jump_candidate_reachable(
-            agent, ball_location, intercept_time, targets
+            agent, ball_location, intercept_time, targets,
+            contact_target=contact_target
         )
     except Exception as exc:
         if not getattr(agent, "_double_jump_check_error_logged", False):
@@ -1368,17 +1371,58 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         if shot_type not in (0, 1, 2, 3):
             continue
 
+        best_targets = (
+            (
+                tuple(shot["targets"][0]),
+                tuple(shot["targets"][1])
+            )
+            if shot.get("targets") is not None
+            else None
+        )
+
+        contact_data = (
+            select_ball_contact(
+                agent,
+                Vector(*ball_location),
+                best_targets
+            )
+            if shot_type in (0, 2) else None
+        )
+        if shot_type == 1:
+            target_center = (
+                (
+                    Vector(*best_targets[0])
+                    + Vector(*best_targets[1])
+                ) * 0.5
+                if best_targets is not None
+                else agent.foe_goal.location
+            )
+            jump_direction = (
+                target_center - Vector(*ball_location)
+            ).flatten().normalize()
+            contact_approach_target = tuple(
+                Vector(*ball_location)
+                - jump_direction * agent.best_shot_value
+            )
+        elif contact_data is not None:
+            contact_approach_target = tuple(
+                contact_data["approach_target"]
+            )
+        else:
+            contact_approach_target = None
+
         double_jump_plan = None
         if shot_type == 2:
             double_jump_plan = _double_jump_candidate_is_viable(
-                agent, ball_location, intercept_time, targets
+                agent, ball_location, intercept_time, targets,
+                contact_approach_target
             )
             if double_jump_plan is None:
                 continue
 
         if shot_type == 3 and not _aerial_candidate_is_viable(
             agent, intercept_time, ball_location, ball_info[1],
-            targets, bool(shot.get("fast", False))
+            best_targets, bool(shot.get("fast", False))
         ):
             continue
 
@@ -1409,45 +1453,6 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             intercept_time
         ):
             continue
-
-        best_targets = (
-            (
-                tuple(shot["targets"][0]),
-                tuple(shot["targets"][1])
-            )
-            if shot.get("targets") is not None
-            else None
-        )
-
-        contact_data = (
-            select_ball_contact(
-                agent,
-                Vector(*ball_location),
-                best_targets
-            )
-            if shot_type != 1 else None
-        )
-        if shot_type == 1:
-            target_center = (
-                (
-                    Vector(*best_targets[0])
-                    + Vector(*best_targets[1])
-                ) * 0.5
-                if best_targets is not None
-                else agent.foe_goal.location
-            )
-            jump_direction = (
-                target_center - Vector(*ball_location)
-            ).flatten().normalize()
-            contact_approach_target = tuple(
-                Vector(*ball_location)
-                - jump_direction * agent.best_shot_value
-            )
-        else:
-            contact_approach_target = (
-                tuple(contact_data["approach_target"])
-                if contact_data is not None else None
-            )
 
         candidates.append({
             "intercept_time": intercept_time,
