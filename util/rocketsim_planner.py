@@ -208,12 +208,15 @@ class RocketSimPlanner:
             abs(player.up.y) > 0.35 and abs(player.location.y) > 4700
         )
         world_contact = not bool(player.airborne) or wall_contact
+        contact_normal = (
+            _xyz(player.up) if wall_contact else (0.0, 0.0, 1.0)
+        )
         optional = {
-            "is_on_ground": not bool(player.airborne),
+            "is_on_ground": not bool(player.airborne) and not wall_contact,
             "has_contact": world_contact,
             "has_wheel_contact": world_contact,
             "wheel_contact": world_contact,
-            "contact_normal": rs.Vec(*_xyz(player.up)),
+            "contact_normal": rs.Vec(*contact_normal),
             "has_jumped": bool(getattr(player, "has_jumped", False)),
             "has_double_jumped": bool(getattr(player, "has_double_jumped", False)),
             "has_flipped": bool(getattr(player, "has_dodged", False)),
