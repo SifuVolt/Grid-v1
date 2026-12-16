@@ -1768,8 +1768,8 @@ Important validation limits:
 
 - The user confirmed that the four authoritative Volt source files are represented under different names/layout on GitHub. Follow the local imports: the instructions/decision file is local `main.py`; it imports `util.routines`, `util.tools`, `util.utils`, and `util.agent`. Do not infer local filenames from GitHub's display names.
 - Added `util/rocketsim_planner.py`. It lazily imports RocketSim, loads the local `collision_meshes` folder (or `RS_COLLISION_MESHES`), builds one reusable Soccar arena, maps Volt car/ball state into RocketSim, and rebuilds the arena if the teammate roster changes.
-- The planner runs a bounded set of 2.35-second rollouts at 120 Hz, stepping two ticks per controller update and caching the selected plan for 0.20 seconds. It searches ground, jump, double-jump, aerial, and qualifying attacking-wall modes; evaluates simulated contacts and scores the resulting ball path toward the opponent goal. It reuses one arena rather than cloning an arena per candidate to limit memory use.
-- Opponent cars and opponent-ETA penalties are intentionally excluded from the elected attacker's search, preserving the user's requirement that attacker/jump-shot selection not be gated by enemy distance. Existing teamplay role election still decides which teammate is allowed to challenge.
+- The planner runs a bounded set of 2.35-second rollouts at 120 Hz with one RocketSim tick per simulated control update (`ROLLOUT_STRIDE=1`) and caches the selected plan for 0.20 seconds. It searches ground, jump, double-jump, aerial, and qualifying attacking-wall modes; evaluates simulated contacts and scores the resulting ball path toward the opponent goal. It reuses one arena rather than cloning an arena per candidate to limit memory use.
+- Opponent cars and opponent-ETA penalties are intentionally excluded from the elected attacker's search, preserving the user's requirement that attacker/jump-shot selection not be gated by enemy distance. Live teammates are included as neutral-control moving bodies. Existing teamplay role election still decides which teammate is allowed to challenge.
 - Added `rocketsim_shot` to `routines of volt`. It executes the selected approach, launch family, wall-surface target when applicable, and contact timing without delegating to legacy ground/jump/aerial shot routines.
 - Routed `find_teamplay_opportunity()` through RocketSim and removed the legacy `find_shot`, `find_any_shot`, `find_pass_shot`, `find_wall_drive`, and fast-intercept finder fallbacks from the challenger's active main shot-selection path. The legacy fast-intercept routine remains available to unrelated follow-up/defensive routines.
 - Added `rocketsim_shot` to the main strategy's active/committed shot sets and to the agent's shooting-state set. Emergency-save logic can still supersede it.
@@ -1788,3 +1788,26 @@ Important validation limits:
   - `565167e`: map RocketSim world-contact/flip state fields.
   - `1ca708a`: mirror live gravity and boost acceleration into RocketSim mutators.
 - Before further tuning, fetch the latest versions of the four authoritative source files and this handoff. Do not claim this pass works in-game until the user tests it locally.
+
+
+## 22. RocketSim planner controller-fidelity and candidate coverage pass (2026-12-16)
+
+- Ported the current Volt `util.utils.defaultPD`, `steerPD`, `curvature`, `throttle_acceleration`, and the relevant `defaultThrottle` turn-speed/handbrake/boost-decision equations into the RocketSim rollout controller. The PD angular-rate axes now match Volt's source: local angular Z for steering derivative, world Y/Z/X for pitch/yaw/roll derivatives.
+- The rollout's requested speed is bounded from target distance and remaining rollout horizon, then passed through Volt's turn-curvature speed cap, throttle curve, handbrake condition, and boostless-distance estimate. Airborne control uses the same PD orientation terms and an alignment-gated boost.
+- Ground, jump, double-jump, and aerial modes now each test centre, left-offset, and right-offset approaches. Wall mode remains a direct wall-surface approach.
+- Low wall contacts are no longer discarded solely because the ball centre is below 180 units; the wall candidate height floor is now 105 units.
+- Wall-mode execution now performs the same second-jump press that its RocketSim rollout already simulated.
+- The single-jump dodge in both simulation and live execution now requires the target to be in front, close contact distance, and alignment above 0.985 (approximately 0.174 radians in the live routine).
+- RocketSim mutators are now obtained from `arena.get_mutator_config()` before overriding gravity/boost strength, preserving the arena's other Soccar defaults. Car-state contact mapping supports the binding's `has_contact`/`contact_normal` fields plus wheel-contact and dodge-name variants, with guarded setters for binding differences.
+- Removed the extra opponent-vulnerability proximity fallback that could trigger a second RocketSim challenge path only when a foe was within 900 units. The elected challenger's sole attack selection remains the RocketSim teamplay plan; enemy distance is not an attack-selection gate.
+- Corrected the rare zero-length shot-direction fallback to point toward the opponent goal for both teams.
+- Commits for this pass:
+  - `64997d9`: preserve arena mutator defaults, map contact fields safely, compare lateral ground approaches, and allow low wall candidates.
+  - `6cfdb4c`: execute the wall-mode second jump.
+  - `b0c5e0e`: include live teammates while omitting opponents from the rollout arena.
+  - `82e5329`, `bd41c23`, `1aafd2d`: port Volt PD/throttle behaviour and correct derivative/boost mapping.
+  - `15c0233`, `10a8faa`: apply strict front-facing jump-dodge alignment in simulation and execution.
+  - `7b52e53`: remove foe-proximity-gated secondary challenge fallback.
+  - `d41b71c`: correct the fallback shot direction.
+  - `5b0d05f`: support RocketSim wheel-contact and dodge field variants.
+- Still unverified: no Python syntax compile, bridge test using the exact Volt launcher interpreter, CPU/RAM benchmark, or Rocket League match test has been run. Do not describe the planner as proven functional. The live execution still needs in-game calibration against its simulated contact time, wall attachment, and shot direction.
