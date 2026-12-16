@@ -571,13 +571,14 @@ class RocketSimPlanner:
         touched = False
         contact_tick = None
         contact_ball_state = None
+        contact_direction = None
         previous_ball_velocity = _xyz(self.arena.ball.get_state().vel)
         max_ticks = int(ROLLOUT_SECONDS * TICK_RATE)
 
         for tick in range(0, max_ticks, ROLLOUT_STRIDE):
             ball_state = self.arena.ball.get_state()
             ball_pos = _xyz(ball_state.pos)
-            target, _direction = self._contact_target(
+            target, direction = self._contact_target(
                 agent, ball_pos, mode, approach_side
             )
 
@@ -611,6 +612,7 @@ class RocketSimPlanner:
                 touched = True
                 contact_tick = tick + ROLLOUT_STRIDE
                 contact_ball_state = current_ball
+                contact_direction = direction
                 break
 
             previous_ball_velocity = current_velocity
@@ -641,6 +643,7 @@ class RocketSimPlanner:
             "intercept_time": float(agent.time) + contact_time,
             "contact_time": contact_time,
             "contact_position": contact_pos,
+            "shot_direction": contact_direction,
             "score": score,
         }
 
