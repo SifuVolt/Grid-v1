@@ -770,8 +770,10 @@ class double_jump:
                 0.0,
                 contact_z - agent.me.location.z
             )
-            jump_time, _ = new_jump_time(required_height, True)
-            return jump_time is not None
+            jump_time, jump_amount = new_jump_time(
+                required_height, True
+            )
+            return jump_time is not None and jump_amount == 2
 
         start_index = next(
             (
@@ -943,7 +945,12 @@ class double_jump:
             required_height, True
         )
 
-        if jump_time is None:
+        if jump_time is None or jump_amount != 2:
+            print(
+                f"[DOUBLE JUMP REJECT] contact does not require a second jump "
+                f"(height={required_height:.0f}, jump_amount={jump_amount})",
+                flush=True
+            )
             self._finish(agent)
             return
 
