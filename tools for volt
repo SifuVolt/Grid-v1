@@ -1427,6 +1427,27 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             )
             if shot_type != 1 else None
         )
+        if shot_type == 1:
+            target_center = (
+                (
+                    Vector(*best_targets[0])
+                    + Vector(*best_targets[1])
+                ) * 0.5
+                if best_targets is not None
+                else agent.foe_goal.location
+            )
+            jump_direction = (
+                target_center - Vector(*ball_location)
+            ).flatten().normalize()
+            contact_approach_target = tuple(
+                Vector(*ball_location)
+                - jump_direction * agent.best_shot_value
+            )
+        else:
+            contact_approach_target = (
+                tuple(contact_data["approach_target"])
+                if contact_data is not None else None
+            )
 
         candidates.append({
             "intercept_time": intercept_time,
@@ -1451,10 +1472,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             "contact_normal": (
                 contact_data["normal"] if contact_data is not None else None
             ),
-            "contact_approach_target": (
-                tuple(contact_data["approach_target"])
-                if contact_data is not None else None
-            ),
+            "contact_approach_target": contact_approach_target,
         })
 
         # Emergency saves retain the old earliest-valid-intercept behaviour.
