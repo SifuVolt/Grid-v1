@@ -1843,3 +1843,14 @@ Important validation limits:
 - Corrected `util/rocketsim_planner.py` line 110 back to `import RocketSim as rs` in commit `e7aadbbed72e85c17497223f680f355f8b493435`. Do not infer the Python import name from the lowercase PyPI distribution name; inspect `top_level.txt` / installed files when diagnosing future environments.
 - The user's local OneDrive checkout does not sync GitHub commits automatically. Copy/pull the corrected planner file before retesting. Successful import and `py_compile` still do not validate arena initialization or a live rollout.
 - Not yet locally compiled or runtime-tested. User must pull/copy the commit before testing.
+
+## RocketSim shot-finder refinement (2026-12-17)
+
+- The user reverted the previous standalone RocketSim integration but retained `util/rocketsim_planner.py`. Treat the unchanged `tools for volt` shot finder as the baseline; do not revive the planner's independent full-search behavior.
+- The active targeted `find_shot()` path still uses Volt's existing `virxrlcu.parse_slice_for_shot_with_target()` parser and existing validity filters. It collects at most the first three valid parser candidates, then asks RocketSim to validate/rank those candidates.
+- RocketSim candidate rollouts are constrained to the parser candidate's shot type, predicted intercept time, and predicted ball location. The simulator uses one centred approach per candidate to keep the workload bounded. A candidate is accepted only if the simulated touch is close to the parser's time/location and the resulting ball trajectory scores as a goal-directed shot.
+- If RocketSim is unavailable, fails to initialize, or validates none of the candidates, Volt falls back to the earliest valid parser candidate. The existing untargeted aerial fallback is retained. Emergency-save mode keeps the original earliest-valid-intercept behavior and bypasses RocketSim refinement.
+- `find_any_shot()`, wall-shot selection, teamplay logic, `useful_non_aerial_shot()`, and shot execution routines are intentionally unchanged. In particular, the existing attacker opponent-distance exemption remains in the legacy filter; RocketSim's arena still omits opponents.
+- Refinement is throttled/cached rather than rerun every packet. The planner requires the RocketSim collision-mesh directory (or `RS_COLLISION_MESHES`); if it is missing, the legacy finder remains the fallback.
+- GitHub edits made: `tools for volt`, `util/rocketsim_planner.py`. No local OneDrive files are changed by these commits.
+- Static source review only so far. No Python compile, RocketSim runtime, simulation, or in-game validation has been performed. Validate the RocketSim Python binding version and collision-mesh path locally before judging the refinement behavior.
