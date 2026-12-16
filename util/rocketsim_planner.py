@@ -192,11 +192,24 @@ class RocketSimPlanner:
         state = rs.CarState()
         state.pos = rs.Vec(*_xyz(player.location))
         state.vel = rs.Vec(*_xyz(player.velocity))
-        state.ang_vel = rs.Vec(*_xyz(player.angular_velocity))
+        forward = _xyz(player.forward)
+        right = _xyz(player.right)
+        up = _xyz(player.up)
+        # Volt stores car angular velocity in local coordinates; RocketSim's
+        # rigid-body CarState expects world coordinates.
+        local_angular_velocity = _xyz(player.angular_velocity)
+        world_angular_velocity = _add(
+            _add(
+                _mul(forward, local_angular_velocity[0]),
+                _mul(right, local_angular_velocity[1]),
+            ),
+            _mul(up, local_angular_velocity[2]),
+        )
+        state.ang_vel = rs.Vec(*world_angular_velocity)
         state.rot_mat = rs.RotMat(
-            rs.Vec(*_xyz(player.forward)),
-            rs.Vec(*_xyz(player.right)),
-            rs.Vec(*_xyz(player.up)),
+            rs.Vec(*forward),
+            rs.Vec(*right),
+            rs.Vec(*up),
         )
         state.boost = float(player.boost)
 
