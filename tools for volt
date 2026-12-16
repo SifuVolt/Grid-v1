@@ -1137,17 +1137,15 @@ def _build_shot_routine(agent, candidate):
     routine = shot_routines[shot_type](intercept_time, best_targets)
 
     # Main passes parser contact targets directly to jump_shot.
-    # Skip Volt's additional five-angle contact-side selection for it.
+    # Other routines reuse the contact geometry already evaluated for the
+    # RocketSim rollout, so validation and execution share one target.
     if shot_type != 1:
-        contact = select_ball_contact(
-            agent,
-            Vector(*candidate["ball_location"]),
-            best_targets
+        routine.contact_label = candidate.get("contact_label")
+        routine.contact_point = candidate.get("contact_point")
+        routine.contact_normal = candidate.get("contact_normal")
+        routine.contact_approach_target = candidate.get(
+            "contact_approach_target"
         )
-        routine.contact_label = contact["label"]
-        routine.contact_point = contact["contact_point"]
-        routine.contact_normal = contact["normal"]
-        routine.contact_approach_target = contact["approach_target"]
 
     return routine
 
@@ -1421,6 +1419,15 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             else None
         )
 
+        contact_data = (
+            select_ball_contact(
+                agent,
+                Vector(*ball_location),
+                best_targets
+            )
+            if shot_type != 1 else None
+        )
+
         candidates.append({
             "intercept_time": intercept_time,
             "time_remaining": time_remaining,
@@ -1433,6 +1440,20 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             "double_jump_time": (
                 double_jump_plan["jump_time"]
                 if double_jump_plan is not None else None
+            ),
+            "contact_label": (
+                contact_data["label"] if contact_data is not None else None
+            ),
+            "contact_point": (
+                contact_data["contact_point"]
+                if contact_data is not None else None
+            ),
+            "contact_normal": (
+                contact_data["normal"] if contact_data is not None else None
+            ),
+            "contact_approach_target": (
+                tuple(contact_data["approach_target"])
+                if contact_data is not None else None
             ),
         })
 
