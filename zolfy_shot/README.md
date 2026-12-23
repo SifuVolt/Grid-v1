@@ -49,7 +49,7 @@ The exact upstream `dashes.bin` seed library is 8,240,000 bytes and is not store
 .\zolfy_shot\fetch_dashes.ps1
 ```
 
-If that file is absent, the bridge still runs the original planner with its seed library disabled (`known=False`); the planner's search and Pilot logic remain active, but it lacks the upstream warm-start library.
+The Zolfy attack routine deliberately does not start until this exact seed library is present; if it is missing, the bridge falls back to Volt's existing shot finder instead of silently running a degraded approximation.
 
 ## Legacy adapter
 
