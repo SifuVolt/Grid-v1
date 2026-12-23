@@ -35,8 +35,8 @@ pub struct Aim {
 #[derive(Clone, Copy)]
 struct Result { score: f32, at: i32, vel: Vec3A, miss: f32 }
 
-fn random_touch(r: &mut Rng) -> Touch {
-    let jump = if r.f() < 0.45 { r.k(80) as i32 } else { NEVER };
+fn random_touch(r: &mut Rng, require_jump: bool) -> Touch {
+    let jump = if require_jump || r.f() < 0.45 { r.k(80) as i32 } else { NEVER };
     Touch { hold: if r.f() < 0.5 { 0 } else { r.k(50) as i32 }, steer: r.stick(), side: (r.f() * 2.0 - 1.0) * 130.0, speed: 500.0 + r.f() * 1800.0,
         jump, up: if r.f() < 0.6 { 3 } else { 3 + r.k(21) as i32 }, flip: if r.f() < 0.75 { 2 + r.k(14) as i32 } else { -1 }, angle: (r.f() * 2.0 - 1.0) * 1.8, meet: 0, lift: 0.0 }
 }
@@ -44,7 +44,7 @@ fn random_touch(r: &mut Rng) -> Touch {
 /// A jump now or soon, then boosting to where the ball will be. `flip` is the second jump here.
 fn random_flight(r: &mut Rng) -> Touch {
     Touch { jump: if r.f() < 0.5 { 0 } else { r.k(50) as i32 }, up: [4, 12, 24, 24][r.k(4)], flip: if r.f() < 0.5 { 2 } else { -1 }, side: (r.f() * 2.0 - 1.0) * 60.0,
-        lift: (r.f() * 2.0 - 1.0) * 60.0, meet: 25 + r.k(FLIGHT as usize - 30) as i32, speed: 2300.0, hold: 0, ..random_touch(r) }
+        lift: (r.f() * 2.0 - 1.0) * 60.0, meet: 25 + r.k(FLIGHT as usize - 30) as i32, speed: 2300.0, hold: 0, ..random_touch(r, false) }
 }
 
 fn changed(mut s: Touch, r: &mut Rng) -> Touch {
@@ -210,7 +210,14 @@ impl Worker {
                 }
                 let b = self.arena.get_ball_state().phys;
                 let (good, miss) = worth(b.pos, b.vel, a);
-                return Result { score: good - a.hurry * k as f32 / 120.0 - if s.jump <= k { a.leap } else { 0.0 } - if s.meet > 0 { 2.0 * (from.boost - self.state().boost).max(0.0) } else { 0.0 }, at: k, vel: b.vel, miss };
+                // Reward a clean front/nose collision, while retaining some value for
+                // useful diagonal contacts. The orientation is measured at impact,
+                // not inferred from the planned dodge direction.
+                let impact = b.pos - q.phys.pos;
+                let nose_alignment = q.phys.rot_mat.x_axis.dot(impact.normalize_or_zero()).clamp(0.0, 1.0);
+                let nose_bonus = 420.0 * nose_alignment * nose_alignment;
+                let side_cost = 0.30 * s.side.abs();
+                return Result { score: good + nose_bonus - side_cost - a.hurry * k as f32 / 120.0 - if s.jump <= k { a.leap } else { 0.0 } - if s.meet > 0 { 2.0 * (from.boost - self.state().boost).max(0.0) } else { 0.0 }, at: k, vel: b.vel, miss };
             }
             let gap = self.arena.get_ball_state().phys.pos - self.state().phys.pos;
             let l = gap.length();
@@ -221,12 +228,13 @@ impl Worker {
     }
 
     fn find_touch(&mut self, from: CarState, ball: BallState, warm: Option<Touch>, a: &Aim, path: &[Vec3A], evals: usize, until: Option<Instant>, fresh: f32) -> (Result, Touch, usize) {
-        let mut best = warm.unwrap_or(Touch { hold: 0, steer: 0.0, side: 0.0, speed: 1400.0, jump: NEVER, up: 3, flip: 6, angle: 0.0, meet: 0, lift: 0.0 });
+        let mut best = warm.unwrap_or(Touch { hold: 0, steer: 0.0, side: 0.0, speed: 1400.0, jump: if a.fly == 2 { 0 } else { NEVER }, up: 12, flip: 6, angle: 0.0, meet: 0, lift: 0.0 });
         let mut top = self.touch(from, ball, &best, a, path);
-        let fly = a.fly != 0 && from.boost > 12.0;
+        let fly = a.fly == 1 && from.boost > 12.0;
         let mut n = 1;
         while n < evals && until.is_none_or(|t| Instant::now() < t) {
-            let mut s = if best.jump >= 0 && self.rng.f() < fresh { if fly && self.rng.f() < 0.6 { random_flight(&mut self.rng) } else { random_touch(&mut self.rng) } } else { changed(best, &mut self.rng) };
+            let mut s = if best.jump >= 0 && self.rng.f() < fresh { if fly && self.rng.f() < 0.6 { random_flight(&mut self.rng) } else { random_touch(&mut self.rng, a.fly == 2) } } else { changed(best, &mut self.rng) };
+            if a.fly == 2 && s.jump == NEVER { s.jump = self.rng.k(50) as i32; }
             if s.meet > 0 {
                 for _ in 0..30 { if reachable(&s, &from, path, a) { break; } s = if best.meet > 0 { changed(best, &mut self.rng) } else { random_flight(&mut self.rng) }; }
             }
@@ -263,7 +271,7 @@ pub unsafe extern "C" fn cd_touch(p: *mut Planner, now: *const State, ball: *con
     let s = *p.workers[0].arena.get_ball_state();
     unsafe { *predicted = export(&from, p.air); }
     // the ball's way if nobody touches it
-    let path: Vec<Vec3A> = if a.fly == 0 { vec![s.phys.pos] } else {
+    let path: Vec<Vec3A> = if a.fly != 1 { vec![s.phys.pos] } else {
         let w = &mut p.workers[0];
         w.arena.place_car(w.car, CarCore::grounded(PhysState { pos: Vec3A::new(0.0, if s.phys.pos.y > 0.0 { -5000.0 } else { 5000.0 }, 17.0), ..from.phys }, 0.0));
         w.arena.set_ball_state(s);
