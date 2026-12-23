@@ -3484,6 +3484,14 @@ class grid_defense:
                 z=0
             )
 
+        # Long defensive returns use Zolfy's original Dash -> Pilot ->
+        # native Planner path. Once within 1500 units of our goal, the
+        # existing Grid defensive controller resumes for precise positioning.
+        if car_location.dist(-goal_location) > 1500:
+            agent._zolfy_navigation_target = target
+            agent._zolfy_navigation_owner = self.__class__.__name__
+            agent._zolfy_navigation_defensive_return = True
+
         agent.controller.boost = False
         agent.controller.handbrake = False
 
@@ -3626,7 +3634,8 @@ class grid_defense:
                 speed * 1.4 + 500 * 1.5 + speed ** 2 / 7000
             )
             should_flip = (
-                not car.airborne
+                not getattr(agent, "_zolfy_navigation_defensive_return", False)
+                and not car.airborne
                 and abs(agent.controller.steer) <= 0.01
                 and speed >= 1000
                 and (
