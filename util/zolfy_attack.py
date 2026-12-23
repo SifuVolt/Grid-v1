@@ -17,7 +17,10 @@ except ImportError:
     flat = None
 
 from zolfy_shot.upstream.brain import Brain, Car, World
-from zolfy_shot.upstream.pilot import Pilot, guard
+from zolfy_shot.upstream.pilot import (
+    EAGER_SETTLE, EAGER_SETTLE_TIME, SETTLE, SETTLE_TIME,
+    Dash, Hit, Pilot, guard,
+)
 from zolfy_shot.upstream.planner import BLOCK, F2, F3, Ctl, Planner, State
 
 THREADS = 1
