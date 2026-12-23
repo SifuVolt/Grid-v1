@@ -39,19 +39,21 @@ def _vec(v):
     return (float(v[0]), float(v[1]), float(v[2]))
 
 
-def zolfy_navigation_order(owner):
-    """Map a Volt destination to the matching archived Zolfy movement order.
+def zolfy_navigation_order(owner, agent):
+    """Map Volt's destination to Zolfy's native Hit/Dash order and eager mode.
 
-    Zolfy's Pilot, not an outer boost/player-count gate, decides when a Dash
-    order hops/dodges and when a Hit order settles into wheel steering.
-    Brain.attack emits eager Hit orders; support/reposition/refill emits
-    ordinary Dash orders.
+    Preserve Zolfy's original eager policy: low boost or a solo car uses eager
+    Pilot settling; defensive shadow returns are eager in every team size.
+    This selects planner mode only -- it does not gate whether navigation runs.
     """
     hit = owner in {"ground_shot", "jump_shot", "short_shot"}
+    low_boost = float(agent.me.boost) < 12.0
+    solo = not bool(agent.friends)
+    defensive_return = owner == "shadow"
     return {
         "kind": "hit" if hit else "dash",
         "radius": 175.0 if owner == "goto_boost" else 400.0,
-        "eager": hit,
+        "eager": hit or low_boost or solo or defensive_return,
     }
 
 def _key(c):
@@ -412,8 +414,31 @@ class _ZolfyRunner:
         self.queue += new[self.owed:]
         self.owed = 0
 
+    def navigation_move_pending(self):
+        """Whether a Zolfy dash/landing sequence is already committed to controls."""
+        return bool(
+            self.plan is not None
+            or self.pilot.opening
+            or self.pilot.turning
+            or self._was_navigation_dodging
+            or any(control.jump for control in self.queue[:BLOCK * 2])
+        )
+
+    def navigation_controls_queued(self):
+        """True when an already-planned jump/dodge block can be drained without replanning."""
+        return bool(
+            self.plan is None
+            and not self.pilot.opening
+            and not self.pilot.turning
+            and (
+                self._was_navigation_dodging
+                or any(control.jump for control in self.queue[:BLOCK * 2])
+            )
+        )
+
     def step_navigation(
         self, agent, target, eager=False, kind="dash", radius=400.0,
+        continue_only=False,
     ):
         """Use Zolfy's original Dash/Hit order and queued Pilot/Planner loop."""
         return self.step(
@@ -422,6 +447,7 @@ class _ZolfyRunner:
             navigation_eager=bool(eager),
             navigation_kind=kind,
             navigation_radius=radius,
+            continue_only=continue_only,
         )
 
     def reset_for_jump_shot(self, agent):
@@ -457,6 +483,7 @@ class _ZolfyRunner:
     def step(
         self, agent, navigation_target=None, navigation_eager=False,
         navigation_kind="dash", navigation_radius=400.0, jump_aim=None,
+        continue_only=False,
     ):
         self._paused = False
         packet = getattr(agent, "_zolfy_packet", None)
@@ -511,7 +538,7 @@ class _ZolfyRunner:
 
         if not self.queue and self.plan is not None:
             self.collect(0.003)
-        if self.plan is None and len(self.queue) <= BLOCK:
+        if self.plan is None and len(self.queue) <= BLOCK and not continue_only:
             pending = list(self.sent)[len(self.sent) - self.lag:] if self.lag else []
             world = _build_world(agent, now, packet)
             self.plan = self.worker.submit(
