@@ -43,40 +43,45 @@ def _key(c):
                      bool(c.jump), bool(c.boost), bool(c.handbrake))
 
 
-def _basic_state(agent):
-    """Only the fields Brain.reach reads; Pilot.read builds the full state."""
-    me = agent.me
+def _basic_state(agent, packet):
+    """Build the minimal state Brain.reach reads from Zolfy's RLBot v5 packet."""
+    me = packet.players[agent.index]
+    p, r = me.physics, me.physics.rotation
     s = State()
-    s.pos = F3(*_vec(me.location))
-    s.vel = F3(*_vec(me.velocity))
-    s.fwd = F3(*_vec(me.forward))
+    s.pos = F3(*_vec(p.location))
+    s.vel = F3(*_vec(p.velocity))
+    s.fwd = F3(cos(r.pitch) * cos(r.yaw), cos(r.pitch) * sin(r.yaw), sin(r.pitch))
     s.boost = float(me.boost)
     return s
 
 
-def _build_world(agent, now: State) -> World:
-    """The same World fields populated by DashStriker.bot.look."""
-    w = World(now, agent.me.index, 1 if agent.team == 0 else -1, kickoff=False)
+def _build_world(agent, now: State, packet) -> World:
+    """Port of DashStriker.bot.look, using the captured RLBot v5 GamePacket."""
+    w = World(
+        now,
+        agent.index,
+        1 if agent.team == 0 else -1,
+        kickoff=packet.match_info.match_phase == flat.MatchPhase.Kickoff,
+    )
 
-    for player in list(agent.friends) + list(agent.foes):
-        raw = player.get_raw(agent)
-        if raw.index == agent.me.index:
+    for i, player in enumerate(packet.players):
+        if i == agent.index:
             continue
-        p, r = raw.physics, raw.physics.rotation
+        p, r = player.physics, player.physics.rotation
         car = Car(
             _vec(p.location),
             _vec(p.velocity),
             (cos(r.yaw) * cos(r.pitch), sin(r.yaw) * cos(r.pitch), sin(r.pitch)),
-            float(raw.boost),
-            int(raw.index),
-            raw.demolished_timeout < 0,
+            float(player.boost),
+            i,
+            player.demolished_timeout < 0,
             float(p.angular_velocity.z),
-            (float(raw.last_input.steer), float(raw.last_input.throttle),
-             float(bool(raw.last_input.boost and raw.boost > 0))),
+            (float(player.last_input.steer), float(player.last_input.throttle),
+             float(bool(player.last_input.boost and player.boost > 0))),
         )
-        (w.mates if raw.team == agent.team else w.foes).append(car)
+        (w.mates if player.team == agent.team else w.foes).append(car)
 
-    t0 = float(agent.time)
+    t0 = float(packet.match_info.seconds_elapsed)
     prediction = getattr(agent, "ball_prediction_struct", None)
     if prediction is not None:
         for b in prediction.slices[::LOOK_EVERY]:
@@ -87,32 +92,26 @@ def _build_world(agent, now: State) -> World:
                     _vec(b.physics.velocity),
                 ))
 
-    ball = agent.ball
-    if ball is not None:
+    if packet.balls:
+        b = packet.balls[0].physics
         w.ball_now = (
-            *_vec(ball.location),
-            *_vec(ball.velocity),
-            *_vec(getattr(ball, "angular_velocity", (0.0, 0.0, 0.0))),
+            *_vec(b.location),
+            *_vec(b.velocity),
+            *_vec(b.angular_velocity),
         )
         if not w.ball:
-            w.ball.append((0.0, _vec(ball.location), _vec(ball.velocity)))
+            w.ball.append((0.0, _vec(b.location), _vec(b.velocity)))
 
-    # VirxERLU exposes pad activity and location. Where its wrapper does not
-    # expose the remaining cooldown, inactive pads are conservatively treated
-    # as unavailable for the source's ten-second pad horizon.
-    for pad in getattr(agent, "boosts", ()):
+    # This is the original Zolfy pad-ready calculation, using the current
+    # packet's active flag and respawn timer rather than a guessed cooldown.
+    for pad in agent.boosts:
         if not pad.large:
             continue
-        loc = pad.location
-        if pad.active:
-            ready = 0.0
-        else:
-            timer = getattr(pad, "timer", None)
-            ready = max(0.0, BIG_PAD_SECONDS - float(timer)) if timer is not None else BIG_PAD_SECONDS
-        w.pads.append((float(loc.x), float(loc.y), ready))
+        state = packet.boost_pads[pad.index]
+        ready = 0.0 if state.is_active else max(0.0, BIG_PAD_SECONDS - state.timer)
+        w.pads.append((float(pad.location.x), float(pad.location.y), float(ready)))
 
     return w
-
 
 def _brain(agent) -> Brain:
     brain = getattr(agent, "_zolfy_brain", None)
@@ -129,13 +128,22 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
     emergency = getattr(agent, "defensive_emergency", None)
     if callable(emergency) and emergency():
         return None
+    packet = getattr(agent, "_zolfy_packet", None)
+    # Zolfy's archived Bot/Pilot consumes the RLBot v5 flat GamePacket. Do
+    # not fabricate its jump/dodge state from VirxERLU's reduced car wrapper.
+    if (
+        packet is None
+        or not hasattr(packet, "players")
+        or not hasattr(packet, "match_info")
+        or not hasattr(packet, "balls")
+        or agent.index >= len(packet.players)
+    ):
+        return None
     prediction = getattr(agent, "ball_prediction_struct", None)
     if prediction is None or not prediction.slices:
         return None
-    if getattr(agent, "me", None) is None or getattr(agent, "ball", None) is None:
-        return None
 
-    world = _build_world(agent, _basic_state(agent))
+    world = _build_world(agent, _basic_state(agent, packet), packet)
     if not world.ball or world.ball_now is None:
         return None
 
@@ -147,7 +155,7 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
         return None
 
     return zolfy_attack(
-        float(agent.time) + intercept,
+        float(packet.match_info.seconds_elapsed) + intercept,
         shot_type=shot_type,
     )
 
@@ -296,12 +304,26 @@ class _ZolfyRunner:
         self.owed = 0
 
     def step(self, agent):
-        me = agent.me.get_raw(agent)
-        frame = round(float(agent.time) * 120)
+        packet = getattr(agent, "_zolfy_packet", None)
+        if (
+            packet is None
+            or not hasattr(packet, "players")
+            or not hasattr(packet, "match_info")
+            or not hasattr(packet, "balls")
+            or agent.index >= len(packet.players)
+        ):
+            raise RuntimeError("Zolfy attacker requires the RLBot v5 flat GamePacket")
+        me = packet.players[agent.index]
+        frame = packet.match_info.frame_num
+        phase = packet.match_info.match_phase
+        playing = (
+            phase in (flat.MatchPhase.Active, flat.MatchPhase.Kickoff)
+            and me.demolished_timeout < 0
+        )
         ticks = frame - self.frame
         self.frame = frame
 
-        if ticks < 0 or ticks > 30:
+        if not playing or ticks < 0 or ticks > 30:
             if self.plan is not None:
                 self.plan.result()
             self.restart()
@@ -331,7 +353,7 @@ class _ZolfyRunner:
             self.collect(0.003)
         if self.plan is None and len(self.queue) <= BLOCK:
             pending = list(self.sent)[len(self.sent) - self.lag:] if self.lag else []
-            world = _build_world(agent, now)
+            world = _build_world(agent, now, packet)
             self.plan = self.worker.submit(self.make_plan, world, pending + self.queue)
 
         if self.queue:
