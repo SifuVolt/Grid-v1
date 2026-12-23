@@ -1,0 +1,26 @@
+name: Zolfy port checks
+
+on:
+  push:
+    branches:
+      - zolfy-attack-port
+  pull_request:
+    branches:
+      - partycannon-python-port
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile the archived Zolfy native planner
+        run: cargo build --release --manifest-path zolfy_shot/Cargo.toml
+      - name: Check Python syntax
+        shell: pwsh
+        run: |
+          python -m py_compile util/zolfy_attack.py
+          python -m compileall -q zolfy_shot/upstream
