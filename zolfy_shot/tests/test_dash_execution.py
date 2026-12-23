@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT))
 
 from util.zolfy_attack import zolfy_drive_choice
 from zolfy_shot.upstream.pilot import Dash, Pilot
-from zolfy_shot.upstream.planner import F2, F3, Planner, State
+from zolfy_shot.upstream.planner import Aim, F2, F3, Planner, State
 
 
 def agent(boost, friends, speed=1100.0):
@@ -88,10 +88,38 @@ def test_archived_pilot_emits_real_chain_dash_from_dash_order():
     )
 
 
+def test_native_jump_search_emits_search_controlled_jump():
+    planner = Planner(1, folder=Path("zolfy_shot/upstream"), known=True)
+    try:
+        state = State()
+        state.pos = F3(0.0, 0.0, 17.0)
+        state.vel = F3(0.0, 1000.0, 0.0)
+        state.fwd = F3(0.0, 1.0, 0.0)
+        state.right = F3(-1.0, 0.0, 0.0)
+        state.up = F3(0.0, 0.0, 1.0)
+        state.boost = 35.0
+        state.on_ground = 1
+        state.wheels = 4
+        state.air_ticks = -30
+        state.flip_dir = F2(1.0, 0.0)
+
+        ball = (0.0, 500.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        # fly=2 selects the ground-jump search: no aerial candidates, but
+        # jump timing, hold, dodge and the full attitude controller are searched.
+        aim = Aim(0.0, 5120.0, 500.0, 480.0, 4500.0, 700.0, 100.0, 1, 2)
+        touch = planner.touch(state, ball, [], aim, False, 14_000, 60)
+        assert any(control.jump for control in touch.block), (
+            "the forced jump-search mode did not emit a jump control"
+        )
+    finally:
+        planner.lib.cd_free(planner.handle)
+
+
 if __name__ == "__main__":
     test_low_boost_uses_eager_zolfy_settle()
     test_one_v_one_prioritizes_chain_dash()
     test_normal_team_uses_zolfy_settle_distance()
     test_short_route_stays_with_volt_drive()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
-    print("Zolfy native Dash/Pilot chain-dash tests passed")
+    test_native_jump_search_emits_search_controlled_jump()
+    print("Zolfy native Dash/Pilot and jump-search tests passed")
