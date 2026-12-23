@@ -161,21 +161,27 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
     if prediction is None or not prediction.slices:
         return None
 
-    world = _build_world(agent, _basic_state(agent, packet), packet)
-    if world.kickoff or not world.ball or world.ball_now is None:
-        return None
+    try:
+        world = _build_world(agent, _basic_state(agent, packet), packet)
+        if world.kickoff or not world.ball or world.ball_now is None:
+            return None
 
-    brain = _brain(agent)
-    me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
-             world.me.boost, world.index)
-    intercept, point, walled = brain.reach(me, world)
-    if walled or intercept <= 0.0 or intercept > cap_:
-        return None
+        brain = _brain(agent)
+        me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
+                 world.me.boost, world.index)
+        intercept, point, walled = brain.reach(me, world)
+        if walled or intercept <= 0.0 or intercept > cap_:
+            return None
 
-    return zolfy_attack(
-        float(packet.match_info.seconds_elapsed) + intercept,
-        shot_type=shot_type,
-    )
+        return zolfy_attack(
+            float(packet.match_info.seconds_elapsed) + intercept,
+            shot_type=shot_type,
+        )
+    except Exception as exc:
+        if not getattr(agent, "_zolfy_adapter_warned", False):
+            print(f"[ZOLFY] packet/state adapter failed; using Volt finder: {exc}", flush=True)
+            agent._zolfy_adapter_warned = True
+        return None
 
 
 class _ZolfyRunner:
