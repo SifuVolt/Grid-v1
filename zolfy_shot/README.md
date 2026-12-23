@@ -58,3 +58,7 @@ The Zolfy attack routine deliberately does not start until this exact seed libra
 ## Validation status
 
 Windows CI run `51322615082` (commit `ae8afcbf68f1`) and run `51322670015` (commit `649e7e1ca340`) passed: release DLL build, Python syntax checks, pinned `dashes.bin` download, and native planner/Pilot initialization with the seed library enabled. The latest code revision under test is `fac7b3d73bba`; Windows CI run `51323437566` completed successfully, including the pinned seed download and initialization of both native Planner instances. Subsequent commits only update documentation. No Rocket League match or live Volt runtime test has been performed.
+
+## Volt single-jump search
+
+The dedicated Volt single-jump finder keeps Volt's existing reachability parser for choosing the intercept, then routes the selected `jump_shot` through the archived Zolfy `Pilot` and native RocketSim touch planner. A forced ground-jump mode searches jump timing/hold, dodge timing/direction, steering and full car attitude; it does not generate aerial-flight candidates. The collision objective retains Zolfy's target-lane and outgoing-speed score, with an added impact-time nose-alignment bonus and a modest lateral-offset penalty. If the native planner cannot initialize, the routine falls back to Volt's original jump-shot controller. This is source-integrated and CI-testable, but still needs live Rocket League testing to validate actual hit power and accuracy.
