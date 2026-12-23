@@ -157,6 +157,16 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
             )
             agent._zolfy_packet_warned = True
         return None
+    if not DASH_LIBRARY.is_file():
+        if not getattr(agent, "_zolfy_seed_warned", False):
+            print(
+                "[ZOLFY] missing upstream dashes.bin; run "
+                "zolfy_shot\\fetch_dashes.ps1. Using Volt finder until installed.",
+                flush=True,
+            )
+            agent._zolfy_seed_warned = True
+        return None
+
     prediction = getattr(agent, "ball_prediction_struct", None)
     if prediction is None or not prediction.slices:
         return None
