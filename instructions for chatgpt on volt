@@ -19,6 +19,15 @@ class Bot(VirxERLU):
     # VirxERLU on VirxEC Showcase -> https\://virxerlu.virxcase.dev/
     # Questions? Want to be notified about VirxERLU updates? Join my Discord -> https\://discord.gg/5ARzYRD2Na
     # Wiki -> https\://github.com/VirxEC/VirxERLU/wiki
+    def retire(self):
+        runner = getattr(self, "_zolfy_runner", None)
+        if runner is not None:
+            try:
+                runner.close()
+            except Exception as exc:
+                print(f"[ZOLFY] worker shutdown failed: {exc}", flush=True)
+        return super().retire()
+
     def init(self):
         # NOTE This method is ran only once, and it's when the bot starts up
 
