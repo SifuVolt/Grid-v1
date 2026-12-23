@@ -6,7 +6,6 @@ original Zolfy interfaces and runs the original four-tick worker/queue loop.
 """
 from __future__ import annotations
 
-import os
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from math import cos, hypot, sin
@@ -21,9 +20,9 @@ from zolfy_shot.upstream.brain import Brain, Car, World
 from zolfy_shot.upstream.pilot import Pilot, guard
 from zolfy_shot.upstream.planner import BLOCK, F2, F3, Ctl, Planner, State
 
-THREADS = int(os.environ.get("CHAINDASH_THREADS", 1))
-MICROS = int(os.environ.get("CHAINDASH_MICROS", 14_000))
-OPTIONS = int(os.environ.get("CHAINDASH_OPTIONS", 130))
+THREADS = 1
+MICROS = 14_000
+OPTIONS = 130
 BIG_PAD_SECONDS = 10.0
 LOOK_EVERY = 5
 DODGE_WINDOW = 1.25
