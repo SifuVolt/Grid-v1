@@ -104,10 +104,10 @@ def _build_world(agent, now: State, packet) -> World:
 
     # This is the original Zolfy pad-ready calculation, using the current
     # packet's active flag and respawn timer rather than a guessed cooldown.
-    for pad in agent.boosts:
+    for i, pad in enumerate(agent.boosts):
         if not pad.large:
             continue
-        state = packet.boost_pads[pad.index]
+        state = packet.boost_pads[i]
         ready = 0.0 if state.is_active else max(0.0, BIG_PAD_SECONDS - state.timer)
         w.pads.append((float(pad.location.x), float(pad.location.y), float(ready)))
 
