@@ -2021,3 +2021,11 @@ Important validation limits:
 - Map every captured Volt ground destination to the archived native `Dash` order. Keep the 175 radius for boost-pad routes, 400 for other routes, and `eager=True`; let `Pilot.dash()` and `Planner.plan()` decide whether to hop, dodge, turn, or drive.
 - Genuine Zolfy `Brain.attack()` Hit/Strike orders remain unchanged. This fix only changes the Volt destination adapter.
 - Tests now assert that shot-runup destinations also map to native Dash. Static source/test update only; in-game chain-dash frequency still needs local verification.
+
+
+## 23. Jump-search must not bypass Zolfy chain-dash approach (2026-12-24)
+
+- The Zolfy jump-shot adapter creates a Hit with a Strike. `Pilot.think()` evaluates Strike before Hit. If the search accepts a touch, it queues physics-search controls and never enters `Pilot.hit()` for that block. This is why the jump-search feature could replace the chain-dash approach with the touch planner's direct controls.
+- In `util/zolfy_attack.py`, only attach the jump-search Strike once the live ball is within archived `STRIKE_FROM = 2400` uu. Beyond that distance, leave `Hit.strike=None`; `Pilot.think()` then reaches `Pilot.hit()`, which delegates to native `Pilot.dash()`.
+- In `zolfy_shot/upstream/pilot.py`, `Pilot.hit()` previously constructed its delegated Dash without forwarding `self.eager`. Pass `eager=self.eager` so the eager Hit run-up retains Zolfy's eager hop speed/room thresholds instead of silently reverting to normal Dash thresholds.
+- Added tests for the 2400-uu search handoff and eager propagation through Hit -> Dash. The actual in-game frequency still needs local testing.
