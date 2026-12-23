@@ -2884,6 +2884,11 @@ class goto:
 
         return near_wall and wall_orientation
     def run(self, agent: VirxERLU, manual=False):
+        # Zolfy's Pilot owns the airborne part of its chain-dash sequence.
+        # Do not let Volt's goto routine replace that hop/dodge with recovery.
+        if getattr(agent, "_zolfy_navigation_active", False) and agent.me.airborne:
+            return
+
         car_to_target = self.target - agent.me.location
         distance_remaining = car_to_target.flatten().magnitude()
 
@@ -5470,6 +5475,13 @@ class jump_shot:
         if not agent.shooting:
             agent.shooting = True
 
+        if (
+            getattr(agent, "_zolfy_navigation_active", False)
+            and not self.jumping
+            and agent.me.airborne
+        ):
+            return
+
         # Rust applies shot_patience once when the routine first owns the
         # intercept. Do not keep moving the committed intercept every packet.
         if not getattr(self, "patience_applied", False):
@@ -6132,6 +6144,9 @@ class ground_shot:
     def run(self, agent: VirxERLU):
         if not agent.shooting:
             agent.shooting = True
+
+        if getattr(agent, "_zolfy_navigation_active", False) and agent.me.airborne:
+            return
 
         # Use the shot finder's intercept directly; ground shots do not wait
         # for a later contact through shot_patience.
