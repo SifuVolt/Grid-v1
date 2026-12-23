@@ -1,5 +1,5 @@
 from util.routines import Aerial, WallShot, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
-from util.zolfy_attack import find_zolfy_shot
+from util.zolfy_attack import find_zolfy_jump_shot, find_zolfy_shot
 from util.utils import Vector, math, side, cap
 
 
@@ -704,11 +704,23 @@ def find_any_ground_shot(agent, cap_=6):
 
 
 def find_jump_shot(agent, target, cap_=6):
-    return find_shot(agent, target, cap_, can_aerial=False, can_double_jump=False, can_ground=False)
+    candidate = find_shot(
+        agent, target, cap_,
+        can_aerial=False, can_double_jump=False, can_ground=False
+    )
+    if candidate is None:
+        return None
+    return find_zolfy_jump_shot(agent, candidate)
 
 
 def find_any_jump_shot(agent, cap_=6):
-    return find_any_shot(agent, cap_, can_aerial=False, can_double_jump=False, can_ground=False)
+    candidate = find_any_shot(
+        agent, cap_,
+        can_aerial=False, can_double_jump=False, can_ground=False
+    )
+    if candidate is None:
+        return None
+    return find_zolfy_jump_shot(agent, candidate)
 
 
 def find_double_jump(agent, target, cap_=6):
