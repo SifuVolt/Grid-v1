@@ -25,7 +25,10 @@ jobs:
           python -m py_compile util/zolfy_attack.py
           python -m compileall -q zolfy_shot/upstream
           python -c "import py_compile; py_compile.compile('tools for volt', doraise=True); py_compile.compile('instructions for chatgpt on volt', doraise=True)"
+      - name: Fetch pinned Zolfy dash-plan seed library
+        shell: pwsh
+        run: .\zolfy_shot\fetch_dashes.ps1
       - name: Smoke-test native planner initialization
         shell: pwsh
         run: |
-          python -c "from pathlib import Path; from zolfy_shot.upstream.brain import Brain; from zolfy_shot.upstream.pilot import Pilot; from zolfy_shot.upstream.planner import Planner; p=Planner(1, folder=Path('zolfy_shot/upstream'), known=False); b=Brain(); pilot=Pilot(p, evals=130, micros=14000, dashes=True); del pilot, b; p.lib.cd_free(p.handle); print('Zolfy planner initialized with archived Soccar meshes')"
+          python -c "from pathlib import Path; from zolfy_shot.upstream.brain import Brain; from zolfy_shot.upstream.pilot import Pilot; from zolfy_shot.upstream.planner import Planner; p=Planner(1, folder=Path('zolfy_shot/upstream'), known=True); b=Brain(); pilot=Pilot(p, evals=130, micros=14000, dashes=True); del pilot, b; p.lib.cd_free(p.handle); print('Zolfy planner initialized with archived Soccar meshes and seed library')"
