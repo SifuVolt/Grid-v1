@@ -323,7 +323,10 @@ class _ZolfyRunner:
             print(f"[ZOLFY] controller latency is {best} ticks", flush=True)
             self.lag = best
 
-    def make_plan(self, world, pending, navigation_target=None, navigation_eager=False):
+    def make_plan(
+        self, world, pending, navigation_target=None,
+        navigation_eager=False, navigation_kind="dash", navigation_radius=400.0,
+    ):
         pilot = self.pilot
         pilot.queue = pending
         n = len(pending)
@@ -333,11 +336,17 @@ class _ZolfyRunner:
             # archived native Planner; it chooses the actual hop/dodge/drive
             # sequence. Do not replace it with a hand-written dash controller.
             target = _vec(navigation_target)
-            order = Dash(
-                [target, target, target],
-                radius=175.0,
-                eager=bool(navigation_eager),
-            )
+            if navigation_kind == "hit":
+                order = Hit(
+                    target, target, None, [target, target, target],
+                    eager=bool(navigation_eager),
+                )
+            else:
+                order = Dash(
+                    [target, target, target],
+                    radius=float(navigation_radius),
+                    eager=bool(navigation_eager),
+                )
         elif pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
@@ -382,12 +391,16 @@ class _ZolfyRunner:
         self.queue += new[self.owed:]
         self.owed = 0
 
-    def step_navigation(self, agent, target, eager=False):
-        """Use Zolfy's original Dash order and queued Pilot/Planner loop."""
+    def step_navigation(
+        self, agent, target, eager=False, kind="dash", radius=400.0,
+    ):
+        """Use Zolfy's original Dash/Hit order and queued Pilot/Planner loop."""
         return self.step(
             agent,
             navigation_target=_vec(target),
             navigation_eager=bool(eager),
+            navigation_kind=kind,
+            navigation_radius=radius,
         )
 
     def pause(self, agent):
@@ -407,7 +420,10 @@ class _ZolfyRunner:
             self.frame = packet.match_info.frame_num
         self._paused = True
 
-    def step(self, agent, navigation_target=None, navigation_eager=False):
+    def step(
+        self, agent, navigation_target=None, navigation_eager=False,
+        navigation_kind="dash", navigation_radius=400.0,
+    ):
         self._paused = False
         packet = getattr(agent, "_zolfy_packet", None)
         if (
@@ -470,6 +486,8 @@ class _ZolfyRunner:
                 pending + self.queue,
                 navigation_target,
                 navigation_eager,
+                navigation_kind,
+                navigation_radius,
             )
 
         if self.queue:
