@@ -19,9 +19,9 @@ except ImportError:
 from zolfy_shot.upstream.brain import Brain, Car, World
 from zolfy_shot.upstream.pilot import (
     EAGER_SETTLE, EAGER_SETTLE_TIME, SETTLE, SETTLE_TIME,
-    Dash, Hit, Pilot, guard,
+    Dash, Hit, Pilot, Strike, guard,
 )
-from zolfy_shot.upstream.planner import BLOCK, F2, F3, Ctl, Planner, State
+from zolfy_shot.upstream.planner import BLOCK, F2, F3, Aim as ZolfyAim, Ctl, Planner, State
 
 THREADS = 1
 MICROS = 14_000
@@ -332,6 +332,7 @@ class _ZolfyRunner:
     def make_plan(
         self, world, pending, navigation_target=None,
         navigation_eager=False, navigation_kind="dash", navigation_radius=400.0,
+        jump_aim=None,
     ):
         pilot = self.pilot
         pilot.queue = pending
@@ -353,6 +354,14 @@ class _ZolfyRunner:
                     radius=float(navigation_radius),
                     eager=bool(navigation_eager),
                 )
+        elif jump_aim is not None:
+            if world.ball_now is None:
+                raise RuntimeError("jump-shot search needs the live ball state")
+            aim = ZolfyAim(*jump_aim)
+            strike = Strike(world.ball_now, aim, least=350.0, within=9.0)
+            ball = world.ball_now
+            spot = (float(ball[0]), float(ball[1]), 17.0)
+            order = Hit(spot, spot, None, [spot, spot, spot], strike=strike, eager=True)
         elif pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
@@ -409,6 +418,19 @@ class _ZolfyRunner:
             navigation_radius=radius,
         )
 
+    def reset_for_jump_shot(self, agent):
+        """Start a dedicated jump-shot search without inheriting an old attack queue."""
+        if self.plan is not None:
+            self.plan.result()
+            self.plan = None
+        self.restart()
+        self.pilot.reset()
+        self.state_is_clear = False
+        packet = getattr(agent, "_zolfy_packet", None)
+        if packet is not None:
+            self.frame = packet.match_info.frame_num
+        self._paused = False
+
     def pause(self, agent):
         """Discard this navigation queue when Volt changes to a protected routine."""
         if self._paused:
@@ -428,7 +450,7 @@ class _ZolfyRunner:
 
     def step(
         self, agent, navigation_target=None, navigation_eager=False,
-        navigation_kind="dash", navigation_radius=400.0,
+        navigation_kind="dash", navigation_radius=400.0, jump_aim=None,
     ):
         self._paused = False
         packet = getattr(agent, "_zolfy_packet", None)
@@ -494,6 +516,7 @@ class _ZolfyRunner:
                 navigation_eager,
                 navigation_kind,
                 navigation_radius,
+                jump_aim,
             )
 
         if self.queue:
@@ -579,3 +602,80 @@ class zolfy_attack:
 def _attach_fallback(candidate, factory):
     candidate.fallback_factory = factory
     return candidate
+
+class jump_shot:
+    """Volt-selected jump intercept executed by Zolfy's physics-searching Pilot."""
+    def __init__(self, intercept_time, targets=None, fallback_factory=None):
+        self.intercept_time = float(intercept_time)
+        self.targets = targets
+        self.fallback_factory = fallback_factory
+        self.started = False
+        self.jumping = False
+        self.finished = False
+        self.last_log = -999.0
+
+    def update(self, shot):
+        self.intercept_time = float(shot.intercept_time)
+        self.targets = getattr(shot, "targets", self.targets)
+
+    def _aim(self, agent):
+        if self.targets is not None:
+            left, right = self.targets
+            left = _vec(left)
+            right = _vec(right)
+            target_x = (left[0] + right[0]) * 0.5
+            target_y = (left[1] + right[1]) * 0.5
+            half = min(620.0, max(250.0, abs(right[0] - left[0]) * 0.5 - 80.0))
+        else:
+            goal = agent.foe_goal.location
+            target_x, target_y, half = float(goal.x), float(goal.y), 500.0
+        # fly=2 is the planner's explicit ground-jump mode: it searches jump
+        # timing/hold/dodge and attitude, but never generates an aerial flight.
+        return (target_x, target_y, half, 480.0, 4500.0, 700.0, 100.0, 1, 2)
+
+    def run(self, agent):
+        if self.finished:
+            return
+        if self.intercept_time - agent.time < -0.65:
+            self.finished = True
+            agent.pop()
+            agent.shooting = False
+            agent.shot_weight = -1
+            agent.shot_time = -1
+            return
+        try:
+            runner = getattr(agent, "_zolfy_runner", None)
+            if runner is None:
+                runner = _ZolfyRunner(agent)
+                agent._zolfy_runner = runner
+            if not self.started:
+                runner.reset_for_jump_shot(agent)
+                self.started = True
+                print(
+                    f"[ZOLFY JUMP SEARCH] start T={self.intercept_time - agent.time:.3f} "
+                    f"target={self._aim(agent)[:3]}",
+                    flush=True,
+                )
+            self.jumping = self.jumping or bool(agent.me.airborne)
+            controls = runner.step(agent, jump_aim=self._aim(agent))
+            for name, value in controls.items():
+                setattr(agent.controller, name, value)
+            if agent.time - self.last_log >= 0.5:
+                self.last_log = agent.time
+                print(
+                    f"[ZOLFY JUMP SEARCH] T={self.intercept_time - agent.time:.3f} "
+                    f"airborne={agent.me.airborne} boost={agent.me.boost:.0f} "
+                    f"tried={runner.options}",
+                    flush=True,
+                )
+        except Exception as exc:
+            print(f"[ZOLFY JUMP SEARCH] failed; reverting to Volt jump shot: {exc}", flush=True)
+            self.finished = True
+            agent._zolfy_disabled = True
+            agent.pop()
+            if self.fallback_factory is not None:
+                agent.push(self.fallback_factory())
+            elif agent.me.airborne:
+                from util.routines import recovery
+                agent.push(recovery())
+
