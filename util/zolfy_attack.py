@@ -32,7 +32,9 @@ DASH_LIBRARY = UPSTREAM / "dashes.bin"
 
 
 def _vec(v):
-    return (float(v.x), float(v.y), float(v.z))
+    if hasattr(v, "x"):
+        return (float(v.x), float(v.y), float(v.z))
+    return (float(v[0]), float(v[1]), float(v[2]))
 
 
 def _key(c):
@@ -186,6 +188,7 @@ class _ZolfyRunner:
         self.jump_ticks = 0
         self.was_dodging = False
         self.since_dodge = 999
+        self.dodge_dir = (1.0, 0.0)
 
     def grounded(self, me, s):
         if me.air_state == flat.AirState.OnGround:
@@ -270,6 +273,8 @@ class _ZolfyRunner:
             getattr(order, "point", None) or order.spot
         ]
         self.aim = at[0][:2]
+        if order.__class__.__name__ == "Dash":
+            raise RuntimeError("Zolfy attack selected its wall-ball Dash; Volt wall-shot handling must own this case")
         pilot.think(world.me, order)
         return pilot.queue[n:]
 
