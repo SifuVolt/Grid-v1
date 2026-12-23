@@ -57,4 +57,4 @@ The Zolfy attack routine deliberately does not start until this exact seed libra
 
 ## Validation status
 
-This branch has been source-reviewed, but no successful native build, Python syntax check, runtime planner initialization, or Rocket League match test has yet been confirmed. The GitHub workflow `.github/workflows/zolfy-port-check.yml` is intended to check the Windows native build and Python syntax; verify its run result before treating those checks as passed.
+Windows CI run `51322615082` (commit `ae8afcbf68f1`) and run `51322670015` (commit `649e7e1ca340`) passed: release DLL build, Python syntax checks, pinned `dashes.bin` download, and native planner/Pilot initialization with the seed library enabled. The current head is `f9cdd1401f51`; its latest run is pending. No Rocket League match or live Volt runtime test has been performed.
