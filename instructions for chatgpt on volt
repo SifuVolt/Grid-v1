@@ -88,11 +88,10 @@ class Bot(VirxERLU):
             self._zolfy_navigation_last_owner = None
             return output
 
-        # Every captured Volt target is a navigation destination, so use
-        # Zolfy's native Dash -> Pilot.dash path. Do not wrap shot-runup
-        # destinations in synthetic Hit orders: Pilot.hit applies its
-        # contact-specific early-settle band and shortens the dash chain.
-        # Genuine Brain.attack Hit/Strike orders remain in the attack runner.
+        # Zolfy's attack path uses Hit -> Pilot.hit -> Pilot.dash. Its
+        # support/boost/reposition paths use Dash -> Pilot.dash directly.
+        # Keep that distinction rather than routing every Volt target through
+        # one synthetic order.
         order = zolfy_navigation_order(owner, self)
         if active_run:
             navigation_kind = getattr(self, "_zolfy_navigation_kind", order["kind"])
@@ -2818,4 +2817,3 @@ class Bot(VirxERLU):
             self.print(quick_chat)
 if __name__ == "__main__":
     Bot().run()
-
