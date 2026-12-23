@@ -17,10 +17,7 @@ except ImportError:
     flat = None
 
 from zolfy_shot.upstream.brain import Brain, Car, World
-from zolfy_shot.upstream.pilot import (
-    EAGER_SETTLE, EAGER_SETTLE_TIME, SETTLE, SETTLE_TIME,
-    Dash, Hit, Pilot, Strike, guard,
-)
+from zolfy_shot.upstream.pilot import Dash, Hit, Pilot, Strike, guard
 from zolfy_shot.upstream.planner import BLOCK, F2, F3, Aim as ZolfyAim, Ctl, Planner, State
 
 THREADS = 1
@@ -42,32 +39,20 @@ def _vec(v):
     return (float(v[0]), float(v[1]), float(v[2]))
 
 
-def zolfy_drive_choice(agent, target):
-    """Apply Zolfy's Pilot settle thresholds before starting its native planner."""
-    me = agent.me
-    target = _vec(target)
-    pos = _vec(me.location)
-    velocity = _vec(me.velocity)
-    speed = hypot(velocity[0], velocity[1])
-    distance = hypot(target[0] - pos[0], target[1] - pos[1])
-    low_boost = float(me.boost) < 12.0
-    solo = not bool(agent.friends)
-    eager = low_boost or solo
-    settle = (
-        EAGER_SETTLE + EAGER_SETTLE_TIME * speed
-        if eager else SETTLE + SETTLE_TIME * speed
-    )
-    return {
-        "selected": distance > settle,
-        "target": target,
-        "distance": distance,
-        "speed": speed,
-        "settle": settle,
-        "low_boost": low_boost,
-        "solo": solo,
-        "eager": eager,
-    }
+def zolfy_navigation_order(owner):
+    """Map a Volt destination to the matching archived Zolfy movement order.
 
+    Zolfy's Pilot, not an outer boost/player-count gate, decides when a Dash
+    order hops/dodges and when a Hit order settles into wheel steering.
+    Brain.attack emits eager Hit orders; support/reposition/refill emits
+    ordinary Dash orders.
+    """
+    hit = owner in {"ground_shot", "jump_shot", "short_shot"}
+    return {
+        "kind": "hit" if hit else "dash",
+        "radius": 175.0 if owner == "goto_boost" else 400.0,
+        "eager": hit,
+    }
 
 def _key(c):
     return tuple(round(float(v), 2) for v in
