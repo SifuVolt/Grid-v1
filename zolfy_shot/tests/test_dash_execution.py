@@ -55,21 +55,26 @@ def test_runner_finishes_committed_dash_controls_before_volt_handoff():
     runner._was_navigation_dodging = False
     runner.queue = [SimpleNamespace(jump=1)]
     assert runner.navigation_move_pending()
+    assert runner.navigation_controls_queued()
 
     runner.queue = [SimpleNamespace(jump=0)]
     runner._was_navigation_dodging = True
     assert runner.navigation_move_pending()
+    assert not runner.navigation_controls_queued()
 
     runner._was_navigation_dodging = False
     runner.pilot.opening = 1
     assert runner.navigation_move_pending()
+    assert not runner.navigation_controls_queued()
 
     runner.pilot.opening = 0
     runner.pilot.turning = True
     assert runner.navigation_move_pending()
+    assert not runner.navigation_controls_queued()
 
     runner.pilot.turning = False
     assert not runner.navigation_move_pending()
+    assert not runner.navigation_controls_queued()
 
 
 def test_archived_pilot_emits_real_chain_dash_from_dash_order():
