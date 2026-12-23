@@ -113,3 +113,6 @@ ENV/
 # RLBot
 RLBotServer*
 bob_build/
+
+# Large upstream Zolfy seed library fetched by zolfy_shot/fetch_dashes.ps1
+zolfy_shot/upstream/dashes.bin
