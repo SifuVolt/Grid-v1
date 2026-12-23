@@ -78,6 +78,55 @@ def test_archived_pilot_emits_real_chain_dash_from_dash_order():
     )
 
 
+def test_hit_with_rejected_strike_reaches_native_chain_dash():
+    planner = Planner(1, folder=Path("zolfy_shot/upstream"), known=True)
+    try:
+        pilot = Pilot(planner, evals=130, micros=14_000, dashes=True)
+        # Force the same rejection outcome that Pilot.strike() produces when
+        # no acceptable touch is available; do not bypass Pilot.think/Hit.
+        pilot.strike = lambda *args: False
+
+        state = State()
+        state.pos = F3(0.0, 0.0, 17.0)
+        state.vel = F3(1100.0, 0.0, 0.0)
+        state.fwd = F3(1.0, 0.0, 0.0)
+        state.right = F3(0.0, 1.0, 0.0)
+        state.up = F3(0.0, 0.0, 1.0)
+        state.boost = 0.0
+        state.on_ground = 1
+        state.wheels = 4
+        state.air_ticks = -30
+        state.flip_dir = F2(1.0, 0.0)
+
+        target = (3500.0, 0.0, 17.0)
+        strike = Strike(
+            (3500.0, 0.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            Aim(0.0, 5120.0, 450.0, 480.0, 4500.0, 700.0, 100.0, 1, 2),
+            least=400.0, within=9.0, before=9.0,
+        )
+        order = Hit(
+            target, target, None, [target, target, target],
+            strike=strike, eager=True,
+        )
+        found_hop = False
+        found_dodge = False
+        for _ in range(90):
+            pilot.queue = []
+            pilot.think(state, order)
+            block = list(pilot.queue)
+            assert len(block) == 4, "Hit fallback did not append a native four-tick block"
+            found_hop |= any(control.jump == 2 for control in block)
+            found_dodge |= any(control.jump == 1 for control in block)
+            if found_dodge:
+                break
+            state = planner.rehearse(state, block)
+
+        assert found_hop, "rejected Strike did not fall through to Zolfy's chain opener"
+        assert found_dodge, "rejected Strike did not reach Zolfy's native chain dodge"
+    finally:
+        planner.lib.cd_free(planner.handle)
+
+
 def test_native_jump_search_emits_search_controlled_jump():
     planner = Planner(1, folder=Path("zolfy_shot/upstream"), known=True)
     try:
@@ -219,6 +268,7 @@ if __name__ == "__main__":
     test_support_and_reposition_keep_zolfy_eager_policy()
     test_boost_pad_route_uses_zolfy_refill_dash_order()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
+    test_hit_with_rejected_strike_reaches_native_chain_dash()
     test_native_jump_search_emits_search_controlled_jump()
     test_pilot_keeps_zolfy_native_strike_then_dash_order()
     test_jump_search_reuses_zolfy_attack_hit_and_native_strike_limits()
