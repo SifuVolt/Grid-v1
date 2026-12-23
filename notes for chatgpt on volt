@@ -1920,12 +1920,18 @@ Important validation limits:
 - Volt's team-role/challenger selection, kickoff, defensive-emergency path, and dedicated wall-shot/wall-drive selection remain outside Zolfy's `Brain.decide`. Only the elected attacker uses `Brain.attack`; passing `alone=False` prevents Zolfy's solo-opponent retreat rule from vetoing Volt's elected challenge. Zolfy's source hurry calculation may still use opponent ETA as a value, not as a shot-selection gate.
 - Zolfy's `Pilot` owns the attacker's approach as well as its final touch. This is required for source fidelity because its native planner rehearses its own queued controls; it cannot be reduced to a synchronous `cd_touch` call with an empty queue. Wall-ball Dash orders are deferred to Volt's dedicated wall path.
 - The previous `util/zolfy_shot.py` hybrid remains legacy/unused. Do not re-enable or import it.
-- Added `.github/workflows/zolfy-port-check.yml` for a Windows Cargo release build and Python syntax checks. No successful workflow run is currently confirmed. No local build, native planner initialization, runtime, or Rocket League match test is claimed.
-- Latest feature-branch commits include:
-  - `bca3b20`: replace reduced native wrapper with archived Zolfy Rust planner.
-  - `299de0c`, `37a259c`, `c197682`: import archived Zolfy Python modules and source provenance.
-  - `3753b2d`: import matching collision meshes.
-  - `739e88c`, `0f24700`: add the Volt Zolfy attack bridge and preserve Volt wall-path ownership.
-  - `a7d6169`, `db88e7c`, `55d03de`, `57fce12`: route normal shot finders and integrate the routine into Volt shot/commitment lifecycle.
-  - `d0874dc`: add Windows build/Python syntax workflow.
-- Important next validation: run the workflow or locally build `zolfy_shot`, fetch `dashes.bin`, run the exact Volt launcher, and test 1v1/2v2/3v3. Verify no idle/stalled bots, no team-role regression, no interruption of kickoff/emergency defense/wall shots, and that the native planner's worker queue remains responsive. Do not merge into the stable branch until these checks pass.
+- Added `.github/workflows/zolfy-port-check.yml`. Windows CI runs `cargo build --release`, compiles the Volt and upstream Python files, downloads the pinned 8,240,000-byte `dashes.bin`, and smoke-tests native planner/Pilot initialization with `known=True`.
+- Verified CI runs:
+  - Run `51322615082` on commit `ae8afcbf68f1`: all steps passed, including the seed download and native planner initialization.
+  - Run `51322670015` on commit `649e7e1ca340`: all steps passed again.
+  - Current branch head is `f9cdd1401f51`; run `51322912782` is checking the latest small adapter changes. No Rocket League match test has been performed.
+- Key feature-branch commits include:
+  - `bca3b2048e6e`: replace reduced native wrapper with archived Zolfy Rust planner.
+  - `299de0c31987`, `37a259ce80be`, `c197682fdf79`: import archived Zolfy Python modules and source provenance.
+  - `f18c77d07a5a` through `3753b2db95b0`: import the matching Soccar collision meshes.
+  - `739e88cab68c`: add the Volt Zolfy attack bridge.
+  - `a7d6169b1af9`, `db88e7c945e3`, `55d03de20f27`, `57fce124a213`: route normal shot finders and integrate Zolfy into Volt's shot lifecycle.
+  - `ac311d295ae1`, `daac85498b49`, `3d84b46c4b67`: capture and map the exact RLBot v5 packet rather than guessing missing VirxERLU car fields.
+  - `854e7e52a64e`, `4de331b52dbd`, `48a43e5a95de`, `e74654f678a2`, `ceaead94ef00`: preserve kickoff/wall ownership, guard committed queues, reset stale controls, and shut down the worker.
+  - `8ffabd5d6759`, `ae8afcbf68f1`: require and validate the pinned Zolfy dash seed library.
+- Important next validation: switch to the feature branch, build/fetch the exact assets, run Volt using the correct Volt launcher, and test 1v1/2v2/3v3. Confirm the log says the archived planner initialized and does not report an incompatible packet. Verify no idle/stalled bots, no team-role regression, and no interruption of kickoff/emergency defense/wall shots. Do not merge into the stable branch until live tests pass.
