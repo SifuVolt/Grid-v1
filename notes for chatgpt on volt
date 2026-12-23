@@ -1934,4 +1934,7 @@ Important validation limits:
   - `ac311d295ae1`, `daac85498b49`, `3d84b46c4b67`: capture and map the exact RLBot v5 packet rather than guessing missing VirxERLU car fields.
   - `854e7e52a64e`, `4de331b52dbd`, `48a43e5a95de`, `e74654f678a2`, `ceaead94ef00`: preserve kickoff/wall ownership, guard committed queues, reset stale controls, and shut down the worker.
   - `8ffabd5d6759`, `ae8afcbf68f1`: require and validate the pinned Zolfy dash seed library.
+  - `18a2668d0035`, `46f47d2a1532`: detect incompatible runtime packets and map boost-pad timers by the original pad ordering.
+  - `bcd1a282e24e`, `c8e2b91f2bda`: fail safely to Volt when packet mapping or the required seed asset is unavailable.
+  - `d8708adbc88d`, `fac7b3d73bba`: smoke-test both original Planner instances and use the exact archived planner settings.
 - Important next validation: switch to the feature branch, build/fetch the exact assets, run Volt using the correct Volt launcher, and test 1v1/2v2/3v3. Confirm the log says the archived planner initialized and does not report an incompatible packet. Verify no idle/stalled bots, no team-role regression, and no interruption of kickoff/emergency defense/wall shots. Do not merge into the stable branch until live tests pass.
