@@ -10,7 +10,7 @@ from util.zolfy_attack import zolfy_navigation_order
 
 def agent(boost=60.0, friends=()):
     return SimpleNamespace(me=SimpleNamespace(boost=boost), friends=list(friends))
-from zolfy_shot.upstream.pilot import Dash, Pilot
+from zolfy_shot.upstream.pilot import Dash, Hit, Pilot, Strike
 from zolfy_shot.upstream.planner import Aim, F2, F3, Planner, State
 
 
@@ -109,10 +109,90 @@ def test_native_jump_search_emits_search_controlled_jump():
         planner.lib.cd_free(planner.handle)
 
 
+
+def test_jump_search_waits_for_native_hit_dash_before_touch_search():
+    state = State()
+    state.pos = F3(0.0, 0.0, 17.0)
+    state.vel = F3(1000.0, 0.0, 0.0)
+    state.up = F3(0.0, 0.0, 1.0)
+
+    aim = Aim(5120.0, 0.0, 500.0, 480.0, 4500.0, 700.0, 100.0, 1, 2)
+    strike = Strike(
+        (2200.0, 0.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        aim, least=350.0, within=9.0, before=1.0,
+    )
+
+    # The native eager Hit threshold is 350 + 0.3 * 1000 = 650 units.
+    # While farther away, Pilot.think must call Hit -> Dash, not Strike.
+    pilot = Pilot.__new__(Pilot)
+    pilot.queue = []
+    pilot.flight = None
+    pilot.striking = 0
+    pilot.jumping = []
+    pilot.speedflip = lambda *args: False
+    pilot.flip_into = lambda *args: False
+    pilot.after = lambda now: state
+    strike_calls, hit_calls = [], []
+    pilot.strike = lambda *args: strike_calls.append(args) or True
+    pilot.hit = lambda *args: hit_calls.append(args)
+
+    far_order = Hit(
+        (2000.0, 0.0, 17.0), (2200.0, 0.0, 17.0), None,
+        [(2000.0, 0.0, 17.0)] * 3, strike=strike, eager=True,
+    )
+    Pilot.think(pilot, state, far_order)
+    assert not strike_calls, "jump search pre-empted the native Hit -> Dash approach"
+    assert hit_calls, "the native Hit -> Dash approach was not called"
+
+    # Once Hit itself would settle and steer the final stretch, the jump
+    # search is allowed to take over.
+    pilot.queue = []
+    pilot.striking = 0
+    pilot.jumping = []
+    strike_calls.clear()
+    hit_calls.clear()
+    near_order = Hit(
+        (600.0, 0.0, 17.0), (2200.0, 0.0, 17.0), None,
+        [(600.0, 0.0, 17.0)] * 3, strike=strike, eager=True,
+    )
+    Pilot.think(pilot, state, near_order)
+    assert strike_calls, "jump search did not take over after native Hit settled"
+    assert not hit_calls, "Hit continued after the jump search took over"
+
+
+def test_jump_only_search_uses_ground_strike_range_not_aerial_range():
+    state = State()
+    state.pos = F3(0.0, 0.0, 17.0)
+    state.vel = F3(1100.0, 0.0, 0.0)
+    state.up = F3(0.0, 0.0, 1.0)
+    ball = (3000.0, 0.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+    def attempted(fly):
+        calls = []
+        pilot = Pilot.__new__(Pilot)
+        pilot.queue = []
+        pilot.micros = 0
+        pilot.after = lambda now: state
+        pilot.planner = SimpleNamespace(
+            threads=1,
+            touch=lambda *args: calls.append(True) or SimpleNamespace(
+                time=None, flight=False, score=0.0, block=[],
+            ),
+        )
+        strike = Strike(ball, Aim(5120.0, 0.0, 500.0, 480.0, 4500.0, 700.0, 100.0, 1, fly))
+        assert not pilot.strike(state, strike, 0.0, False)
+        return bool(calls)
+
+    assert not attempted(2), "fly=2 jump-only search incorrectly used FLY_FROM=3600"
+    assert attempted(1), "fly=1 aerial search should retain FLY_FROM=3600"
+
+
 if __name__ == "__main__":
     test_attack_approaches_use_zolfy_eager_hit_order()
     test_support_and_reposition_keep_zolfy_eager_policy()
     test_boost_pad_route_uses_zolfy_refill_dash_order()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
     test_native_jump_search_emits_search_controlled_jump()
+    test_jump_search_waits_for_native_hit_dash_before_touch_search()
+    test_jump_only_search_uses_ground_strike_range_not_aerial_range()
     print("Zolfy native Dash/Pilot and jump-search tests passed")
