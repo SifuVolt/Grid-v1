@@ -372,6 +372,14 @@ class _ZolfyRunner:
             self.since_dodge = 0
         return self.output(c)
 
+    def close(self):
+        if self.plan is not None:
+            try:
+                self.plan.result()
+            except Exception:
+                pass
+        self.worker.shutdown(wait=True, cancel_futures=True)
+
     @staticmethod
     def output(c):
         return {
