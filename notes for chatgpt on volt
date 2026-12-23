@@ -1949,3 +1949,21 @@ Important validation limits:
 - Both Volt-native routines now use that calculated approach point for their ground drive target. Volt's existing shot-vector/contact geometry, launch timing, jump sequence, orientation, boost, and dodge execution remain unchanged.
 - This is an adaptation of Zolfy's first approach point, not a complete transplant of its `Hit.points` route queue: the two post-contact follow-through waypoints remain owned by Zolfy's `Pilot` path and are not currently consumed by Volt's single-target drive routines.
 - The edit was committed on `zolfy-attack-port` as `3748096102b053212c52a6ad2848d51fa9087dbd`. Source was fetched again and the new helper plus both call sites were verified. No Python syntax check, build, simulation, or in-game test has been run; local files must be updated from this commit before testing.
+
+
+## 12. Zolfy chain-dash navigation — source Pilot integration (2026-12-24)
+
+- The failed generic navigation bridge was removed by resetting `zolfy-attack-port` to the pre-bridge revision `38a9430c58fb87d9f008f75c593e7bbce0e29952`. This preserved the Zolfy approach-geometry port and the original DashStriker attacker port. The replacement below is a fresh implementation, not a patch over the failed bridge.
+- Source architecture verified in the pinned upstream files:
+  - `Brain` emits `Dash` orders for support, boost-pad collection and repositioning; `Hit` orders for ball approaches.
+  - `Pilot.think()` routes `Dash` to `Pilot.dash()` and `Hit` to `Pilot.hit()`.
+  - `Pilot.dash()` calls the archived native `Planner.plan()`, which searches the movement controls. The Pilot also owns the four-tick queue, hop/dodge timing, landing, turning, boost reserve and ordinary-drive handoff.
+  - `Pilot.hit()` uses the exact source `SETTLE / SETTLE_TIME` and `EAGER_SETTLE / EAGER_SETTLE_TIME` thresholds before handing the final approach to wheel steering.
+- Volt keeps its own routine/role/target selection. `defaultThrottle()` exposes the world-space target selected by the active Volt routine; the adapter does not replace teamplay or choose a new strategic destination.
+- Generic ground navigation uses the original Zolfy `Dash([target, target, target]) -> Pilot.dash() -> Planner.plan()` path. Boost-pad routes use the source `Dash` radius of 175; ordinary reposition/navigation uses radius 400, matching the source Brain's refill/support orders.
+- Non-committed `ground_shot`, `jump_shot`, `elevated_shot` and `side_shot` approaches use the source `Hit -> Pilot.hit() -> Pilot.dash()` path. Volt resumes its shot controller after the approach settles near its target. Once the jump/aerial/flip is committed, Volt's existing controller takes over.
+- User activation conditions: boost below 12 selects Zolfy's eager mode; 1v1 also selects eager mode to prioritize chaining. Eager mode uses the archived `EAGER_SETTLE`, `EAGER_SETTLE_TIME`, `EAGER_HOP_SPEED` and `EAGER_HOP_ROOM` constants. Other team routes use the archived normal settle/hop constants. Short routes stay with Volt's controller.
+- The native planner, not a new travel-time heuristic, decides the actual controls. In the original source, `Brain.travel(..., dashes=False)` is used to estimate opponent reach; it is not a dash-versus-drive comparison. The planner's own search and weights choose whether to hop/dodge, drive, turn or preserve boost.
+- The runner now follows the archived `bot_reference.py` frame-gap tolerance (up to 30 ticks) and skipped-control handling. It keeps Zolfy's own airborne hop/dodge/landing sequence alive; Volt's `goto`, `ground_shot` and uncommitted `jump_shot` routines do not push recovery over an active Zolfy dash.
+- Kickoff, dedicated wall movement/wall shots, emergency defense, aerial/recovery/flip routines, demolished states, and committed shot sequences remain protected. The stable `partycannon-python-port` branch is untouched.
+- CI now tests the low-boost-with-teammate condition, the 1v1 eager priority, the normal team settle gate, short-route exclusion, and an actual `Dash -> Pilot -> native Planner` simulation that must emit both a hop and a dodge at zero boost. This is a source-level test, not an in-game test.
