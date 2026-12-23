@@ -14,6 +14,7 @@ class Bot(VirxERLU):
         self._zolfy_packet = packet
         self._zolfy_navigation_target = None
         self._zolfy_navigation_owner = None
+        self._zolfy_navigation_defensive_return = False
         output = super().get_output(packet)
 
         active_run = bool(getattr(self, "_zolfy_navigation_active", False))
@@ -89,7 +90,10 @@ class Bot(VirxERLU):
         # Defensive shadowing is a return-to-position route. Unlike ordinary
         # short navigation, always hand that route to Zolfy's Pilot so it can
         # use its eager chain-dash mode in every team size.
-        defensive_return = owner == "shadow"
+        defensive_return = (
+            owner == "shadow"
+            or bool(getattr(self, "_zolfy_navigation_defensive_return", False))
+        )
         if not active_run and not choice["selected"] and not defensive_return:
             now = float(getattr(self, "time", 0.0))
             if now - getattr(self, "_zolfy_navigation_skip_log_time", -999.0) >= 1.0:
