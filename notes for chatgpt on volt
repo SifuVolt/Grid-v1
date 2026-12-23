@@ -1981,3 +1981,15 @@ Important validation limits:
 - The collision score retains Zolfy's outgoing-ball speed and goal-lane accuracy scoring, with an added measured impact nose-alignment reward and a modest lateral-offset cost. The nose score is measured from the car's forward axis to the ball at collision, not from the planned dodge input.
 - The custom routine resets the Zolfy queue when it takes ownership and uses the existing RLBot v5 packet bridge. Its fallback `Hit` route uses Zolfy's source approach geometry (90-unit standoff, up to 1100 units of behind-ball runway, and two post-contact waypoints), and the planner is constrained by Volt's selected intercept deadline. If native setup fails, it returns to the original Volt `jump_shot` candidate. It keeps the routine class name `jump_shot` so existing stack update/commit rules still apply. The `jump_shot` class is also protected from the separate Zolfy navigation runner overriding its controls.
 - Added a native smoke test that verifies the forced ground-jump mode emits jump controls. CI must still confirm the release build, Python syntax and test execution. No in-game jump-shot accuracy/power result has been measured yet.
+
+
+## 13. Correct Zolfy chain-dash activation semantics (2026-12-24)
+
+- Correction to the earlier navigation bridge: the boost-below-12 and 1v1 conditions were not Zolfy's original chain-dash activation rules. Do not use zolfy_drive_choice or any outer distance/boost/player-count gate to decide whether the native Pilot runs.
+- The archived source receives movement orders and lets Pilot decide internally:
+  - Hit calls Pilot.hit(). It chain-dashes while the target spot is farther than EAGER_SETTLE + EAGER_SETTLE_TIME * speed for eager orders, or SETTLE + SETTLE_TIME * speed for normal orders. Otherwise it settles and steers on the wheels.
+  - Dash calls Pilot.dash() and its native Planner.plan() continuously. The planner and Pilot decide hop/dodge/turn/drive/landing based on the simulated state, route, available room, speed, surface and settled state.
+  - Eager is an order property, not a boost or team-size property. Zolfy's attacking Hit orders use eager=True; ordinary support/reposition/refill Dash orders use eager=False. Boost-pad refill routes use radius 175; ordinary routes use radius 400.
+- Volt's adapter now maps ground_shot, jump_shot, and short_shot to eager Hit; goto_boost to normal Dash radius 175; and other eligible ground navigation to normal Dash radius 400. The outer activation gate has been removed, so the original Pilot owns activation and settling.
+- Shot approach handoff now follows the Pilot's settled >= 2 state and queued-control completion, without an extra Volt-specific 250-unit cutoff.
+- Tests now assert the source order mapping and exercise the archived native Dash -> Pilot -> Planner with the normal non-eager support order. These are source/native tests, not an in-game performance test.
