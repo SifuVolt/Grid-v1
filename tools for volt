@@ -1,4 +1,5 @@
 from util.routines import Aerial, WallShot, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
+from util.zolfy_attack import find_zolfy_shot
 from util.utils import Vector, math, side, cap
 
 
@@ -1033,7 +1034,7 @@ def _shot_priority_rank(shot, urgent_save=False):
     }.get(int(shot.get("shot_type", -1)), 99)
 
 
-def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
+def _find_volt_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_shot was ran")
         return
@@ -1299,8 +1300,8 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     return routine
 
 
-def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
-                  can_jump=True, can_ground=True):
+def _find_volt_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
+                        can_jump=True, can_ground=True):
     if not can_aerial and not can_double_jump and not can_jump and not can_ground:
         agent.print("WARNING: All shots were disabled when find_any_shot was ran")
         return
@@ -1812,3 +1813,40 @@ def find_wall_shot(agent, target, cap_=6):
     )
 
     return aerial
+
+
+def _zolfy_allowed(agent, can_aerial, can_double_jump, can_jump, can_ground):
+    if getattr(agent, "_zolfy_disabled", False):
+        return False
+    if not (can_aerial and can_double_jump and can_jump and can_ground):
+        return False
+    emergency = getattr(agent, "defensive_emergency", None)
+    return not (callable(emergency) and emergency())
+
+
+def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True,
+              can_jump=True, can_ground=True):
+    if _zolfy_allowed(agent, can_aerial, can_double_jump, can_jump, can_ground):
+        candidate = find_zolfy_shot(agent, cap_=cap_, shot_type="SHOT_FOUND")
+        if candidate is not None:
+            candidate.fallback_factory = lambda: _find_volt_shot(
+                agent, target, cap_, can_aerial, can_double_jump, can_jump, can_ground
+            )
+            return candidate
+    return _find_volt_shot(
+        agent, target, cap_, can_aerial, can_double_jump, can_jump, can_ground
+    )
+
+
+def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
+                  can_jump=True, can_ground=True):
+    if _zolfy_allowed(agent, can_aerial, can_double_jump, can_jump, can_ground):
+        candidate = find_zolfy_shot(agent, cap_=cap_, shot_type="ANY_SHOT_FOUND")
+        if candidate is not None:
+            candidate.fallback_factory = lambda: _find_volt_any_shot(
+                agent, cap_, can_aerial, can_double_jump, can_jump, can_ground
+            )
+            return candidate
+    return _find_volt_any_shot(
+        agent, cap_, can_aerial, can_double_jump, can_jump, can_ground
+    )
