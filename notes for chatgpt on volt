@@ -1896,3 +1896,12 @@ Important validation limits:
 
 ### Zolfy native build fix
 - First local Rust build exposed a duplicate `Worker::park_ball`: the wrapper in `zolfy_shot/src/lib.rs` duplicated the original Zolfy implementation in `zolfy_shot/src/shot.rs`. Removed only the wrapper duplicate; retain the original method in `shot.rs`. Commit: `4b3c7ac1ff2776e360f2e1c7d3f619431e56704a`. Re-run the release build and address subsequent compiler diagnostics one at a time; no successful build or runtime test is claimed yet.
+
+## 15. Zolfy hybrid integration disabled after live regression (2026-12-23)
+
+- The Zolfy hybrid adapter caused a live regression: during 3v3 testing one bot stood still, Kit did not move, and the user observed teamplay/shot-selection slowdown.
+- Disable the adapter from Volt's live shot path. `tools for volt` must not import `util.zolfy_shot.install_zolfy_shot` or wrap selected `ground_shot`, `jump_shot`, or `double_jump` routine instances. Preserve the existing Volt parser, teamplay, shot selection, and routine control path.
+- Keep the Zolfy files isolated for source comparison only; do not describe the current hybrid as a 1:1 Zolfy port. It omits the original movement planner/pilot and queued-control state, and the Volt adapter reconstructs RocketSim state using guessed fields/defaults. The FFI currently calls `cd_touch` with an empty queued-control list, not the full original planner input.
+- The adapter runs synchronous native search with a 14,000-microsecond budget whenever its 4-control block is exhausted. This is a plausible source of frame-time/teamplay slowdown, but the exact in-game stall cause is not yet proven.
+- User requires a faithful 1:1 port with no invented movement/control layer. Any future attempt must first map the complete Zolfy planner, movement pilot, state reconstruction, queued controls, timing, and controller output to Volt's API; do not reactivate the adapter until validated independently and in-game.
+- User-confirmed local validation before this regression: Rust DLL built, ctypes loaded it, Python adapter imported, and RocketSim planner initialized. Those checks do not validate gameplay or integration.
