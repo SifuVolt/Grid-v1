@@ -1939,3 +1939,13 @@ Important validation limits:
   - `bcd1a282e24e`, `c8e2b91f2bda`: fail safely to Volt when packet mapping or the required seed asset is unavailable.
   - `d8708adbc88d`, `fac7b3d73bba`: smoke-test both original Planner instances and use the exact archived planner settings.
 - Important next validation: switch to the feature branch, build/fetch the exact assets, run Volt using the correct Volt launcher, and test 1v1/2v2/3v3. Confirm the log says the archived planner initialized and does not report an incompatible packet. Verify no idle/stalled bots, no team-role regression, and no interruption of kickoff/emergency defense/wall shots. Do not merge into the stable branch until live tests pass.
+
+
+## 11. Zolfy approach geometry in Volt-native shots (2026-12-23)
+
+- The native Zolfy attacker path in `util/zolfy_attack.py` already runs the archived `Brain.attack()` and `Pilot`, so it already uses Zolfy's original approach logic when that routine is selected.
+- The Volt-native `jump_shot` and `ground_shot` routines previously used the separate custom flank-staging helper `_shot_approach_target`. That helper has been replaced with `_zolfy_approach_target` in `routines of volt`.
+- The new helper ports Zolfy's `shot()` goal-line projection and wrong-side recovery, `within()` room-dependent angle clamp, and `attack()` contact standoff/run-up calculation using the upstream constants: goal aim ±450, goal line `side * (5120 + 150)`, contact offset 90, run-up `min(1100, max(0, distance - 500) * 0.45)`, and field clamps ±3846/±4870.
+- Both Volt-native routines now use that calculated approach point for their ground drive target. Volt's existing shot-vector/contact geometry, launch timing, jump sequence, orientation, boost, and dodge execution remain unchanged.
+- This is an adaptation of Zolfy's first approach point, not a complete transplant of its `Hit.points` route queue: the two post-contact follow-through waypoints remain owned by Zolfy's `Pilot` path and are not currently consumed by Volt's single-target drive routines.
+- The edit was committed on `zolfy-attack-port` as `3748096102b053212c52a6ad2848d51fa9087dbd`. Source was fetched again and the new helper plus both call sites were verified. No Python syntax check, build, simulation, or in-game test has been run; local files must be updated from this commit before testing.
