@@ -146,11 +146,11 @@ def _vector_attr(obj, names, fallback):
     return _xyz(value) if value is not None else fallback
 
 
-class ZolfyShotRoutine:
+class _ZolfyShotController:
     """Keep Volt's approach routine, then hand the final touch to Zolfy's search."""
 
-    def __init__(self, base_routine, targets):
-        self.base = base_routine
+    def __init__(self, base_run, targets):
+        self.base_run = base_run
         self.targets = targets
         self.native = None
         self.native_error_logged = False
@@ -160,6 +160,7 @@ class ZolfyShotRoutine:
         self.block_index = 0
         self.expected_contact = None
         self.previous_ball_velocity = None
+        self.pre_touch_velocity = None
         self.last_game_time = None
         self.was_airborne = False
         self.air_ticks = -3
@@ -169,6 +170,7 @@ class ZolfyShotRoutine:
         self.has_jumped = False
         self.has_double_jumped = False
         self.has_flipped = False
+        self.flip_dir = (0.0, 0.0)
         self.last_jump = False
         self.contact_label = None
         self.contact_point = None
@@ -178,9 +180,17 @@ class ZolfyShotRoutine:
     def _planner(self, agent):
         if self.native is not None:
             return self.native
+        shared = getattr(agent, "_zolfy_shot_native", None)
+        if shared is not None:
+            self.native = shared
+            return shared
         root = Path(__file__).resolve().parents[1]
         try:
             self.native = _NativePlanner(root, int(getattr(agent, "index", 0)) + 1)
+            try:
+                agent._zolfy_shot_native = self.native
+            except Exception:
+                pass
         except Exception as exc:
             if not self.native_error_logged:
                 print(f"[ZOLFY SHOT] native planner unavailable: {exc}", flush=True)
@@ -203,6 +213,7 @@ class ZolfyShotRoutine:
             self.jump_started = self.flip_started = None
             self.jump_ticks = 0
             self.has_jumped = self.has_double_jumped = self.has_flipped = False
+            self.flip_dir = (0.0, 0.0)
             self.last_jump = False
             self.keep = False
             self.block = []
@@ -225,6 +236,7 @@ class ZolfyShotRoutine:
             self.flip_started = None
             self.jump_ticks = 0
             self.has_jumped = self.has_double_jumped = self.has_flipped = False
+            self.flip_dir = (0.0, 0.0)
         self.was_airborne = airborne
 
         position = _xyz(me.location)
@@ -237,7 +249,8 @@ class ZolfyShotRoutine:
         jumped = bool(_read(raw, ("has_jumped", "jumped"), self.has_jumped or airborne))
         double_jumped = bool(_read(raw, ("has_double_jumped", "double_jumped"), self.has_double_jumped))
         flipped = bool(_read(raw, ("has_flipped", "flipped"), self.has_flipped))
-        flipping = bool(_read(raw, ("is_flipping", "flipping"), False))
+        flipping_default = self.flip_started is not None and now - self.flip_started < 0.65
+        flipping = bool(_read(raw, ("is_flipping", "flipping"), flipping_default))
         flip_time = float(_read(
             raw, ("flip_time",),
             max(0.0, now - self.flip_started) if self.flip_started is not None else 0.0
@@ -246,7 +259,7 @@ class ZolfyShotRoutine:
             raw, ("air_time_since_jump", "since_jump"),
             max(0.0, now - self.jump_started) if self.jump_started is not None else 99.0
         ))
-        flip_torque = _vector_attr(raw, ("flip_rel_torque", "flip_torque"), (0.0, 0.0, 0.0))
+        flip_torque = _vector_attr(raw, ("flip_rel_torque", "flip_torque"), (-self.flip_dir[1], self.flip_dir[0], 0.0))
         handbrake = float(_read(raw, ("handbrake_val", "handbrake"), 0.0))
         jumping = bool(_read(raw, ("is_jumping", "jumping"), self.last_jump and not airborne))
         wheels = int(_read(raw, ("wheels", "wheel_count"), 0 if airborne else 4))
@@ -275,6 +288,7 @@ class ZolfyShotRoutine:
                 self.has_double_jumped = True
                 self.has_flipped = True
                 self.flip_started = float(agent.time)
+                self.flip_dir = (float(control.yaw), -float(control.pitch))
         elif jump and self.has_jumped:
             self.jump_ticks += 1
         self.last_jump = jump
@@ -311,9 +325,10 @@ class ZolfyShotRoutine:
         ball, ball_pos, ball_vel = self._ball(agent)
 
         if self.expected_contact is not None and float(agent.time) > self.expected_contact + 0.10:
-            touched = math.dist(ball_vel, self.previous_ball_velocity or ball_vel) > 250.0
+            touched = math.dist(ball_vel, self.pre_touch_velocity or ball_vel) > 250.0
             self.block = []
             self.expected_contact = None
+            self.pre_touch_velocity = None
             if touched:
                 agent.pop()
                 return
@@ -335,7 +350,7 @@ class ZolfyShotRoutine:
             distance = math.dist(car_pos, ball_pos)
             limit = FLY_FROM if fly else STRIKE_FROM
             if agent.me.airborne or car_pos[2] > 200.0 or car_up[2] < 0.3 or distance > limit:
-                self.base.run(agent)
+                self.base_run(agent)
                 self.previous_ball_velocity = ball_vel
                 return
             if self._planner(agent) is None:
@@ -367,6 +382,7 @@ class ZolfyShotRoutine:
             self.block = list(touch.block)
             self.block_index = 0
             self.expected_contact = float(agent.time) + touch.time
+            self.pre_touch_velocity = ball_vel
 
         control = self.block[self.block_index]
         self.block_index += 1
@@ -375,3 +391,18 @@ class ZolfyShotRoutine:
             self.block_index = 0
         self._apply(agent, control)
         self.previous_ball_velocity = ball_vel
+
+
+def install_zolfy_shot(routine, targets):
+    """Patch the selected Volt routine in place, preserving its class and stack identity."""
+    if getattr(routine, "_zolfy_shot_installed", False):
+        return routine
+    controller = _ZolfyShotController(routine.run, targets)
+
+    def run_with_zolfy(agent):
+        controller.run(agent)
+
+    routine.run = run_with_zolfy
+    routine._zolfy_shot_controller = controller
+    routine._zolfy_shot_installed = True
+    return routine
