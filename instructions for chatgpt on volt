@@ -2032,10 +2032,24 @@ class Bot(VirxERLU):
         committed_active_shot = False
         if not self.is_clear():
             active_routine = self.stack[0]
-            committed_active_shot = active_routine.__class__.__name__ in {
-                "ground_shot", "jump_shot", "elevated_shot", "double_jump",
-                "Aerial", "Redirect", "side_shot", "zolfy_attack"
-            }
+            active_name = active_routine.__class__.__name__
+            if active_name == "zolfy_attack":
+                # Zolfy's own Pilot queue owns its committed jump/dodge and
+                # touch blocks. Allow Volt's wall route to replace an approach
+                # before those controls are committed.
+                zolfy_runner = getattr(self, "_zolfy_runner", None)
+                if zolfy_runner is not None:
+                    pilot = zolfy_runner.pilot
+                    committed_active_shot = bool(
+                        pilot.striking
+                        or pilot.flight is not None
+                        or any(control.jump for control in pilot.queue)
+                    )
+            else:
+                committed_active_shot = active_name in {
+                    "ground_shot", "jump_shot", "elevated_shot", "double_jump",
+                    "Aerial", "Redirect", "side_shot"
+                }
 
         # RedUtils AerialShot becomes uninterruptible as soon as its launch
         # controller takes over. Keep that behaviour in Volt's strategy too.
