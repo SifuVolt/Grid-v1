@@ -24,10 +24,13 @@ jobs:
         run: |
           python -m py_compile util/zolfy_attack.py
           python -m compileall -q zolfy_shot/upstream
-          python -c "import py_compile; py_compile.compile('tools for volt', doraise=True); py_compile.compile('instructions for chatgpt on volt', doraise=True)"
+          python -c "import py_compile; py_compile.compile('tools for volt', doraise=True); py_compile.compile('instructions for chatgpt on volt', doraise=True); py_compile.compile('utils from util of volt', doraise=True)"
       - name: Fetch pinned Zolfy dash-plan seed library
         shell: pwsh
         run: .\zolfy_shot\fetch_dashes.ps1
+      - name: Verify Zolfy dash selection and actual Dash/Pilot controls
+        shell: pwsh
+        run: python zolfy_shot/tests/test_dash_execution.py
       - name: Smoke-test native planner initialization
         shell: pwsh
         run: |
