@@ -51,11 +51,6 @@ fn may_dodge(q: &CarState, air: i32) -> bool { air >= SAFE_AIR && !q.is_on_groun
 impl Worker {
     fn restore(&mut self, s: CarState) { self.arena.seed_car_state(self.car, s); self.arena.refresh_car_sticky_gate(self.car); }
     fn state(&self) -> CarState { *self.arena.get_car_state(self.car) }
-    fn park_ball(&mut self) {
-        let mut b = *self.arena.get_ball_state();
-        b.phys.pos = Vec3A::new(0.0, 0.0, 1850.0);
-        self.arena.set_ball_state(b); self.arena.sleep_ball(); self.arena.clear_persistent_manifolds();
-    }
 }
 
 impl Planner {
