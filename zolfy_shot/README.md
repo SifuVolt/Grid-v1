@@ -18,7 +18,7 @@ Only package-relative imports, the Cargo package name, and the native DLL lookup
 
 ## Volt integration
 
-`util/zolfy_attack.py` maps Volt's VirxERLU player/ball/prediction data into Zolfy's original `Car`, `World`, and `State` types. It runs the original Zolfy `Brain.attack` and `Pilot.think` pipeline through the background worker and queued-control loop.
+`Bot.get_output()` in `instructions for chatgpt on volt` retains the current RLBot v5 flat `GamePacket` for the routine. `util/zolfy_attack.py` uses its original `PlayerInfo`, ball, boost-pad timer, and prediction fields to build Zolfy's `Car`, `World`, and `State`; it does not infer jump/dodge state from VirxERLU's reduced `car_object` wrapper. It runs the original Zolfy `Brain.attack` and `Pilot.think` pipeline through the background worker and queued-control loop. If the runtime packet does not expose the v5 `players`/`match_info`/`balls` fields, Zolfy is not selected and Volt's existing finder remains the fallback.
 
 `tools for volt` routes normal targeted and untargeted shot finding through this Zolfy attack candidate when all normal shot types are enabled. The existing Volt finder remains a fallback if Zolfy has no eligible candidate or the native planner fails.
 
