@@ -19,7 +19,10 @@ class Bot(VirxERLU):
         active_run = bool(getattr(self, "_zolfy_navigation_active", False))
         target = getattr(self, "_zolfy_navigation_target", None)
         owner = getattr(self, "_zolfy_navigation_owner", None)
-        if target is None and active_run:
+        if target is None and active_run and self.me.airborne:
+            # Volt's ground routine intentionally yields while Zolfy's own
+            # hop/dodge is airborne. Keep its last destination only for that
+            # airborne segment; on the ground, require a fresh Volt target.
             target = getattr(self, "_zolfy_navigation_last_target", None)
             owner = getattr(self, "_zolfy_navigation_last_owner", None)
         elif target is not None:
