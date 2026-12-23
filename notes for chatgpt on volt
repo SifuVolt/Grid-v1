@@ -1973,3 +1973,11 @@ Important validation limits:
 - While a Zolfy navigation plan is active, Volt's `goto`, uncommitted `ground_shot`, and uncommitted `jump_shot` routines return during the Pilot's airborne dash phase instead of pushing recovery or replacing its dodge controls. They resume once the Pilot returns to the ground; a committed jump-shot still takes over normally.
 
 - Target retention is limited to Zolfy's airborne dash segment. Once the car is back OnGround, the adapter requires a fresh target from the currently executing Volt routine; if that routine has popped or switched to braking/another action, the Zolfy queue is paused instead of continuing toward a stale destination.
+
+## 12. Zolfy searched jump shots (2026-12-24)
+
+- Dedicated targeted and untargeted single-jump finders still use Volt's VirxERLU reachability parser to choose a valid single-jump intercept. When that parser selects `jump_shot`, the routine is wrapped by `util.zolfy_attack.jump_shot` and executed by Zolfy's original `Pilot` plus native RocketSim touch planner.
+- The native planner's `Aim.fly == 2` mode means forced ground-jump search: it explores jump start, hold duration, second-jump/dodge timing and direction, steering/approach, and air attitude while excluding aerial-flight candidates. `Aim.fly == 1` retains the original Zolfy aerial search; `0` remains non-flight/no forced jump.
+- The collision score retains Zolfy's outgoing-ball speed and goal-lane accuracy scoring, with an added measured impact nose-alignment reward and a modest lateral-offset cost. The nose score is measured from the car's forward axis to the ball at collision, not from the planned dodge input.
+- The custom routine resets the Zolfy queue when it takes ownership and uses the existing RLBot v5 packet bridge. If native setup fails, it returns to the original Volt `jump_shot` candidate. It keeps the routine class name `jump_shot` so existing stack update/commit rules still apply.
+- Added a native smoke test that verifies the forced ground-jump mode emits jump controls. CI must still confirm the release build, Python syntax and test execution. No in-game jump-shot accuracy/power result has been measured yet.
