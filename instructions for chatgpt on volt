@@ -19,12 +19,19 @@ class Bot(VirxERLU):
         active_run = bool(getattr(self, "_zolfy_navigation_active", False))
         target = getattr(self, "_zolfy_navigation_target", None)
         owner = getattr(self, "_zolfy_navigation_owner", None)
-        if target is None and active_run and self.me.airborne:
-            # Volt's ground routine intentionally yields while Zolfy's own
-            # hop/dodge is airborne. Keep its last destination only for that
-            # airborne segment; on the ground, require a fresh Volt target.
-            target = getattr(self, "_zolfy_navigation_last_target", None)
-            owner = getattr(self, "_zolfy_navigation_last_owner", None)
+        runner = getattr(self, "_zolfy_navigation_runner", None)
+        continue_only = False
+        if target is None and active_run:
+            # Keep Zolfy's own dash sequence alive through landing. RLBot may
+            # report OnGround before its queued dodge/landing controls finish.
+            dash_pending = False
+            if runner is not None:
+                runner.collect()
+                dash_pending = runner.navigation_move_pending()
+                continue_only = runner.navigation_controls_queued()
+            if self.me.airborne or dash_pending:
+                target = getattr(self, "_zolfy_navigation_last_target", None)
+                owner = getattr(self, "_zolfy_navigation_last_owner", None)
         elif target is not None:
             self._zolfy_navigation_last_target = target
             self._zolfy_navigation_last_owner = owner
@@ -51,10 +58,8 @@ class Bot(VirxERLU):
         )
         try:
             emergency = bool(self.defensive_emergency())
-            attached_wall = tools.car_wall_surface(self.me) is not None
         except Exception:
             emergency = True
-            attached_wall = True
 
         eligible = (
             target is not None
@@ -62,7 +67,6 @@ class Bot(VirxERLU):
             and owner == current_name
             and active is not None
             and not protected_stack
-            and not attached_wall
             and owner not in protected
             and current_name not in protected
             and not committed
@@ -73,7 +77,6 @@ class Bot(VirxERLU):
             and not getattr(self, "_zolfy_navigation_disabled", False)
         )
 
-        runner = getattr(self, "_zolfy_navigation_runner", None)
         if not eligible:
             if runner is not None:
                 runner.pause(self)
@@ -89,7 +92,7 @@ class Bot(VirxERLU):
         # support/boost/reposition paths use Dash -> Pilot.dash directly.
         # Keep that distinction rather than routing every Volt target through
         # one synthetic order.
-        order = zolfy_navigation_order(owner)
+        order = zolfy_navigation_order(owner, self)
         if active_run:
             navigation_kind = getattr(self, "_zolfy_navigation_kind", order["kind"])
             navigation_radius = getattr(self, "_zolfy_navigation_radius", order["radius"])
@@ -112,6 +115,7 @@ class Bot(VirxERLU):
             controls = runner.step_navigation(
                 self, target, eager=eager,
                 kind=navigation_kind, radius=navigation_radius,
+                continue_only=continue_only,
             )
             for name, value in controls.items():
                 setattr(self.controller, name, value)
