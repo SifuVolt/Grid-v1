@@ -273,7 +273,7 @@ class _ZolfyRunner:
             getattr(order, "point", None) or order.spot
         ]
         self.aim = at[0][:2]
-        if order.__class__.__name__ == "Dash":
+        if order.__class__.__name__ == "Dash" and getattr(order, "strike", None) is None:
             raise RuntimeError("Zolfy attack selected its wall-ball Dash; Volt wall-shot handling must own this case")
         pilot.think(world.me, order)
         return pilot.queue[n:]
