@@ -5,46 +5,26 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from util.zolfy_attack import zolfy_drive_choice
+from util.zolfy_attack import zolfy_navigation_order
 from zolfy_shot.upstream.pilot import Dash, Pilot
 from zolfy_shot.upstream.planner import Aim, F2, F3, Planner, State
 
 
-def agent(boost, friends, speed=1100.0):
-    return SimpleNamespace(
-        index=0,
-        friends=friends,
-        me=SimpleNamespace(
-            location=(0.0, 0.0, 17.0),
-            velocity=(speed, 0.0, 0.0),
-            forward=(1.0, 0.0, 0.0),
-            boost=boost,
-        ),
-    )
+def test_attack_approaches_use_zolfy_eager_hit_order():
+    for owner in ("ground_shot", "jump_shot", "short_shot"):
+        order = zolfy_navigation_order(owner)
+        assert order == {"kind": "hit", "radius": 400.0, "eager": True}, (owner, order)
 
 
-def test_low_boost_uses_eager_zolfy_settle():
-    choice = zolfy_drive_choice(agent(11.0, [object()]), (3500.0, 0.0, 17.0))
-    assert choice["selected"], choice
-    assert choice["low_boost"] and choice["eager"], choice
+def test_support_and_reposition_use_zolfy_normal_dash_order():
+    for owner in ("goto", "grid_defense", "cover_followup_wait"):
+        order = zolfy_navigation_order(owner)
+        assert order == {"kind": "dash", "radius": 400.0, "eager": False}, (owner, order)
 
 
-def test_one_v_one_prioritizes_chain_dash():
-    solo = zolfy_drive_choice(agent(60.0, []), (900.0, 0.0, 17.0))
-    team = zolfy_drive_choice(agent(60.0, [object()]), (900.0, 0.0, 17.0))
-    assert solo["selected"] and solo["eager"], solo
-    assert not team["selected"] and not team["eager"], team
-
-
-def test_normal_team_uses_zolfy_settle_distance():
-    choice = zolfy_drive_choice(agent(60.0, [object()]), (1800.0, 0.0, 17.0))
-    assert choice["selected"], choice
-    assert not choice["low_boost"] and not choice["eager"], choice
-
-
-def test_short_route_stays_with_volt_drive():
-    choice = zolfy_drive_choice(agent(60.0, [object()]), (800.0, 0.0, 17.0))
-    assert not choice["selected"], choice
+def test_boost_pad_route_uses_zolfy_refill_dash_order():
+    order = zolfy_navigation_order("goto_boost")
+    assert order == {"kind": "dash", "radius": 175.0, "eager": False}, order
 
 
 def test_archived_pilot_emits_real_chain_dash_from_dash_order():
@@ -65,7 +45,7 @@ def test_archived_pilot_emits_real_chain_dash_from_dash_order():
     state.flip_dir = F2(1.0, 0.0)
 
     target = (3500.0, 0.0, 17.0)
-    order = Dash([target, target, target], radius=175.0, eager=True)
+    order = Dash([target, target, target], radius=175.0, eager=False)
     found_hop = False
     found_dodge = False
 
@@ -120,10 +100,9 @@ def test_native_jump_search_emits_search_controlled_jump():
 
 
 if __name__ == "__main__":
-    test_low_boost_uses_eager_zolfy_settle()
-    test_one_v_one_prioritizes_chain_dash()
-    test_normal_team_uses_zolfy_settle_distance()
-    test_short_route_stays_with_volt_drive()
+    test_attack_approaches_use_zolfy_eager_hit_order()
+    test_support_and_reposition_use_zolfy_normal_dash_order()
+    test_boost_pad_route_uses_zolfy_refill_dash_order()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
     test_native_jump_search_emits_search_controlled_jump()
     print("Zolfy native Dash/Pilot and jump-search tests passed")
