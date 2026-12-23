@@ -363,7 +363,7 @@ class _ZolfyShotController:
             planner = self._planner(agent)
             if planner is None:
                 self.active = False
-                self.base.run(agent)
+                self.base_run(agent)
                 self.previous_ball_velocity = ball_vel
                 return
             touch = planner.touch(
@@ -375,7 +375,7 @@ class _ZolfyShotController:
             if touch.time is None or touch.score < least:
                 self.active = False
                 self.keep = False
-                self.base.run(agent)
+                self.base_run(agent)
                 self.previous_ball_velocity = ball_vel
                 return
             self.keep = True
