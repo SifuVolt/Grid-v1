@@ -74,6 +74,8 @@ class Bot(VirxERLU):
                 runner.pause(self)
             self._zolfy_navigation_active = False
             self._zolfy_navigation_eager = False
+            self._zolfy_navigation_kind = None
+            self._zolfy_navigation_radius = 400.0
             self._zolfy_navigation_last_target = None
             self._zolfy_navigation_last_owner = None
             return output
@@ -81,6 +83,20 @@ class Bot(VirxERLU):
         choice = zolfy_drive_choice(self, target)
         if not active_run and not choice["selected"]:
             return output
+
+        # Zolfy's attack path uses Hit -> Pilot.hit -> Pilot.dash. Its
+        # support/boost/reposition paths use Dash -> Pilot.dash directly.
+        # Keep that distinction rather than routing every Volt target through
+        # one synthetic order.
+        shot_approaches = {
+            "ground_shot", "jump_shot", "elevated_shot", "side_shot",
+        }
+        if active_run:
+            navigation_kind = getattr(self, "_zolfy_navigation_kind", "dash")
+            navigation_radius = getattr(self, "_zolfy_navigation_radius", 400.0)
+        else:
+            navigation_kind = "hit" if owner in shot_approaches else "dash"
+            navigation_radius = 175.0 if owner == "goto_boost" else 400.0
 
         try:
             if runner is None:
@@ -94,7 +110,10 @@ class Bot(VirxERLU):
                 bool(getattr(self, "_zolfy_navigation_eager", False))
                 if active_run else bool(choice["eager"])
             )
-            controls = runner.step_navigation(self, target, eager=eager)
+            controls = runner.step_navigation(
+                self, target, eager=eager,
+                kind=navigation_kind, radius=navigation_radius,
+            )
             for name, value in controls.items():
                 setattr(self.controller, name, value)
 
@@ -109,6 +128,26 @@ class Bot(VirxERLU):
                 )
             self._zolfy_navigation_active = True
             self._zolfy_navigation_eager = eager
+            self._zolfy_navigation_kind = navigation_kind
+            self._zolfy_navigation_radius = navigation_radius
+
+            # Zolfy's Hit order owns the run-up until it has settled. Hand
+            # control back to Volt's shot routine once the car is close,
+            # upright and no queued hop/dodge remains.
+            if (
+                navigation_kind == "hit"
+                and not self.me.airborne
+                and choice["distance"] <= 250.0
+                and runner.pilot.settled >= 2
+                and runner.plan is None
+                and not any(control.jump for control in runner.queue[:4])
+            ):
+                runner.pause(self)
+                self._zolfy_navigation_active = False
+                self._zolfy_navigation_eager = False
+                self._zolfy_navigation_kind = None
+                self._zolfy_navigation_last_target = None
+                self._zolfy_navigation_last_owner = None
         except Exception as exc:
             print(
                 f"[ZOLFY NAV ERROR] native Pilot/Planner failed; "
@@ -119,6 +158,7 @@ class Bot(VirxERLU):
             if runner is not None:
                 runner.pause(self)
             self._zolfy_navigation_active = False
+            self._zolfy_navigation_kind = None
             self._zolfy_navigation_last_target = None
             self._zolfy_navigation_last_owner = None
 
