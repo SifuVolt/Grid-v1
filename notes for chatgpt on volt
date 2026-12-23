@@ -1993,3 +1993,12 @@ Important validation limits:
 - Volt's adapter now maps ground_shot, jump_shot, and short_shot to eager Hit; goto_boost to normal Dash radius 175; and other eligible ground navigation to normal Dash radius 400. The outer activation gate has been removed, so the original Pilot owns activation and settling.
 - Shot approach handoff now follows the Pilot's settled >= 2 state and queued-control completion, without an extra Volt-specific 250-unit cutoff.
 - Tests now assert the source order mapping and exercise the archived native Dash -> Pilot -> Planner with the normal non-eager support order. These are source/native tests, not an in-game performance test.
+
+
+## 20. Zolfy navigation continuity and eager-policy correction (2026-12-24)
+
+- The first implementation after removing the outer boost/player-count/distance activation gate lost two important parts of the previously approved Zolfy behavior.
+- Restored the original Zolfy eager policy without restoring an outer activation restriction: attack Hit orders are eager; normal Dash orders are eager when boost is below 12 or the bot is solo; defensive shadow-return Dash orders are eager in every team size. Volt still decides the destination/role, and Zolfy's Pilot/Planner decides the actual hop, dodge, turn, drive and landing controls.
+- Restored the earlier landing-continuation handoff: collect the asynchronous planner result, detect pending dash/landing controls even when RLBot reports the car grounded, and drain already-planned controls with continue_only instead of pausing/resetting the Pilot. This prevents the hop/dodge sequence from being cut off at landing.
+- Removed the extra attached-wall eligibility veto from the navigation handoff. Existing wall-shot and emergency routine protections remain; navigation can now execute Zolfy's native Dash/Pilot behavior while driving on a wall.
+- Added tests for the original eager policy. Static code/test changes are committed, but CI and in-game behavior must still be checked; do not claim a successful match test.
