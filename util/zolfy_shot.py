@@ -366,12 +366,35 @@ class _ZolfyShotController:
                 self.base_run(agent)
                 self.previous_ball_velocity = ball_vel
                 return
+            aim = self._aim(agent, fly)
             touch = planner.touch(
-                state, ball, self._aim(agent, fly), self.keep,
+                state, ball, aim, self.keep,
                 STRIKE_OPTIONS if not self.keep else KEEP_OPTIONS,
             )
+
+            # Zolfy's FLY_LEAST rule: if the selected flight would meet a
+            # predicted ball below 280 uu, repeat the search without flight.
+            if touch.time is not None and touch.flight and fly:
+                prediction = getattr(agent, "ball_prediction_struct", None)
+                slices = getattr(prediction, "slices", ()) if prediction is not None else ()
+                target_time = float(agent.time) + touch.time
+                nearest = min(
+                    slices,
+                    key=lambda sl: abs(sl.game_seconds - target_time),
+                    default=None,
+                )
+                if nearest is not None:
+                    contact_height = float(nearest.physics.location.z)
+                else:
+                    contact_height = ball_pos[2] + ball_vel[2] * touch.time - 325.0 * touch.time * touch.time
+                if contact_height < 280.0:
+                    touch = planner.touch(
+                        state, ball, self._aim(agent, False), False,
+                        STRIKE_OPTIONS,
+                    )
+
             team_side = 1 if agent.team == 0 else -1
-            least = 400.0 if ball_pos[1] * team_side < 0 else -300.0
+            least = 400.0 if ball_pos[1] * team_side > 0 else -300.0
             if touch.time is None or touch.score < least:
                 self.active = False
                 self.keep = False
