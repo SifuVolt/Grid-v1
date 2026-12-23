@@ -60,7 +60,7 @@ def test_runner_finishes_committed_dash_controls_before_volt_handoff():
     runner.queue = [SimpleNamespace(jump=0)]
     runner._was_navigation_dodging = True
     assert runner.navigation_move_pending()
-    assert not runner.navigation_controls_queued()
+    assert runner.navigation_controls_queued()
 
     runner._was_navigation_dodging = False
     runner.pilot.opening = 1
