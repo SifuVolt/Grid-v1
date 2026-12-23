@@ -138,6 +138,19 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
         or not hasattr(packet, "balls")
         or agent.index >= len(packet.players)
     ):
+        if not getattr(agent, "_zolfy_packet_warned", False):
+            packet_fields = (
+                sorted(name for name in ("players", "match_info", "balls", "boost_pads")
+                       if hasattr(packet, name))
+                if packet is not None else []
+            )
+            print(
+                f"[ZOLFY] expected RLBot v5 GamePacket fields "
+                f"(players/match_info/balls/boost_pads); got "
+                f"{type(packet).__name__}, fields={packet_fields}. Using Volt finder.",
+                flush=True,
+            )
+            agent._zolfy_packet_warned = True
         return None
     prediction = getattr(agent, "ball_prediction_struct", None)
     if prediction is None or not prediction.slices:
