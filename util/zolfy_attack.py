@@ -164,14 +164,12 @@ class _ZolfyRunner:
     """Volt-hosted equivalent of DashStriker.bot's queued worker loop."""
 
     def __init__(self, agent):
-        known = DASH_LIBRARY.is_file()
-        if not known:
-            print(
-                "[ZOLFY] dashes.bin is absent; run zolfy_shot\\fetch_dashes.ps1 "
-                "to load the original movement-plan seed library.",
-                flush=True,
+        if not DASH_LIBRARY.is_file():
+            raise FileNotFoundError(
+                "Zolfy's original dashes.bin is required. Run "
+                "zolfy_shot\\fetch_dashes.ps1 before using the Zolfy attacker."
             )
-        planner = Planner(THREADS, folder=UPSTREAM, known=known)
+        planner = Planner(THREADS, folder=UPSTREAM, known=True)
         self.pilot = Pilot(planner, evals=OPTIONS, micros=MICROS, dashes=True)
         self.brain = _brain(agent)
         self.contacts = Planner(1, folder=UPSTREAM, known=False)
