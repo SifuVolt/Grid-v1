@@ -169,7 +169,7 @@ def defaultThrottle(agent, target_speed, target_angles=None, local_target=None):
             + car.right * local_target.y
             + car.up * local_target.z
         )
-        agent._zolfy_navigation_owner = agent.stack[0].__class__.__name__
+        agent._zolfy_navigation_owner = agent.stack[-1].__class__.__name__
         now = float(getattr(agent, "time", 0.0))
         if now - getattr(agent, "_zolfy_navigation_capture_log_time", -999.0) >= 1.0:
             agent._zolfy_navigation_capture_log_time = now
