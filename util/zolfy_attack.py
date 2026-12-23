@@ -413,8 +413,10 @@ class _ZolfyRunner:
             self.plan is None
             and not self.pilot.opening
             and not self.pilot.turning
-            and not self._was_navigation_dodging
-            and any(control.jump for control in self.queue[:BLOCK * 2])
+            and (
+                self._was_navigation_dodging
+                or any(control.jump for control in self.queue[:BLOCK * 2])
+            )
         )
 
     def step_navigation(
