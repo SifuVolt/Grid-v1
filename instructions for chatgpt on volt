@@ -26,7 +26,7 @@ class Bot(VirxERLU):
             self._zolfy_navigation_last_target = target
             self._zolfy_navigation_last_owner = owner
 
-        current = self.stack[0] if self.stack else None
+        current = self.stack[-1] if self.stack else None
         current_name = current.__class__.__name__ if current is not None else None
         protected = {
             "zolfy_attack", "Aerial", "Redirect", "double_jump",
@@ -35,11 +35,7 @@ class Bot(VirxERLU):
             "generic_kickoff", "emergency_clear", "emergency_save",
             "wall_shot", "WallShot", "wall_approach", "wall_dash",
         }
-        active = next(
-            (routine for routine in self.stack
-             if routine.__class__.__name__ == owner),
-            None,
-        )
+        active = current if current_name == owner else None
         committed = active is not None and any(
             bool(getattr(active, name, False))
             for name in ("jumping", "aerial_committed", "committed", "shot_committed")
