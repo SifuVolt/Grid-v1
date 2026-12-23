@@ -48,9 +48,13 @@ def zolfy_navigation_order(owner, agent=None):
     The planner still chooses normal driving when its route/speed/settle
     conditions do not justify a hop or dodge.
     """
-    hit = owner in {"ground_shot", "jump_shot", "short_shot"}
+    # A captured Volt destination is a navigation goal, not a Zolfy Hit
+    # order with a simulated Strike. Wrapping it in Hit invokes Pilot.hit(),
+    # whose EAGER_SETTLE distance intentionally ends chain-dashing near a
+    # contact spot. Use the native Dash order for every Volt ground route;
+    # genuine Brain.attack Hit/Strike orders remain untouched.
     return {
-        "kind": "hit" if hit else "dash",
+        "kind": "dash",
         "radius": 175.0 if owner == "goto_boost" else 400.0,
         "eager": True,
     }
