@@ -253,7 +253,8 @@ class Bot(VirxERLU):
             "double_jump",
             "Aerial",
             "Redirect",
-            "side_shot"
+            "side_shot",
+            "zolfy_attack"
         }
         if not self.is_clear() and any(
             routine.__class__.__name__ in active_shot_names
@@ -2071,7 +2072,8 @@ class Bot(VirxERLU):
             "jump_shot",
             "double_jump",
             "Aerial",
-            "Redirect"
+            "Redirect",
+            "zolfy_attack"
         }
 
         shot = self.teamplay_shot
