@@ -1,6 +1,6 @@
 from util.routines import Aerial, WallShot, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
 from util.utils import Vector, math, side, cap
-from util.zolfy_shot import ZolfyShotRoutine
+from util.zolfy_shot import install_zolfy_shot
 
 
 
@@ -1301,7 +1301,7 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     # RocketSim touch search takes over only for the final grounded strike;
     # aerial and dedicated wall-shot controllers are left untouched.
     if int(best_shot["shot_type"]) in (0, 1, 2):
-        routine = ZolfyShotRoutine(
+        routine = install_zolfy_shot(
             routine,
             best_targets if best_targets is not None else targets
         )
