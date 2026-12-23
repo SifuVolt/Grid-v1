@@ -1924,6 +1924,7 @@ Important validation limits:
 - Verified CI runs:
   - Run `51322615082` on commit `ae8afcbf68f1`: all steps passed, including the seed download and native planner initialization.
   - Run `51322670015` on commit `649e7e1ca340`: all steps passed again.
+  - Run `51323437566` on commit `fac7b3d73bba`: all steps passed, including the exact seed library download and both Pilot/grounded-state Planner initializations.
   - Latest code revision under test is `fac7b3d73bba`; run `51323437566` is checking the latest adapter changes. Subsequent commits only update handoff documentation. No Rocket League match test has been performed.
 - Key feature-branch commits include:
   - `bca3b2048e6e`: replace reduced native wrapper with archived Zolfy Rust planner.
