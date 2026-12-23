@@ -1,0 +1,393 @@
+"""Volt bridge for the archived Zolfy DashStriker attacker.
+
+The shot/approach algorithms live in zolfy_shot.upstream (copied from the
+pinned upstream commit). This file only maps VirxERLU's agent data into the
+original Zolfy interfaces and runs the original four-tick worker/queue loop.
+"""
+from __future__ import annotations
+
+import os
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from math import cos, hypot, sin
+from pathlib import Path
+
+from rlbot import flat
+
+from zolfy_shot.upstream.brain import Brain, Car, World
+from zolfy_shot.upstream.pilot import Pilot, guard
+from zolfy_shot.upstream.planner import BLOCK, F2, F3, Ctl, Planner, State
+
+THREADS = int(os.environ.get("CHAINDASH_THREADS", 1))
+MICROS = int(os.environ.get("CHAINDASH_MICROS", 14_000))
+OPTIONS = int(os.environ.get("CHAINDASH_OPTIONS", 130))
+BIG_PAD_SECONDS = 10.0
+LOOK_EVERY = 5
+DODGE_WINDOW = 1.25
+YOUNG = 1
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = ROOT / "zolfy_shot" / "upstream"
+DASH_LIBRARY = UPSTREAM / "dashes.bin"
+
+
+def _vec(v):
+    return (float(v.x), float(v.y), float(v.z))
+
+
+def _key(c):
+    return tuple(round(float(v), 2) for v in
+                 (c.throttle, c.steer, c.pitch, c.yaw, c.roll)) + (
+                     bool(c.jump), bool(c.boost), bool(c.handbrake))
+
+
+def _basic_state(agent):
+    """Only the fields Brain.reach reads; Pilot.read builds the full state."""
+    me = agent.me
+    s = State()
+    s.pos = F3(*_vec(me.location))
+    s.vel = F3(*_vec(me.velocity))
+    s.fwd = F3(*_vec(me.forward))
+    s.boost = float(me.boost)
+    return s
+
+
+def _build_world(agent, now: State) -> World:
+    """The same World fields populated by DashStriker.bot.look."""
+    w = World(now, agent.me.index, 1 if agent.team == 0 else -1, kickoff=False)
+
+    for player in list(agent.friends) + list(agent.foes):
+        raw = player.get_raw(agent)
+        if raw.index == agent.me.index:
+            continue
+        p, r = raw.physics, raw.physics.rotation
+        car = Car(
+            _vec(p.location),
+            _vec(p.velocity),
+            (cos(r.yaw) * cos(r.pitch), sin(r.yaw) * cos(r.pitch), sin(r.pitch)),
+            float(raw.boost),
+            int(raw.index),
+            raw.demolished_timeout < 0,
+            float(p.angular_velocity.z),
+            (float(raw.last_input.steer), float(raw.last_input.throttle),
+             float(bool(raw.last_input.boost and raw.boost > 0))),
+        )
+        (w.mates if raw.team == agent.team else w.foes).append(car)
+
+    t0 = float(agent.time)
+    prediction = getattr(agent, "ball_prediction_struct", None)
+    if prediction is not None:
+        for b in prediction.slices[::LOOK_EVERY]:
+            if b.game_seconds >= t0:
+                w.ball.append((
+                    float(b.game_seconds - t0),
+                    _vec(b.physics.location),
+                    _vec(b.physics.velocity),
+                ))
+
+    ball = agent.ball
+    if ball is not None:
+        w.ball_now = (
+            *_vec(ball.location),
+            *_vec(ball.velocity),
+            *_vec(getattr(ball, "angular_velocity", (0.0, 0.0, 0.0))),
+        )
+        if not w.ball:
+            w.ball.append((0.0, _vec(ball.location), _vec(ball.velocity)))
+
+    # VirxERLU exposes pad activity and location. Where its wrapper does not
+    # expose the remaining cooldown, inactive pads are conservatively treated
+    # as unavailable for the source's ten-second pad horizon.
+    for pad in getattr(agent, "boosts", ()):
+        if not pad.large:
+            continue
+        loc = pad.location
+        if pad.active:
+            ready = 0.0
+        else:
+            timer = getattr(pad, "timer", None)
+            ready = max(0.0, BIG_PAD_SECONDS - float(timer)) if timer is not None else BIG_PAD_SECONDS
+        w.pads.append((float(loc.x), float(loc.y), ready))
+
+    return w
+
+
+def _brain(agent) -> Brain:
+    brain = getattr(agent, "_zolfy_brain", None)
+    if brain is None:
+        brain = Brain()
+        agent._zolfy_brain = brain
+    return brain
+
+
+def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
+    """Create a Volt routine candidate using Zolfy's own reach calculation."""
+    if getattr(agent, "_zolfy_disabled", False):
+        return None
+    emergency = getattr(agent, "defensive_emergency", None)
+    if callable(emergency) and emergency():
+        return None
+    prediction = getattr(agent, "ball_prediction_struct", None)
+    if prediction is None or not prediction.slices:
+        return None
+    if getattr(agent, "me", None) is None or getattr(agent, "ball", None) is None:
+        return None
+
+    world = _build_world(agent, _basic_state(agent))
+    if not world.ball or world.ball_now is None:
+        return None
+
+    brain = _brain(agent)
+    me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
+             world.me.boost, world.index)
+    intercept, point, walled = brain.reach(me, world)
+    if walled or intercept <= 0.0 or intercept > cap_:
+        return None
+
+    return zolfy_attack(
+        float(agent.time) + intercept,
+        shot_type=shot_type,
+    )
+
+
+class _ZolfyRunner:
+    """Volt-hosted equivalent of DashStriker.bot's queued worker loop."""
+
+    def __init__(self, agent):
+        known = DASH_LIBRARY.is_file()
+        if not known:
+            print(
+                "[ZOLFY] dashes.bin is absent; run zolfy_shot\\fetch_dashes.ps1 "
+                "to load the original movement-plan seed library.",
+                flush=True,
+            )
+        planner = Planner(THREADS, folder=UPSTREAM, known=known)
+        self.pilot = Pilot(planner, evals=OPTIONS, micros=MICROS, dashes=True)
+        self.brain = _brain(agent)
+        self.contacts = Planner(1, folder=UPSTREAM, known=False)
+        self.state_is_clear = False
+        self.worker = ThreadPoolExecutor(1)
+        self.frame = -1
+        self.lag = 0
+        self.votes = [0.0] * 4
+        self.late = 0
+        self.options = 0
+        self.ticks = 0
+        self.aim = (0.0, 0.0)
+        self.restart()
+
+    def restart(self):
+        self.queue = [Ctl(throttle=1.0) for _ in range(BLOCK)]
+        self.sent = deque(maxlen=8)
+        self.plan = None
+        self.owed = 0
+        self.air_ticks = 0
+        self.slide = 0.0
+        self.jump_ticks = 0
+        self.was_dodging = False
+        self.since_dodge = 999
+
+    def grounded(self, me, s):
+        if me.air_state == flat.AirState.OnGround:
+            if 5 < self.since_dodge < 60:
+                self.state_is_clear = True
+            return True
+        if self.state_is_clear or me.air_state != flat.AirState.Dodging or me.has_dodged:
+            return False
+        return self.contacts.grounded(s)
+
+    def read(self, me, ticks):
+        p, r, s = me.physics, me.physics.rotation, State()
+        cp, sp = cos(r.pitch), sin(r.pitch)
+        cy, sy = cos(r.yaw), sin(r.yaw)
+        cr, sr = cos(r.roll), sin(r.roll)
+        s.pos = F3(*_vec(p.location))
+        s.vel = F3(*_vec(p.velocity))
+        s.ang = F3(*_vec(p.angular_velocity))
+        s.fwd = F3(cp * cy, cp * sy, sp)
+        s.right = F3(cy * sp * sr - cr * sy, sy * sp * sr + cr * cy, -cp * sr)
+        s.up = F3(-cr * cy * sp - sr * sy, -cr * sy * sp + sr * cy, cp * cr)
+        s.boost = float(me.boost)
+        s.jumping = int(me.air_state == flat.AirState.Jumping)
+        s.flipping = int(me.air_state == flat.AirState.Dodging)
+        s.jumped = int(me.has_jumped)
+        s.double_jumped = int(me.has_double_jumped)
+        s.flipped = int(me.has_dodged)
+        s.flip_time = (me.dodge_elapsed + YOUNG / 120 if me.has_dodged else 0.0) if YOUNG else me.dodge_elapsed
+        if me.has_jumped and not s.jumping:
+            s.since_jump = (
+                min(DODGE_WINDOW, max(0.0, DODGE_WINDOW - me.dodge_timeout))
+                if me.dodge_timeout >= 0 else DODGE_WINDOW + 0.1
+            )
+        s.on_ground = int(self.grounded(me, s))
+
+        self.air_ticks = min(self.air_ticks, 0) - ticks if s.on_ground else max(self.air_ticks, 0) + ticks
+        s.air_ticks = self.air_ticks
+        s.held = self.sent[-1 - self.lag].jump if len(self.sent) > self.lag else 0
+        self.jump_ticks = self.jump_ticks + ticks if s.jumping else 30 if s.jumped else 0
+        s.jump_ticks = self.jump_ticks
+
+        used = self.sent[-1 - self.lag].handbrake if len(self.sent) > self.lag else 0
+        self.slide = max(0.0, min(1.0, self.slide + ticks / 120 * (5.0 if used else -2.0)))
+        s.handbrake = self.slide
+
+        if s.flipping and not self.was_dodging:
+            press = next((c for c in reversed(self.sent) if c.jump), None)
+            if press is not None and (n := hypot(press.pitch, press.yaw + press.roll)) > 0.01:
+                self.dodge_dir = (-press.pitch / n, (press.yaw + press.roll) / n)
+        self.was_dodging = bool(s.flipping)
+        s.flip_dir = F2(*getattr(self, "dodge_dir", (1.0, 0.0)))
+        return s
+
+    def measure_lag(self, me):
+        if len(self.sent) < 5:
+            return
+        recent = [_key(c) for c in list(self.sent)[-5:]]
+        if len(set(recent)) < 3:
+            return
+        used = _key(me.last_input)
+        for lag in range(4):
+            self.votes[lag] = 0.99 * self.votes[lag] + (recent[-1 - lag] == used)
+        best = max(range(4), key=lambda i: self.votes[i])
+        if best != self.lag and self.votes[best] > 1.5 * self.votes[self.lag] + 5:
+            print(f"[ZOLFY] controller latency is {best} ticks", flush=True)
+            self.lag = best
+
+    def make_plan(self, world, pending):
+        pilot = self.pilot
+        pilot.queue = pending
+        n = len(pending)
+        if pilot.flight is not None:
+            pilot.flight.time -= BLOCK / 120
+            order = self.brain.follow(pilot.flight, world, pilot.flight.time)
+        else:
+            me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
+                    world.me.boost, world.index)
+            # Volt has already elected the attacker. Do not run Zolfy's team
+            # ranking or its solo-opponent retreat decision.
+            order = self.brain.attack(me, world, alone=False)
+        at = getattr(order, "points", None) or [
+            getattr(order, "point", None) or order.spot
+        ]
+        self.aim = at[0][:2]
+        pilot.think(world.me, order)
+        return pilot.queue[n:]
+
+    def collect(self, wait=0.0):
+        if self.plan is None:
+            return
+        try:
+            new = self.plan.result(timeout=wait)
+        except TimeoutError:
+            return
+        self.plan = None
+        self.options = self.pilot.tried
+        if self.pilot.micros:
+            self.pilot.micros = int(
+                max(MICROS * 0.4, self.pilot.micros * 0.8)
+                if self.owed else min(MICROS, self.pilot.micros * 1.01 + 1)
+            )
+        self.queue += new[self.owed:]
+        self.owed = 0
+
+    def step(self, agent):
+        me = agent.me.get_raw(agent)
+        frame = round(float(agent.time) * 120)
+        ticks = frame - self.frame
+        self.frame = frame
+
+        if ticks < 0 or ticks > 30:
+            if self.plan is not None:
+                self.plan.result()
+            self.restart()
+            self.pilot.reset()
+            self.state_is_clear = False
+            self.dodge_dir = (1.0, 0.0)
+            return self.output(Ctl())
+
+        if ticks == 0:
+            return self.output(self.sent[-1]) if self.sent else self.output(Ctl())
+
+        self.collect()
+        if self.sent:
+            skipped = self.queue[1:ticks]
+            del self.queue[:ticks]
+            self.sent.extend([self.sent[-1]] * (ticks - 1))
+            press = next((c for c in skipped if c.jump), None)
+            if press is not None and self.queue and not any(c.jump for c in self.queue[:2]):
+                self.queue[0] = press
+            self.measure_lag(me)
+
+        self.since_dodge += ticks
+        self.ticks += 1
+        now = self.read(me, ticks)
+
+        if not self.queue and self.plan is not None:
+            self.collect(0.003)
+        if self.plan is None and len(self.queue) <= BLOCK:
+            pending = list(self.sent)[len(self.sent) - self.lag:] if self.lag else []
+            world = _build_world(agent, now)
+            self.plan = self.worker.submit(self.make_plan, world, pending + self.queue)
+
+        if self.queue:
+            c = guard(self.queue[0], now, self.lag)
+        else:
+            self.late += 1
+            self.owed += 1
+            c = Ctl.from_buffer_copy(self.sent[-1]) if self.sent else Ctl(throttle=1.0)
+            c.jump = 0
+
+        self.sent.append(c)
+        if c.jump == 1:
+            self.since_dodge = 0
+        return self.output(c)
+
+    @staticmethod
+    def output(c):
+        return {
+            "throttle": float(c.throttle),
+            "steer": float(c.steer),
+            "pitch": float(c.pitch),
+            "yaw": float(c.yaw),
+            "roll": float(c.roll),
+            "jump": bool(c.jump),
+            "boost": bool(c.boost),
+            "handbrake": bool(c.handbrake),
+        }
+
+
+class zolfy_attack:
+    """Shot-routine facade; planning and controls come from archived Zolfy."""
+    def __init__(self, intercept_time, shot_type="SHOT_FOUND"):
+        self.intercept_time = float(intercept_time)
+        self.targets = None
+        self.shot_type = shot_type
+        self.fallback_factory = None
+
+    def update(self, shot):
+        self.intercept_time = shot.intercept_time
+        self.targets = shot.targets
+        self.shot_type = shot.shot_type
+        self.fallback_factory = shot.fallback_factory
+
+    def run(self, agent):
+        try:
+            runner = getattr(agent, "_zolfy_runner", None)
+            if runner is None:
+                runner = _ZolfyRunner(agent)
+                agent._zolfy_runner = runner
+            controls = runner.step(agent)
+            for name, value in controls.items():
+                setattr(agent.controller, name, value)
+        except Exception as exc:
+            print(f"[ZOLFY] planner failed; reverting this shot to Volt: {exc}", flush=True)
+            agent._zolfy_disabled = True
+            fallback = self.fallback_factory() if self.fallback_factory else None
+            agent.pop()
+            if fallback is not None:
+                agent.push(fallback)
+
+
+def _attach_fallback(candidate, factory):
+    candidate.fallback_factory = factory
+    return candidate
