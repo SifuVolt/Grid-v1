@@ -25,10 +25,12 @@ class Bot(VirxERLU):
             # A landing can be reported as OnGround while Zolfy's dodge or
             # its queued landing controls are still being executed. Collect
             # any completed block before deciding whether Volt may take over.
+            dash_pending = False
             if runner is not None:
                 runner.collect()
-                continue_only = runner.navigation_move_pending()
-            if self.me.airborne or continue_only:
+                dash_pending = runner.navigation_move_pending()
+                continue_only = runner.navigation_controls_queued()
+            if self.me.airborne or dash_pending:
                 target = getattr(self, "_zolfy_navigation_last_target", None)
                 owner = getattr(self, "_zolfy_navigation_last_owner", None)
         elif target is not None:
