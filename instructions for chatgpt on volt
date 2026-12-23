@@ -1,5 +1,6 @@
 from util import routines, tools, utils
 from util.agent import Vector, VirxERLU
+from util.zolfy_attack import _ZolfyRunner, zolfy_drive_choice
 
 import json
 import math
@@ -8,24 +9,129 @@ import math
 
 class Bot(VirxERLU):
     def get_output(self, packet):
-        # Zolfy's original Pilot needs the full RLBot v5 packet (jump/dodge
-        # state, player inputs, boost-pad timers). Keep it available to the
-        # shot routine instead of trying to reconstruct it from car_object.
+        # Both Zolfy runners consume the original RLBot v5 packet. The
+        # navigation runner needs authoritative jump/dodge and input state.
         self._zolfy_packet = packet
-        return super().get_output(packet)
+        self._zolfy_navigation_target = None
+        self._zolfy_navigation_owner = None
+        output = super().get_output(packet)
 
-    # If the bot encounters an error, VirxERLU will do it's best to keep the bot from crashing.
-    # VirxERLU uses a stack system for it's routines. A stack is a first-in, last-out system of routines.
-    # VirxERLU on VirxEC Showcase -> https\://virxerlu.virxcase.dev/
-    # Questions? Want to be notified about VirxERLU updates? Join my Discord -> https\://discord.gg/5ARzYRD2Na
-    # Wiki -> https\://github.com/VirxEC/VirxERLU/wiki
+        active_run = bool(getattr(self, "_zolfy_navigation_active", False))
+        target = getattr(self, "_zolfy_navigation_target", None)
+        owner = getattr(self, "_zolfy_navigation_owner", None)
+        if target is None and active_run:
+            target = getattr(self, "_zolfy_navigation_last_target", None)
+            owner = getattr(self, "_zolfy_navigation_last_owner", None)
+        elif target is not None:
+            self._zolfy_navigation_last_target = target
+            self._zolfy_navigation_last_owner = owner
+
+        current = self.stack[0] if self.stack else None
+        current_name = current.__class__.__name__ if current is not None else None
+        protected = {
+            "zolfy_attack", "Aerial", "Redirect", "double_jump",
+            "recovery", "flip", "half_flip", "speedflip_kickoff",
+            "kickoff_cheat", "kickoff", "kickoff_boost", "kickoff_dodge",
+            "generic_kickoff", "emergency_clear", "emergency_save",
+            "wall_shot", "WallShot", "wall_approach", "wall_dash",
+        }
+        active = next(
+            (routine for routine in self.stack
+             if routine.__class__.__name__ == owner),
+            None,
+        )
+        committed = active is not None and any(
+            bool(getattr(active, name, False))
+            for name in ("jumping", "aerial_committed", "committed", "shot_committed")
+        )
+        try:
+            emergency = bool(self.defensive_emergency())
+            attached_wall = tools.car_wall_surface(self.me) is not None
+        except Exception:
+            emergency = True
+            attached_wall = True
+
+        eligible = (
+            target is not None
+            and owner is not None
+            and owner == current_name
+            and active is not None
+            and not getattr(active, "wall_shot_active", False)
+            and not attached_wall
+            and owner not in protected
+            and current_name not in protected
+            and not committed
+            and not emergency
+            and (not self.me.airborne or active_run)
+            and not self.me.demolished
+            and not self.disable_driving
+            and not getattr(self, "_zolfy_navigation_disabled", False)
+        )
+
+        runner = getattr(self, "_zolfy_navigation_runner", None)
+        if not eligible:
+            if runner is not None:
+                runner.pause(self)
+            self._zolfy_navigation_active = False
+            self._zolfy_navigation_eager = False
+            self._zolfy_navigation_last_target = None
+            self._zolfy_navigation_last_owner = None
+            return output
+
+        choice = zolfy_drive_choice(self, target)
+        if not active_run and not choice["selected"]:
+            return output
+
+        try:
+            if runner is None:
+                runner = _ZolfyRunner(self)
+                self._zolfy_navigation_runner = runner
+                # Match the source bot's first one-tick frame delta even
+                # though Volt may enable navigation in the middle of a match.
+                runner.frame = packet.match_info.frame_num - 1
+
+            eager = (
+                bool(getattr(self, "_zolfy_navigation_eager", False))
+                if active_run else bool(choice["eager"])
+            )
+            controls = runner.step_navigation(self, target, eager=eager)
+            for name, value in controls.items():
+                setattr(self.controller, name, value)
+
+            if not active_run:
+                print(
+                    f"[ZOLFY NAV START] owner={owner} "
+                    f"boost={self.me.boost:.0f} "
+                    f"distance={choice['distance']:.0f} "
+                    f"settle={choice['settle']:.0f} "
+                    f"mode={'eager' if eager else 'normal'}",
+                    flush=True,
+                )
+            self._zolfy_navigation_active = True
+            self._zolfy_navigation_eager = eager
+        except Exception as exc:
+            print(
+                f"[ZOLFY NAV ERROR] native Pilot/Planner failed; "
+                f"keeping Volt controls: {exc}",
+                flush=True,
+            )
+            self._zolfy_navigation_disabled = True
+            if runner is not None:
+                runner.pause(self)
+            self._zolfy_navigation_active = False
+            self._zolfy_navigation_last_target = None
+            self._zolfy_navigation_last_owner = None
+
+        return output
+
     def retire(self):
-        runner = getattr(self, "_zolfy_runner", None)
-        if runner is not None:
-            try:
-                runner.close()
-            except Exception as exc:
-                print(f"[ZOLFY] worker shutdown failed: {exc}", flush=True)
+        for runner_name in ("_zolfy_runner", "_zolfy_navigation_runner"):
+            runner = getattr(self, runner_name, None)
+            if runner is not None:
+                try:
+                    runner.close()
+                except Exception as exc:
+                    print(f"[ZOLFY] {runner_name} shutdown failed: {exc}", flush=True)
         return super().retire()
 
     def init(self):
