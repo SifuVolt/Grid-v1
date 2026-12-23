@@ -1953,7 +1953,7 @@ Important validation limits:
 
 ## 12. Zolfy chain-dash navigation — source Pilot integration (2026-12-24)
 
-- The failed generic navigation bridge was removed by resetting `zolfy-attack-port` to the pre-bridge revision `38a9430c58fb87d9f008f75c593e7bbce0e29952`. This preserved the Zolfy approach-geometry port and the original DashStriker attacker port. The replacement below is a fresh implementation, not a patch over the failed bridge.
+- The failed generic navigation bridge was removed by resetting `zolfy-attack-port` to the exact pre-bridge revision `38a9430c58fb87d9f008f75c593e7bbce0e29952`. This preserved the branch's pre-existing Volt shot/approach state and the original DashStriker attacker port. The replacement below is a fresh implementation, not a patch over the failed bridge.
 - Source architecture verified in the pinned upstream files:
   - `Brain` emits `Dash` orders for support, boost-pad collection and repositioning; `Hit` orders for ball approaches.
   - `Pilot.think()` routes `Dash` to `Pilot.dash()` and `Hit` to `Pilot.hit()`.
