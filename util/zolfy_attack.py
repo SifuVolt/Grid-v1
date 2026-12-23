@@ -328,7 +328,7 @@ class _ZolfyRunner:
             or not hasattr(packet, "players")
             or not hasattr(packet, "match_info")
             or not hasattr(packet, "balls")
-        or not hasattr(packet, "boost_pads")
+            or not hasattr(packet, "boost_pads")
             or agent.index >= len(packet.players)
         ):
             raise RuntimeError("Zolfy attacker requires the RLBot v5 flat GamePacket")
