@@ -117,6 +117,8 @@ def _xyz(value):
         return (0.0, 0.0, 0.0)
     if hasattr(value, "x"):
         return (float(value.x), float(value.y), float(value.z))
+    if len(value) == 2:
+        return (float(value[0]), float(value[1]), 0.0)
     return (float(value[0]), float(value[1]), float(value[2]))
 
 
@@ -262,7 +264,8 @@ class _ZolfyShotController:
         flip_torque = _vector_attr(raw, ("flip_rel_torque", "flip_torque"), (-self.flip_dir[1], self.flip_dir[0], 0.0))
         handbrake = float(_read(raw, ("handbrake_val", "handbrake"), 0.0))
         jumping = bool(_read(raw, ("is_jumping", "jumping"), self.last_jump and not airborne))
-        wheels = int(_read(raw, ("wheels", "wheel_count"), 0 if airborne else 4))
+        # RocketSim reconstructs wheel contacts from the collision mesh and on_ground flag.
+        wheels = 0 if airborne else 4
         on_ground = bool(_read(raw, ("is_on_ground", "on_ground"), not airborne))
 
         return _State(
