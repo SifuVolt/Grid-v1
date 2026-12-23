@@ -523,7 +523,7 @@ class Pilot:
         d = hypot(order.spot[0] - s.pos[0], order.spot[1] - s.pos[1])
         near, ahead = (EAGER_SETTLE, EAGER_SETTLE_TIME) if self.eager else (SETTLE, SETTLE_TIME)
         if surface_of(s) is not FLOOR or d > near + ahead * hypot(s.vel[0], s.vel[1]):
-            self.dash(now, Dash(order.points, order.radius, keep=order.keep))
+            self.dash(now, Dash(order.points, order.radius, keep=order.keep, eager=self.eager))
         elif (s.wheels >= 3 and s.up[2] > 0.9 or WHEELIE and (s.wheels >= 2 if WHEELIE == 1 else s.wheels == 2 and s.fwd[2] > 0.3) and s.up[2] > TIPPED and s.pos[2] < 60) and not s.flipping:
             self.settled += 1
             way = d + hypot(order.touch[0] - order.spot[0], order.touch[1] - order.spot[1])
