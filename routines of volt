@@ -6888,6 +6888,9 @@ class short_shot:
         self.start_time = None
 
     def run(self, agent: VirxERLU):
+        if getattr(agent, "_zolfy_navigation_active", False) and agent.me.airborne:
+            return
+
         if not agent.shooting or agent.shot_weight != -1:
             agent.shooting = True
             agent.shot_weight = -1
