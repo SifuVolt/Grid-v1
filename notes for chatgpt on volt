@@ -1971,3 +1971,5 @@ Important validation limits:
 
 - Runtime integration correction: VirxERLU appends routines and executes `stack[-1]`; target ownership and handoff checks therefore use the last stack entry, not `stack[0]`. Protected/committed checks scan the full stack so a nested routine cannot bypass a protected parent.
 - While a Zolfy navigation plan is active, Volt's `goto`, uncommitted `ground_shot`, and uncommitted `jump_shot` routines return during the Pilot's airborne dash phase instead of pushing recovery or replacing its dodge controls. They resume once the Pilot returns to the ground; a committed jump-shot still takes over normally.
+
+- Target retention is limited to Zolfy's airborne dash segment. Once the car is back OnGround, the adapter requires a fresh target from the currently executing Volt routine; if that routine has popped or switched to braking/another action, the Zolfy queue is paused instead of continuing toward a stale destination.
