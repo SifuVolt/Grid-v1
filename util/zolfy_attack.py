@@ -140,6 +140,7 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
         or not hasattr(packet, "players")
         or not hasattr(packet, "match_info")
         or not hasattr(packet, "balls")
+        or not hasattr(packet, "boost_pads")
         or agent.index >= len(packet.players)
     ):
         if not getattr(agent, "_zolfy_packet_warned", False):
@@ -327,6 +328,7 @@ class _ZolfyRunner:
             or not hasattr(packet, "players")
             or not hasattr(packet, "match_info")
             or not hasattr(packet, "balls")
+        or not hasattr(packet, "boost_pads")
             or agent.index >= len(packet.players)
         ):
             raise RuntimeError("Zolfy attacker requires the RLBot v5 flat GamePacket")
