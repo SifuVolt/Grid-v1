@@ -103,7 +103,7 @@ class Bot(VirxERLU):
         # Keep that distinction rather than routing every Volt target through
         # one synthetic order.
         shot_approaches = {
-            "ground_shot", "jump_shot", "elevated_shot", "side_shot",
+            "ground_shot", "jump_shot", "short_shot",
         }
         if active_run:
             navigation_kind = getattr(self, "_zolfy_navigation_kind", "dash")
