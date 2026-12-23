@@ -2011,3 +2011,13 @@ Important validation limits:
 - This does not force a jump/dodge every tick. The archived Zolfy Pilot.dash() and native Planner.plan() still decide whether a hop/dodge is justified using their route, speed, settle, surface and landing checks. Eager selects the source's earlier hop-room/speed thresholds; normal driving remains the native fallback when those checks do not justify a dash.
 - Volt still chooses the target and teamplay role. Committed shots, aerials, kickoffs, emergency defence, recovery, and explicit non-ground/reverse control paths remain protected or outside the ground-navigation handoff.
 - Static source/test edits only; CI and in-game validation are still required.
+
+
+## 22. Preserve full Zolfy chain-dash run-ups for Volt destinations (2026-12-24)
+
+- A captured Volt ground destination is a navigation target, not a Zolfy shot-contact order.
+- Do not map Volt `ground_shot`, `jump_shot`, or `short_shot` run-ups to a synthetic `Hit` with `spot == touch == target` and no `Strike`.
+- Zolfy's archived `Pilot.hit()` intentionally applies `EAGER_SETTLE` / `EAGER_SETTLE_TIME` and stops chain-dashing once the car enters its contact-specific settle band. That is correct for a real Hit order but prematurely shortens a plain Volt navigation run-up.
+- Map every captured Volt ground destination to the archived native `Dash` order. Keep the 175 radius for boost-pad routes, 400 for other routes, and `eager=True`; let `Pilot.dash()` and `Planner.plan()` decide whether to hop, dodge, turn, or drive.
+- Genuine Zolfy `Brain.attack()` Hit/Strike orders remain unchanged. This fix only changes the Volt destination adapter.
+- Tests now assert that shot-runup destinations also map to native Dash. Static source/test update only; in-game chain-dash frequency still needs local verification.
