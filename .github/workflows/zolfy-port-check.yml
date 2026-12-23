@@ -24,7 +24,7 @@ jobs:
         run: |
           python -m py_compile util/zolfy_attack.py
           python -m compileall -q zolfy_shot/upstream
-          python -c "import py_compile; py_compile.compile('tools for volt', doraise=True); py_compile.compile('instructions for chatgpt on volt', doraise=True); py_compile.compile('utils from util of volt', doraise=True)"
+          python -c "import py_compile; py_compile.compile('tools for volt', doraise=True); py_compile.compile('instructions for chatgpt on volt', doraise=True); py_compile.compile('utils from util of volt', doraise=True); py_compile.compile('routines of volt', doraise=True)"
       - name: Fetch pinned Zolfy dash-plan seed library
         shell: pwsh
         run: .\zolfy_shot\fetch_dashes.ps1
