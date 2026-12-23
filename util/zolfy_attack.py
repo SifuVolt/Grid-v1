@@ -17,27 +17,8 @@ except ImportError:
     flat = None
 
 from zolfy_shot.upstream.brain import Brain, Car, World
-from zolfy_shot.upstream.pilot import STRIKE_FROM, Dash, Hit, Pilot, Strike, guard
+from zolfy_shot.upstream.pilot import Dash, Hit, Pilot, Strike, guard
 from zolfy_shot.upstream.planner import BLOCK, F2, F3, Aim as ZolfyAim, Ctl, Planner, State
-
-def _jump_search_strike(world, jump_aim):
-    """Only let the touch search take over inside Zolfy's ground-strike range.
-
-    Outside STRIKE_FROM, Pilot.think must fall through to Hit -> Pilot.hit
-    -> Dash, so the native chain-dash approach carries the car in first.
-    """
-    ball = world.ball_now
-    if ball is None:
-        raise RuntimeError("jump-shot search needs the live ball state")
-    distance = hypot(ball[0] - world.me.pos[0], ball[1] - world.me.pos[1])
-    if distance > STRIKE_FROM:
-        return None
-    aim = ZolfyAim(*jump_aim[:9])
-    return Strike(
-        ball, aim, least=350.0, within=9.0,
-        before=max(0.1, float(jump_aim[9])),
-    )
-
 
 THREADS = 1
 MICROS = 14_000
@@ -58,24 +39,21 @@ def _vec(v):
     return (float(v[0]), float(v[1]), float(v[2]))
 
 
-def zolfy_navigation_order(owner, agent=None):
-    """Map every Volt ground destination to Zolfy's native movement order.
+def zolfy_navigation_order(owner, agent):
+    """Map Volt's destination to Zolfy's native Hit/Dash order and eager mode.
 
-    Volt owns the destination; Zolfy's Pilot/Planner owns movement selection.
-    Use the source eager thresholds for every navigation order so the native
-    controller considers its chain-dash hop earlier on ordinary drives too.
-    The planner still chooses normal driving when its route/speed/settle
-    conditions do not justify a hop or dodge.
+    Preserve Zolfy's original eager policy: low boost or a solo car uses eager
+    Pilot settling; defensive shadow returns are eager in every team size.
+    This selects planner mode only -- it does not gate whether navigation runs.
     """
-    # A captured Volt destination is a navigation goal, not a Zolfy Hit
-    # order with a simulated Strike. Wrapping it in Hit invokes Pilot.hit(),
-    # whose EAGER_SETTLE distance intentionally ends chain-dashing near a
-    # contact spot. Use the native Dash order for every Volt ground route;
-    # genuine Brain.attack Hit/Strike orders remain untouched.
+    hit = owner in {"ground_shot", "jump_shot", "short_shot"}
+    low_boost = float(agent.me.boost) < 12.0
+    solo = not bool(agent.friends)
+    defensive_return = owner == "shadow"
     return {
-        "kind": "dash",
+        "kind": "hit" if hit else "dash",
         "radius": 175.0 if owner == "goto_boost" else 400.0,
-        "eager": True,
+        "eager": hit or low_boost or solo or defensive_return,
     }
 
 def _key(c):
@@ -364,10 +342,14 @@ class _ZolfyRunner:
                     eager=bool(navigation_eager),
                 )
         elif jump_aim is not None:
-            ball = world.ball_now
-            strike = _jump_search_strike(world, jump_aim)
-            if ball is None:
+            if world.ball_now is None:
                 raise RuntimeError("jump-shot search needs the live ball state")
+            aim = ZolfyAim(*jump_aim[:9])
+            strike = Strike(
+                world.ball_now, aim, least=350.0, within=9.0,
+                before=max(0.1, float(jump_aim[9])),
+            )
+            ball = world.ball_now
             dx, dy = float(jump_aim[0]) - ball[0], float(jump_aim[1]) - ball[1]
             length = max(hypot(dx, dy), 1.0)
             want_x, want_y = dx / length, dy / length
