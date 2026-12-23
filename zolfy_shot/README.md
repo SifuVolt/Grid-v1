@@ -57,4 +57,4 @@ The Zolfy attack routine deliberately does not start until this exact seed libra
 
 ## Validation status
 
-Windows CI run `51322615082` (commit `ae8afcbf68f1`) and run `51322670015` (commit `649e7e1ca340`) passed: release DLL build, Python syntax checks, pinned `dashes.bin` download, and native planner/Pilot initialization with the seed library enabled. The latest code revision under test is `fac7b3d73bba`; run `51323437566` is pending. Subsequent commits only update documentation. No Rocket League match or live Volt runtime test has been performed.
+Windows CI run `51322615082` (commit `ae8afcbf68f1`) and run `51322670015` (commit `649e7e1ca340`) passed: release DLL build, Python syntax checks, pinned `dashes.bin` download, and native planner/Pilot initialization with the seed library enabled. The latest code revision under test is `fac7b3d73bba`; Windows CI run `51323437566` completed successfully, including the pinned seed download and initialization of both native Planner instances. Subsequent commits only update documentation. No Rocket League match or live Volt runtime test has been performed.
