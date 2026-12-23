@@ -671,7 +671,6 @@ class jump_shot:
         except Exception as exc:
             print(f"[ZOLFY JUMP SEARCH] failed; reverting to Volt jump shot: {exc}", flush=True)
             self.finished = True
-            agent._zolfy_disabled = True
             agent.pop()
             if self.fallback_factory is not None:
                 agent.push(self.fallback_factory())
@@ -679,3 +678,12 @@ class jump_shot:
                 from util.routines import recovery
                 agent.push(recovery())
 
+def find_zolfy_jump_shot(agent, candidate):
+    """Wrap Volt's reachable single-jump intercept in Zolfy's contact search."""
+    if candidate.__class__.__name__ != "jump_shot":
+        return candidate
+    return jump_shot(
+        candidate.intercept_time,
+        getattr(candidate, "targets", None),
+        fallback_factory=lambda: candidate,
+    )
