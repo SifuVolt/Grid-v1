@@ -21,6 +21,7 @@ GOAL_TOP = 480.0
 POWER = 4500.0
 HURRY = 700.0
 LEAP = 150.0
+_NATIVE_PLANNERS = {}
 
 _F3 = ct.c_float * 3
 _F2 = ct.c_float * 2
@@ -182,17 +183,15 @@ class _ZolfyShotController:
     def _planner(self, agent):
         if self.native is not None:
             return self.native
-        shared = getattr(agent, "_zolfy_shot_native", None)
+        key = id(agent)
+        shared = _NATIVE_PLANNERS.get(key)
         if shared is not None:
             self.native = shared
             return shared
         root = Path(__file__).resolve().parents[1]
         try:
             self.native = _NativePlanner(root, int(getattr(agent, "index", 0)) + 1)
-            try:
-                agent._zolfy_shot_native = self.native
-            except Exception:
-                pass
+            _NATIVE_PLANNERS[key] = self.native
         except Exception as exc:
             if not self.native_error_logged:
                 print(f"[ZOLFY SHOT] native planner unavailable: {exc}", flush=True)
