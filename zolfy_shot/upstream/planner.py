@@ -52,7 +52,8 @@ class Touch:
 
 
 def load_library(folder: Path) -> ct.CDLL:
-    lib = ct.CDLL(str(folder / ("zolfy_shot.dll" if os.name == "nt" else "libzolfy_shot.so")))
+    lib_path = folder.parent / "target" / "release" / ("zolfy_shot.dll" if os.name == "nt" else "libzolfy_shot.so")
+    lib = ct.CDLL(str(lib_path))
     lib.cd_new.restype, lib.cd_new.argtypes = ct.c_void_p, [ct.c_char_p, ct.c_int, ct.c_uint64]
     lib.cd_free.restype, lib.cd_free.argtypes = None, [ct.c_void_p]
     lib.cd_plan.restype = ct.c_int
