@@ -6,24 +6,34 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from util.zolfy_attack import zolfy_navigation_order
+
+
+def agent(boost=60.0, friends=()):
+    return SimpleNamespace(me=SimpleNamespace(boost=boost), friends=list(friends))
 from zolfy_shot.upstream.pilot import Dash, Pilot
 from zolfy_shot.upstream.planner import Aim, F2, F3, Planner, State
 
 
 def test_attack_approaches_use_zolfy_eager_hit_order():
     for owner in ("ground_shot", "jump_shot", "short_shot"):
-        order = zolfy_navigation_order(owner)
+        order = zolfy_navigation_order(owner, agent())
         assert order == {"kind": "hit", "radius": 400.0, "eager": True}, (owner, order)
 
 
-def test_support_and_reposition_use_zolfy_normal_dash_order():
+def test_support_and_reposition_keep_zolfy_eager_policy():
     for owner in ("goto", "grid_defense", "cover_followup_wait"):
-        order = zolfy_navigation_order(owner)
+        order = zolfy_navigation_order(owner, agent(60.0, [object()]))
         assert order == {"kind": "dash", "radius": 400.0, "eager": False}, (owner, order)
+
+    # Zolfy's original Pilot uses eager settling in 1v1 or below 12 boost.
+    assert zolfy_navigation_order("goto", agent(60.0, []))["eager"]
+    assert zolfy_navigation_order("goto", agent(11.0, [object()]))["eager"]
+    # Shadow return routes were explicitly eager at every team size.
+    assert zolfy_navigation_order("shadow", agent(60.0, [object()]))["eager"]
 
 
 def test_boost_pad_route_uses_zolfy_refill_dash_order():
-    order = zolfy_navigation_order("goto_boost")
+    order = zolfy_navigation_order("goto_boost", agent(60.0, [object()]))
     assert order == {"kind": "dash", "radius": 175.0, "eager": False}, order
 
 
@@ -101,7 +111,7 @@ def test_native_jump_search_emits_search_controlled_jump():
 
 if __name__ == "__main__":
     test_attack_approaches_use_zolfy_eager_hit_order()
-    test_support_and_reposition_use_zolfy_normal_dash_order()
+    test_support_and_reposition_keep_zolfy_eager_policy()
     test_boost_pad_route_uses_zolfy_refill_dash_order()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
     test_native_jump_search_emits_search_controlled_jump()
