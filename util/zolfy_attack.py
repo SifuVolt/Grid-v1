@@ -39,21 +39,20 @@ def _vec(v):
     return (float(v[0]), float(v[1]), float(v[2]))
 
 
-def zolfy_navigation_order(owner, agent):
-    """Map Volt's destination to Zolfy's native Hit/Dash order and eager mode.
+def zolfy_navigation_order(owner, agent=None):
+    """Map every Volt ground destination to Zolfy's native movement order.
 
-    Preserve Zolfy's original eager policy: low boost or a solo car uses eager
-    Pilot settling; defensive shadow returns are eager in every team size.
-    This selects planner mode only -- it does not gate whether navigation runs.
+    Volt owns the destination; Zolfy's Pilot/Planner owns movement selection.
+    Use the source eager thresholds for every navigation order so the native
+    controller considers its chain-dash hop earlier on ordinary drives too.
+    The planner still chooses normal driving when its route/speed/settle
+    conditions do not justify a hop or dodge.
     """
     hit = owner in {"ground_shot", "jump_shot", "short_shot"}
-    low_boost = float(agent.me.boost) < 12.0
-    solo = not bool(agent.friends)
-    defensive_return = owner == "shadow"
     return {
         "kind": "hit" if hit else "dash",
         "radius": 175.0 if owner == "goto_boost" else 400.0,
-        "eager": hit or low_boost or solo or defensive_return,
+        "eager": True,
     }
 
 def _key(c):
