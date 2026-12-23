@@ -636,6 +636,8 @@ class jump_shot:
     def run(self, agent):
         if self.finished:
             return
+        if not agent.shooting:
+            agent.shooting = True
         if self.intercept_time - agent.time < -0.65:
             self.finished = True
             agent.pop()
