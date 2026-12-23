@@ -3626,7 +3626,9 @@ class grid_defense:
                 speed * 1.4 + 500 * 1.5 + speed ** 2 / 7000
             )
             should_flip = (
-                not car.airborne
+                not getattr(agent, "_zolfy_navigation_active", False)
+                and not getattr(agent, "_zolfy_navigation_defensive_return", False)
+                and not car.airborne
                 and abs(agent.controller.steer) <= 0.01
                 and speed >= 1000
                 and (
@@ -3655,7 +3657,9 @@ class grid_defense:
             agent.time - getattr(agent, "last_flip_time", -999.0)
         )
         if (
-            car.airborne
+            not getattr(agent, "_zolfy_navigation_active", False)
+            and not getattr(agent, "_zolfy_navigation_defensive_return", False)
+            and car.airborne
             and time_since_flip > 78 / 120
             and car_velocity.z < -10
         ):
