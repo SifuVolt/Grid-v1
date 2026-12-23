@@ -1924,7 +1924,7 @@ Important validation limits:
 - Verified CI runs:
   - Run `51322615082` on commit `ae8afcbf68f1`: all steps passed, including the seed download and native planner initialization.
   - Run `51322670015` on commit `649e7e1ca340`: all steps passed again.
-  - Current branch head is `f9cdd1401f51`; run `51322912782` is checking the latest small adapter changes. No Rocket League match test has been performed.
+  - Current branch head is `fac7b3d73bba`; run `51323437566` is checking the latest adapter changes. No Rocket League match test has been performed.
 - Key feature-branch commits include:
   - `bca3b2048e6e`: replace reduced native wrapper with archived Zolfy Rust planner.
   - `299de0c31987`, `37a259ce80be`, `c197682fdf79`: import archived Zolfy Python modules and source provenance.
