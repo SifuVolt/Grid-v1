@@ -1893,3 +1893,6 @@ Important validation limits:
 - Collision meshes are expected at repository-root `collision_meshes/soccar`; the user already verified `mesh_0.cmf` exists in their local Python Volt folder. Meshes are not committed into the crate.
 - Build command: `cargo build --release --manifest-path zolfy_shot/Cargo.toml`. The Python adapter loads `zolfy_shot/target/release/zolfy_shot.dll` on Windows.
 - No native compile or in-game validation has yet been performed. The active branch's root `rlbot.toml` still loads `src/bot.py` (Noob Black), not the Volt handoff files; confirm the local Volt launcher/copy path before assuming this branch's handoff code is what the game is running.
+
+### Zolfy native build fix
+- First local Rust build exposed a duplicate `Worker::park_ball`: the wrapper in `zolfy_shot/src/lib.rs` duplicated the original Zolfy implementation in `zolfy_shot/src/shot.rs`. Removed only the wrapper duplicate; retain the original method in `shot.rs`. Commit: `4b3c7ac1ff2776e360f2e1c7d3f619431e56704a`. Re-run the release build and address subsequent compiler diagnostics one at a time; no successful build or runtime test is claimed yet.
