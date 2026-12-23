@@ -88,79 +88,58 @@ def _contact_approach_from_label(ball_location, shot_vector, label, distance):
 
     return ball_location + normal * max(120, distance)
 
-def _zolfy_approach_target(agent, ball_location):
+def _shot_approach_target(agent, ball_location, offset_target, shot_vector, time_left, side_hint=None):
     """
-    Source-faithful port of Zolfy's Brain.shot(), Brain.within(), and
-    Brain.attack() ground approach geometry.
+    Two-stage ground approach for a poorly aligned shot.
 
-    This returns Zolfy's first driving point. Volt retains its own contact
-    standoff, jump timing, orientation, and dodge execution.
+    First drive out to a flank staging point. Once the car reaches that point,
+    or the intercept gets close, switch directly to the hitbox-aware contact
+    target for a steep final approach. The contact target itself is unchanged.
     """
-    car = agent.me.location
-    team_side = side(agent.team)
-    dx = ball_location.x - car.x
-    dy = ball_location.y - car.y
-    distance = math.hypot(dx, dy)
-    divisor = max(distance, 1e-6)
-    come_x = dx / divisor
-    come_y = dy / divisor
+    final_target = offset_target.copy().flatten()
 
-    # Brain.shot(): project the car's current line through the ball to the
-    # opponent's goal line, then clamp the aim within Zolfy's goal margin.
-    deep = abs(team_side * 5120.0 - ball_location.y)
-    goal_x = (
-        ball_location.x + come_x / (come_y * team_side) * deep
-        if come_y * team_side > 0.15 else ball_location.x
+    if time_left <= 0.35:
+        return final_target
+
+    shot_direction = shot_vector.copy().flatten()
+    if shot_direction.magnitude() < 1:
+        return final_target
+    shot_direction = shot_direction.normalize()
+
+    car_to_ball = (ball_location - agent.me.location).flatten()
+    if car_to_ball.magnitude() < 1:
+        return final_target
+    car_to_ball = car_to_ball.normalize()
+
+    # If already approaching from behind the ball, keep the direct line.
+    alignment = cap(car_to_ball.dot(shot_direction), -1, 1)
+    if alignment >= 0.88:
+        return final_target
+
+    lateral = shot_direction.cross(Vector(z=1)).flatten()
+    if lateral.magnitude() < 1:
+        return final_target
+    lateral = lateral.normalize()
+
+    # Stay on the side the car currently occupies. This prevents the
+    # staging point from jumping across the ball as the prediction updates.
+    car_side = (
+        side_hint if side_hint is not None
+        else sign((agent.me.location - ball_location).dot(lateral))
     )
-    goal_x = cap(goal_x, -450.0, 450.0)
-    goal_y = team_side * (5120.0 + 150.0)
-    goal_z = min(500.0, ball_location.z)
+    if car_side == 0:
+        car_side = 1
 
-    wx = goal_x - ball_location.x
-    wy = goal_y - ball_location.y
-    wz = goal_z - ball_location.z
-    norm = max(math.sqrt(wx * wx + wy * wy + wz * wz), 1e-6)
-    want_x, want_y, want_z = wx / norm, wy / norm, wz / norm
+    # Poorer alignment creates a wider drive-out before the sharp turn in.
+    staging_radius = cap(500 + (0.88 - alignment) * 400, 500, 850)
+    staging_target = final_target + lateral * (car_side * staging_radius)
 
-    # Wrong-side recovery: favour getting the ball away from our own goal.
-    if come_x * want_x + come_y * want_y < -0.1:
-        away_x = ball_location.x
-        away_y = ball_location.y + team_side * 5120.0
-        away_norm = max(math.hypot(away_x, away_y), 1e-6)
-        away_x /= away_norm
-        away_y /= away_norm
-        want_x = come_x + away_x
-        want_y = come_y + away_y
-        norm = max(math.hypot(want_x, want_y), 1e-6)
-        want_x /= norm
-        want_y /= norm
-        want_z = 0.0
+    # Once the staging point is reached, immediately commit to the ball.
+    staging_distance = agent.me.location.flat_dist(staging_target)
+    if side_hint is None and staging_distance <= max(180, staging_radius * 0.35):
+        return final_target
 
-    # Brain.within(): limit the desired angle according to the room left
-    # to move around the ball.
-    come_angle = math.atan2(dy, dx)
-    room = 0.35 + (0.9 - 0.35) * cap((distance - 400.0) / 1600.0, 0.0, 1.0)
-    want_angle = math.atan2(want_y, want_x)
-    angle_delta = (want_angle - come_angle + math.pi) % (2.0 * math.pi) - math.pi
-    angle = come_angle + cap(angle_delta, -room, room)
-    want_x = math.cos(angle)
-    want_y = math.sin(angle)
-
-    # Brain.attack(): CONTACT (150) minus the 60 uu contact margin.
-    touch_x = ball_location.x - want_x * 90.0
-    touch_y = ball_location.y - want_y * 90.0
-
-    # Distance-dependent run-up behind the contact point.
-    back = min(1100.0, max(0.0, distance - 500.0) * 0.45)
-    x = touch_x - want_x * back
-    y = touch_y - want_y * back
-    x = cap(x, -4096.0 + 250.0, 4096.0 - 250.0)
-    y = cap(y, -5120.0 + 250.0, 5120.0 - 250.0)
-
-    # Zolfy uses the extra run-up point only when it exceeds 100 uu.
-    if back > 100.0:
-        return Vector(x=x, y=y, z=17.0)
-    return Vector(x=touch_x, y=touch_y, z=17.0)
+    return staging_target
 
 
 class wave_dash:
@@ -973,8 +952,12 @@ class double_jump:
         Tj = T - jump_time * 1.15
 
         if Tj > 0 and self.targets is not None:
-            final_target = _zolfy_approach_target(
-                agent, self.ball_location
+            final_target = _shot_approach_target(
+                agent,
+                self.ball_location,
+                final_target,
+                self.shot_vector,
+                Tj
             )
 
         final_target = cap_in_field(agent, final_target)
@@ -6221,8 +6204,9 @@ class ground_shot:
             agent.dbg_2d(f"Max speed")
         else:
             if self.targets is not None:
-                drive_target = _zolfy_approach_target(
-                    agent, self.ball_location
+                drive_target = _shot_approach_target(
+                    agent, self.ball_location, drive_target,
+                    self.shot_vector, T
                 )
                 drive_distance_remaining = drive_target.flat_dist(
                     agent.me.location
