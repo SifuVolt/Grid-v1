@@ -407,6 +407,16 @@ class _ZolfyRunner:
             or any(control.jump for control in self.queue[:BLOCK * 2])
         )
 
+    def navigation_controls_queued(self):
+        """True when an already-planned jump/dodge block can be drained without replanning."""
+        return bool(
+            self.plan is None
+            and not self.pilot.opening
+            and not self.pilot.turning
+            and not self._was_navigation_dodging
+            and any(control.jump for control in self.queue[:BLOCK * 2])
+        )
+
     def step_navigation(
         self, agent, target, eager=False, kind="dash", radius=400.0,
         continue_only=False,
