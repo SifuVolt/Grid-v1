@@ -32,7 +32,7 @@ class Bot(VirxERLU):
         current = self.stack[-1] if self.stack else None
         current_name = current.__class__.__name__ if current is not None else None
         protected = {
-            "zolfy_attack", "Aerial", "Redirect", "double_jump",
+            "zolfy_attack", "jump_shot", "Aerial", "Redirect", "double_jump",
             "recovery", "flip", "half_flip", "speedflip_kickoff",
             "kickoff_cheat", "kickoff", "kickoff_boost", "kickoff_dodge",
             "generic_kickoff", "emergency_clear", "emergency_save",
