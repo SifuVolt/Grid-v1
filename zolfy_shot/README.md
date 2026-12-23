@@ -1,39 +1,60 @@
-# Zolfy shot search for Volt
+# Zolfy DashStriker attacker port for Volt
 
-This directory contains an isolated port of Zolfy-Botpack's `planners/dashstriker/src/shot.rs` touch search and the minimal RocketSim/FFI scaffolding required to run it.
+This feature branch replaces the earlier reduced touch-only adapter with the archived **18 December 2026 DashStriker V3.5** attacker source.
 
-Included:
-- Original Zolfy touch candidate generation, mutation, reachability test, simulation, collision detection, post-contact scoring, and four-control output.
-- RocketSim 0.4.3, matching the version declared by Zolfy's planner.
-- Volt-side ctypes adapter in `util/zolfy_shot.py`.
+## Pinned source
 
-Intentionally excluded:
-- Zolfy's chain-dash movement planner and its 20,000-entry movement library.
-- Zolfy's movement pilot, speedflip logic, boost-pad routing, and teamplay brain.
-- Volt's existing `util/rocketsim_planner.py` and all of its current RocketSim integration.
+Upstream repository: https://github.com/Vermatten/Zolfy-Botpack
 
-## Build on Windows
+Pinned commit: `f6d957ab670e2f5a7776e594b1610cef416fd503`
 
-From the Python Volt repository root:
+The following are imported from that commit:
+- Native Rust planner: `lib.rs`, `shot.rs`, and `arena.rs`.
+- Python attack and execution modules: `brain.py`, `pilot.py`, `planner.py`, `hunter.py`, `surface.py`, and `speedflip.py`.
+- The original RLBot v5 worker/queue implementation is retained as `upstream/bot_reference.py`.
+- The matching Soccar RocketSim collision meshes are included.
+
+Only package-relative imports, the Cargo package name, and the native DLL lookup path are adapted for Volt. The attack geometry, touch search, movement search, Pilot control logic, and four-tick planning queue are sourced from the pinned upstream code.
+
+## Volt integration
+
+`util/zolfy_attack.py` maps Volt's VirxERLU player/ball/prediction data into Zolfy's original `Car`, `World`, and `State` types. It runs the original Zolfy `Brain.attack` and `Pilot.think` pipeline through the background worker and queued-control loop.
+
+`tools for volt` routes normal targeted and untargeted shot finding through this Zolfy attack candidate when all normal shot types are enabled. The existing Volt finder remains a fallback if Zolfy has no eligible candidate or the native planner fails.
+
+Volt retains:
+- Team-role and active-challenger election. Zolfy's `Brain.decide` is not called; only `Brain.attack(..., alone=False)` is used for the elected attacker.
+- Volt kickoff logic.
+- Volt emergency-save/defensive-emergency handling.
+- The dedicated wall-shot and wall-drive selection path. Zolfy wall-ball `Dash` orders are deferred to Volt's wall path.
+- Specialized finder calls that deliberately disable some shot types.
+
+Zolfy's own `Pilot` controls the attacker's approach and final touch. This is necessary because the original planner expects its own queued controls and movement-state rehearsal; it is not a Volt ground/jump routine with only a Zolfy touch search patched into it.
+
+The attacker is passed as `alone=False`, so Zolfy's solo-opponent retreat rule cannot cancel Volt's elected challenge. Opponent ETA may still influence Zolfy's source-defined hurry value; it does not veto the attack.
+
+## Build and assets
+
+From the repository root on Windows:
 
 ```powershell
 cargo build --release --manifest-path zolfy_shot/Cargo.toml
 ```
 
-The DLL is expected at `zolfy_shot/target/release/zolfy_shot.dll`.
+The DLL is loaded from `zolfy_shot/target/release/zolfy_shot.dll`.
 
-RocketSim collision meshes must be present at `collision_meshes/soccar/mesh_0.cmf` relative to the repository root. The user has already confirmed that this mesh exists in their local Python Volt folder; the mesh files are not duplicated in this crate.
+The exact upstream `dashes.bin` seed library is 8,240,000 bytes and is not stored in this Git branch. Fetch it from the pinned upstream commit once:
 
-## Volt integration
+```powershell
+.\zolfy_shot\fetch_dashes.ps1
+```
 
-`tools for volt` keeps its existing parser, teamplay decision, intercept selection, and contact geometry. Only selected targeted ground, single-jump, and double-jump shots receive the final-touch adapter. Volt's original routine still owns the approach; once the car is grounded/upright and within Zolfy's strike radius, the adapter runs the original four-tick RocketSim search. The adapter patches the existing routine instance in place, preserving its class name and teamplay/stack identity.
+If that file is absent, the bridge still runs the original planner with its seed library disabled (`known=False`); the planner's search and Pilot logic remain active, but it lacks the upstream warm-start library.
 
-Existing aerial routines, dedicated wall-shot routines, untargeted `find_any_shot`, and the old RocketSim planner are not changed.
+## Legacy adapter
 
-## Attribution
-
-Original shot-search implementation: Vermatten, Zolfy-Botpack, `planners/dashstriker/src/shot.rs` (https://github.com/Vermatten/Zolfy-Botpack). Used with permission as confirmed by the project maintainer. The RocketSim dependency is the published MIT-licensed 0.4.3 crate.
+`util/zolfy_shot.py` is the earlier reduced hybrid adapter. It is not imported by the new integration and must remain disabled. Do not reactivate it.
 
 ## Validation status
 
-No native build or in-game test has been run from this environment. Build and runtime behaviour must be verified locally before treating the port as validated.
+This branch has been source-reviewed, but no successful native build, Python syntax check, runtime planner initialization, or Rocket League match test has yet been confirmed. The GitHub workflow `.github/workflows/zolfy-port-check.yml` is intended to check the Windows native build and Python syntax; verify its run result before treating those checks as passed.
