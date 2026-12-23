@@ -2048,7 +2048,8 @@ class Bot(VirxERLU):
                 if zolfy_runner is not None:
                     pilot = zolfy_runner.pilot
                     committed_active_shot = bool(
-                        pilot.striking
+                        zolfy_runner.plan is not None
+                        or pilot.striking
                         or pilot.flight is not None
                         or any(control.jump for control in pilot.queue)
                     )
