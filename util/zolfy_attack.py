@@ -186,6 +186,7 @@ class _ZolfyRunner:
         self.pilot = Pilot(planner, evals=OPTIONS, micros=MICROS, dashes=True)
         self.brain = _brain(agent)
         self.contacts = Planner(1, folder=UPSTREAM, known=False)
+        print("[ZOLFY] archived DashStriker planner initialized", flush=True)
         self.state_is_clear = False
         self.worker = ThreadPoolExecutor(1)
         self.frame = -1
