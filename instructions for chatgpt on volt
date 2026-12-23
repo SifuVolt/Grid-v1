@@ -7,6 +7,13 @@ import math
 
 
 class Bot(VirxERLU):
+    def get_output(self, packet):
+        # Zolfy's original Pilot needs the full RLBot v5 packet (jump/dodge
+        # state, player inputs, boost-pad timers). Keep it available to the
+        # shot routine instead of trying to reconstruct it from car_object.
+        self._zolfy_packet = packet
+        return super().get_output(packet)
+
     # If the bot encounters an error, VirxERLU will do it's best to keep the bot from crashing.
     # VirxERLU uses a stack system for it's routines. A stack is a first-in, last-out system of routines.
     # VirxERLU on VirxEC Showcase -> https\://virxerlu.virxcase.dev/
