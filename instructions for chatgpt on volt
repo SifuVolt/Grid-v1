@@ -1367,6 +1367,7 @@ class Bot(VirxERLU):
             "double_jump",
             "Aerial",
             "Redirect",
+            "zolfy_attack",
             "wall_approach",
             "short_shot"
         }
@@ -1793,6 +1794,7 @@ class Bot(VirxERLU):
                     "ground_shot",
                     "jump_shot",
                     "double_jump",
+                    "zolfy_attack",
                     "short_shot"
                 }
 
@@ -2031,7 +2033,7 @@ class Bot(VirxERLU):
             active_routine = self.stack[0]
             committed_active_shot = active_routine.__class__.__name__ in {
                 "ground_shot", "jump_shot", "elevated_shot", "double_jump",
-                "Aerial", "Redirect", "side_shot"
+                "Aerial", "Redirect", "side_shot", "zolfy_attack"
             }
 
         # RedUtils AerialShot becomes uninterruptible as soon as its launch
@@ -2122,7 +2124,8 @@ class Bot(VirxERLU):
                     "side_shot",
                     "Aerial",
                     "Redirect",
-                    "wall_approach"
+                    "wall_approach",
+                    "zolfy_attack"
                 }
 
                 if current_name in ordinary_shots:
@@ -2164,7 +2167,8 @@ class Bot(VirxERLU):
                             "double_jump",
                             "side_shot",
                             "Aerial",
-                            "Redirect"
+                            "Redirect",
+                            "zolfy_attack"
                         }
 
                         # Don't cancel an ordinary shot just because a
@@ -2302,7 +2306,8 @@ class Bot(VirxERLU):
                         "side_shot",
                         "Aerial",
                         "Redirect",
-                        "wall_approach"
+                        "wall_approach",
+                        "zolfy_attack"
                     }
 
                     # Don't cancel an ordinary shot just because a
@@ -2335,7 +2340,7 @@ class Bot(VirxERLU):
         # the shot action and fall through into ordinary driving/defence.
         active_shot_names = {
             "ground_shot", "jump_shot", "elevated_shot",
-            "double_jump", "Aerial", "Redirect", "side_shot"
+            "double_jump", "Aerial", "Redirect", "side_shot", "zolfy_attack"
         }
         if (
             shot is None
