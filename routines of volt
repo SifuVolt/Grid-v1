@@ -765,33 +765,13 @@ class double_jump:
             return direction.clamp2D(left, right)
 
         def double_jump_reachable(ball_location, direction):
-            # Rebuild the same goal-directed/contact-side target used by
-            # double_jump.run() before deciding whether a second jump is needed.
-            if self.goal_aim_point is None:
-                self.goal_aim_point = _relative_goal_aim_point(
-                    agent, self.targets
-                )
-            shot_vector = (
-                self.goal_aim_point - ball_location
-            ).flatten().normalize()
-            approach_target = _contact_approach_from_label(
-                ball_location,
-                shot_vector,
-                getattr(self, "contact_label", None),
-                agent.best_shot_value
-            )
-            target_height = (
-                approach_target.z
-                if approach_target is not None
-                else ball_location.z
-            )
+            contact_z = ball_location.z - direction.z * 92.75
             required_height = max(
-                0.0, target_height - agent.me.location.z
+                0.0,
+                contact_z - agent.me.location.z
             )
-            jump_time, jump_amount = new_jump_time(
-                required_height, True
-            )
-            return jump_time is not None and jump_amount == 2
+            jump_time, _ = new_jump_time(required_height, True)
+            return jump_time is not None
 
         start_index = next(
             (
@@ -963,12 +943,7 @@ class double_jump:
             required_height, True
         )
 
-        if jump_time is None or jump_amount != 2:
-            print(
-                f"[DOUBLE JUMP REJECT] contact does not require a second jump "
-                f"(height={required_height:.0f}, jump_amount={jump_amount})",
-                flush=True
-            )
+        if jump_time is None:
             self._finish(agent)
             return
 
