@@ -354,7 +354,7 @@ class _ZolfyShotController:
                 self.previous_ball_velocity = ball_vel
                 return
             if self._planner(agent) is None:
-                self.base.run(agent)
+                self.base_run(agent)
                 self.previous_ball_velocity = ball_vel
                 return
             self.active = True
