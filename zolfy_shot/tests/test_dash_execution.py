@@ -5,7 +5,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from util.zolfy_attack import zolfy_drive_choice
+from util.zolfy_attack import _ZolfyRunner, zolfy_drive_choice
 from zolfy_shot.upstream.pilot import Dash, Pilot
 from zolfy_shot.upstream.planner import F2, F3, Planner, State
 
@@ -45,6 +45,31 @@ def test_normal_team_uses_zolfy_settle_distance():
 def test_short_route_stays_with_volt_drive():
     choice = zolfy_drive_choice(agent(60.0, [object()]), (800.0, 0.0, 17.0))
     assert not choice["selected"], choice
+
+
+
+def test_runner_finishes_committed_dash_controls_before_volt_handoff():
+    runner = object.__new__(_ZolfyRunner)
+    runner.plan = None
+    runner.pilot = SimpleNamespace(opening=0, turning=False)
+    runner._was_navigation_dodging = False
+    runner.queue = [SimpleNamespace(jump=1)]
+    assert runner.navigation_move_pending()
+
+    runner.queue = [SimpleNamespace(jump=0)]
+    runner._was_navigation_dodging = True
+    assert runner.navigation_move_pending()
+
+    runner._was_navigation_dodging = False
+    runner.pilot.opening = 1
+    assert runner.navigation_move_pending()
+
+    runner.pilot.opening = 0
+    runner.pilot.turning = True
+    assert runner.navigation_move_pending()
+
+    runner.pilot.turning = False
+    assert not runner.navigation_move_pending()
 
 
 def test_archived_pilot_emits_real_chain_dash_from_dash_order():
@@ -93,5 +118,6 @@ if __name__ == "__main__":
     test_one_v_one_prioritizes_chain_dash()
     test_normal_team_uses_zolfy_settle_distance()
     test_short_route_stays_with_volt_drive()
+    test_runner_finishes_committed_dash_controls_before_volt_handoff()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
     print("Zolfy native Dash/Pilot chain-dash tests passed")
