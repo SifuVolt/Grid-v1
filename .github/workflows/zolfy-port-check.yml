@@ -31,4 +31,4 @@ jobs:
       - name: Smoke-test native planner initialization
         shell: pwsh
         run: |
-          python -c "from pathlib import Path; from zolfy_shot.upstream.brain import Brain; from zolfy_shot.upstream.pilot import Pilot; from zolfy_shot.upstream.planner import Planner; p=Planner(1, folder=Path('zolfy_shot/upstream'), known=True); b=Brain(); pilot=Pilot(p, evals=130, micros=14000, dashes=True); del pilot, b; p.lib.cd_free(p.handle); print('Zolfy planner initialized with archived Soccar meshes and seed library')"
+          python -c "from pathlib import Path; from zolfy_shot.upstream.brain import Brain; from zolfy_shot.upstream.pilot import Pilot; from zolfy_shot.upstream.planner import Planner; folder=Path('zolfy_shot/upstream'); p=Planner(1, folder=folder, known=True); contacts=Planner(1, folder=folder, known=False); b=Brain(); pilot=Pilot(p, evals=130, micros=14000, dashes=True); del pilot, b; p.lib.cd_free(p.handle); contacts.lib.cd_free(contacts.handle); print('Zolfy Pilot and grounded-state planners initialized with archived meshes and seed library')"
