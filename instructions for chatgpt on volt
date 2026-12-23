@@ -36,9 +36,15 @@ class Bot(VirxERLU):
             "wall_shot", "WallShot", "wall_approach", "wall_dash",
         }
         active = current if current_name == owner else None
-        committed = active is not None and any(
-            bool(getattr(active, name, False))
+        committed = any(
+            bool(getattr(routine, name, False))
+            for routine in self.stack
             for name in ("jumping", "aerial_committed", "committed", "shot_committed")
+        )
+        protected_stack = any(
+            routine.__class__.__name__ in protected
+            or bool(getattr(routine, "wall_shot_active", False))
+            for routine in self.stack
         )
         try:
             emergency = bool(self.defensive_emergency())
@@ -52,7 +58,7 @@ class Bot(VirxERLU):
             and owner is not None
             and owner == current_name
             and active is not None
-            and not getattr(active, "wall_shot_active", False)
+            and not protected_stack
             and not attached_wall
             and owner not in protected
             and current_name not in protected
