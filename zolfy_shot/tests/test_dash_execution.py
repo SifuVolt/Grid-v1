@@ -14,16 +14,14 @@ from zolfy_shot.upstream.pilot import Dash, Pilot
 from zolfy_shot.upstream.planner import Aim, F2, F3, Planner, State
 
 
-def test_attack_approaches_use_zolfy_eager_hit_order():
-    for owner in ("ground_shot", "jump_shot", "short_shot"):
-        order = zolfy_navigation_order(owner, agent())
-        assert order == {"kind": "hit", "radius": 400.0, "eager": True}, (owner, order)
-
-
-def test_every_ground_navigation_uses_zolfy_eager_dash_thresholds():
-    # Eager is no longer a 1v1/low-boost/defensive exception. It is the
-    # default Pilot threshold for every Volt ground-navigation destination.
-    for owner in ("goto", "grid_defense", "cover_followup_wait", "shadow"):
+def test_every_volt_ground_destination_uses_native_eager_dash():
+    # Volt supplies a destination only. Even shot-routine run-ups must use
+    # Dash, not a synthetic Hit that triggers Pilot.hit()'s early settle band.
+    owners = (
+        "ground_shot", "jump_shot", "short_shot",
+        "goto", "grid_defense", "cover_followup_wait", "shadow",
+    )
+    for owner in owners:
         for boost, friends in ((60.0, [object()]), (60.0, []), (11.0, [object()])):
             order = zolfy_navigation_order(owner, agent(boost, friends))
             assert order == {"kind": "dash", "radius": 400.0, "eager": True}, (owner, boost, friends, order)
@@ -107,7 +105,6 @@ def test_native_jump_search_emits_search_controlled_jump():
 
 
 if __name__ == "__main__":
-    test_attack_approaches_use_zolfy_eager_hit_order()
     test_every_ground_navigation_uses_zolfy_eager_dash_thresholds()
     test_boost_pad_route_uses_zolfy_refill_dash_order()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
