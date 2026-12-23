@@ -1967,3 +1967,7 @@ Important validation limits:
 - The runner now follows the archived `bot_reference.py` frame-gap tolerance (up to 30 ticks) and skipped-control handling. It keeps Zolfy's own airborne hop/dodge/landing sequence alive; Volt's `goto`, `ground_shot` and uncommitted `jump_shot` routines do not push recovery over an active Zolfy dash.
 - Kickoff, dedicated wall movement/wall shots, emergency defense, aerial/recovery/flip routines, demolished states, and committed shot sequences remain protected. The stable `partycannon-python-port` branch is untouched.
 - CI now tests the low-boost-with-teammate condition, the 1v1 eager priority, the normal team settle gate, short-route exclusion, and an actual `Dash -> Pilot -> native Planner` simulation that must emit both a hop and a dodge at zero boost. This is a source-level test, not an in-game test.
+
+
+- Runtime integration correction: VirxERLU appends routines and executes `stack[-1]`; target ownership and handoff checks therefore use the last stack entry, not `stack[0]`. Protected/committed checks scan the full stack so a nested routine cannot bypass a protected parent.
+- While a Zolfy navigation plan is active, Volt's `goto`, uncommitted `ground_shot`, and uncommitted `jump_shot` routines return during the Pilot's airborne dash phase instead of pushing recovery or replacing its dodge controls. They resume once the Pilot returns to the ground; a committed jump-shot still takes over normally.
