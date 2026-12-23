@@ -246,6 +246,8 @@ class _ZolfyRunner:
         self.options = 0
         self.ticks = 0
         self.aim = (0.0, 0.0)
+        self._paused = False
+        self._was_navigation_dodging = False
         self.restart()
 
     def restart(self):
