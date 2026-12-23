@@ -68,7 +68,7 @@ fn changed(mut s: Touch, r: &mut Rng) -> Touch {
             1 => s.steer = (s.steer + g * 0.8).clamp(-1.0, 1.0),
             2 | 3 => s.side = (s.side + g * 60.0).clamp(-150.0, 150.0),
             4 => s.speed = (s.speed + g * 600.0).clamp(300.0, 2300.0),
-            5 => if s.jump == NEVER { let n = random_touch(r); (s.jump, s.up, s.flip, s.angle) = (r.k(60) as i32, n.up, n.flip, n.angle) } else if s.jump >= 0 { s.jump = (s.jump + (g * 12.0) as i32).max(0) },
+            5 => if s.jump == NEVER { let n = random_touch(r, false); (s.jump, s.up, s.flip, s.angle) = (r.k(60) as i32, n.up, n.flip, n.angle) } else if s.jump >= 0 { s.jump = (s.jump + (g * 12.0) as i32).max(0) },
             6 => { s.up = (s.up + (g * 8.0) as i32).clamp(3, 24); s.flip = if s.flip < 0 { 2 + r.k(14) as i32 } else { (s.flip + (g * 8.0) as i32).max(2) }; }
             7 => s.angle = (s.angle + g * 1.2).clamp(-3.1, 3.1),
             _ => if s.jump >= 0 && r.f() < 0.5 { s.jump = NEVER } else { s.flip = -1 },
