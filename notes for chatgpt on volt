@@ -2002,3 +2002,12 @@ Important validation limits:
 - Restored the earlier landing-continuation handoff: collect the asynchronous planner result, detect pending dash/landing controls even when RLBot reports the car grounded, and drain already-planned controls with continue_only instead of pausing/resetting the Pilot. This prevents the hop/dodge sequence from being cut off at landing.
 - Removed the extra attached-wall eligibility veto from the navigation handoff. Existing wall-shot and emergency routine protections remain; navigation can now execute Zolfy's native Dash/Pilot behavior while driving on a wall.
 - Added tests for the original eager policy. Static code/test changes are committed, but CI and in-game behavior must still be checked; do not claim a successful match test.
+
+
+## 21. Default eager Zolfy chain-dash navigation (2026-12-24)
+
+- User clarified the desired movement policy: chain-dash consideration should be the default whenever Volt is performing ordinary ground navigation, not a special low-boost, 1v1, defensive-return, or selected-routine feature.
+- Every captured Volt ground destination now maps to the archived Zolfy Dash or Hit order with eager=True. Boost-pad destinations retain the source 175-unit radius; other routes retain 400.
+- This does not force a jump/dodge every tick. The archived Zolfy Pilot.dash() and native Planner.plan() still decide whether a hop/dodge is justified using their route, speed, settle, surface and landing checks. Eager selects the source's earlier hop-room/speed thresholds; normal driving remains the native fallback when those checks do not justify a dash.
+- Volt still chooses the target and teamplay role. Committed shots, aerials, kickoffs, emergency defence, recovery, and explicit non-ground/reverse control paths remain protected or outside the ground-navigation handoff.
+- Static source/test edits only; CI and in-game validation are still required.
