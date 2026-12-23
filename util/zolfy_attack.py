@@ -259,6 +259,7 @@ class _ZolfyRunner:
         self.slide = 0.0
         self.jump_ticks = 0
         self.was_dodging = False
+        self._was_navigation_dodging = False
         self.since_dodge = 999
         self.dodge_dir = (1.0, 0.0)
 
