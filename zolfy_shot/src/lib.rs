@@ -2,6 +2,7 @@
 //! Only the touch planner is included; the chain-dash movement planner is intentionally absent.
 use rocketsim::*;
 use std::ffi::{CStr, c_char};
+use std::time::{Duration, Instant};
 mod shot;
 const BLOCK: usize = 4;
 const SAFE_AIR: i32 = 2;
@@ -45,6 +46,7 @@ fn a3(v: Vec3A) -> [f32; 3] { [v.x, v.y, v.z] }
 fn limited(v: Vec3A) -> Vec3A { let l = v.length(); if l > MAX_SPEED { v * (MAX_SPEED / l) } else { v } }
 fn limited_spin(v: Vec3A) -> Vec3A { let l = v.length(); if l > 5.5 { v * (5.5 / l) } else { v } }
 fn next_air(q: &CarState, air: i32) -> i32 { if q.is_on_ground() { air.min(0) - 1 } else { air.max(0) + 1 } }
+fn may_dodge(q: &CarState, air: i32) -> bool { air >= SAFE_AIR && !q.is_on_ground() && !q.has_flipped && !q.has_double_jumped && (!q.has_jumped || q.air_time_since_jump < 1.2) }
 
 impl Worker {
     fn restore(&mut self, s: CarState) { self.arena.seed_car_state(self.car, s); self.arena.refresh_car_sticky_gate(self.car); }
