@@ -323,7 +323,10 @@ class _ZolfyRunner:
         ticks = frame - self.frame
         self.frame = frame
 
-        if not playing or ticks < 0 or ticks > 30:
+        # Unlike the standalone Zolfy bot, Volt may pop this routine and
+        # let another controller run. After a missing game frame its queued
+        # controls no longer describe the car, so restart from the live state.
+        if not playing or ticks < 0 or ticks > 1:
             if self.plan is not None:
                 self.plan.result()
             self.restart()
