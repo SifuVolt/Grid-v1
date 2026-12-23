@@ -17,8 +17,27 @@ except ImportError:
     flat = None
 
 from zolfy_shot.upstream.brain import Brain, Car, World
-from zolfy_shot.upstream.pilot import Dash, Hit, Pilot, Strike, guard
+from zolfy_shot.upstream.pilot import STRIKE_FROM, Dash, Hit, Pilot, Strike, guard
 from zolfy_shot.upstream.planner import BLOCK, F2, F3, Aim as ZolfyAim, Ctl, Planner, State
+
+def _jump_search_strike(world, jump_aim):
+    """Only let the touch search take over inside Zolfy's ground-strike range.
+
+    Outside STRIKE_FROM, Pilot.think must fall through to Hit -> Pilot.hit
+    -> Dash, so the native chain-dash approach carries the car in first.
+    """
+    ball = world.ball_now
+    if ball is None:
+        raise RuntimeError("jump-shot search needs the live ball state")
+    distance = hypot(ball[0] - world.me.pos[0], ball[1] - world.me.pos[1])
+    if distance > STRIKE_FROM:
+        return None
+    aim = ZolfyAim(*jump_aim[:9])
+    return Strike(
+        ball, aim, least=350.0, within=9.0,
+        before=max(0.1, float(jump_aim[9])),
+    )
+
 
 THREADS = 1
 MICROS = 14_000
@@ -345,14 +364,10 @@ class _ZolfyRunner:
                     eager=bool(navigation_eager),
                 )
         elif jump_aim is not None:
-            if world.ball_now is None:
-                raise RuntimeError("jump-shot search needs the live ball state")
-            aim = ZolfyAim(*jump_aim[:9])
-            strike = Strike(
-                world.ball_now, aim, least=350.0, within=9.0,
-                before=max(0.1, float(jump_aim[9])),
-            )
             ball = world.ball_now
+            strike = _jump_search_strike(world, jump_aim)
+            if ball is None:
+                raise RuntimeError("jump-shot search needs the live ball state")
             dx, dy = float(jump_aim[0]) - ball[0], float(jump_aim[1]) - ball[1]
             length = max(hypot(dx, dy), 1.0)
             want_x, want_y = dx / length, dy / length
