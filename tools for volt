@@ -1,120 +1,6 @@
 from util.routines import Aerial, WallShot, double_jump, ground_shot, jump_shot, virxrlcu, wall_approach
 from util.utils import Vector, math, side, cap
 
-def _double_jump_candidate_is_viable(
-    agent, ball_location, intercept_time, targets, contact_target=None
-):
-    """Reject parser double-jumps unless Grid predicts a real second-jump need."""
-    try:
-        from util.grid_double_jump import double_jump_candidate_reachable
-
-        return double_jump_candidate_reachable(
-            agent, ball_location, intercept_time, targets,
-            contact_target=contact_target
-        )
-    except Exception as exc:
-        if not getattr(agent, "_double_jump_check_error_logged", False):
-            print(
-                f"[DOUBLE JUMP CHECK] fallback rejected: "
-                f"{type(exc).__name__}: {exc}",
-                flush=True
-            )
-            try:
-                agent._double_jump_check_error_logged = True
-            except Exception:
-                pass
-        return None
-
-
-def _aerial_candidate_is_viable(
-    agent, intercept_time, ball_location, ball_velocity, targets, fast_aerial
-):
-    """Run the same Party Cannon launch-feasibility check used by Aerial.run."""
-    ball = Vector(*ball_location)
-    time_remaining = float(intercept_time) - float(agent.time)
-    if time_remaining <= 0:
-        return False
-
-    # Ceiling launches have a separate live trajectory correction.
-    if (
-        agent.me.location.z
-        > 2044 - agent.me.hitbox.height * 2
-        and not agent.me.jumped
-    ):
-        return True
-
-    # A side-wall route has its own climb/launch planner. Leave those cases
-    # to Aerial.run rather than rejecting them with the floor-turn model.
-    side_wall_gap = 4096.0 - abs(ball.x) - 92.75
-    if 0.0 <= side_wall_gap <= 700.0 and ball.z >= 300.0:
-        return True
-
-    try:
-        routine = Aerial(intercept_time, targets, fast_aerial)
-        velocity = Vector(*ball_velocity)
-        shot_direction = routine._party_cannon_shot_direction(
-            agent, ball, velocity, time_remaining
-        )
-        hitbox_half_length = float(
-            getattr(agent.me.hitbox, "length", 118.01)
-        ) * 0.5
-        shot_direction, _wall_normal, _wall_clearance = (
-            WallShot.adjust_aerial(
-                ball,
-                shot_direction,
-                approach_distance=92.75 + hitbox_half_length
-            )
-        )
-        contact_target = routine._party_cannon_hitbox_target(
-            agent, ball, shot_direction
-        )
-        if contact_target.z <= 300.0:
-            return False
-
-        if agent.me.airborne:
-            turn_first = False
-        else:
-            velocity_flat = agent.me.velocity.flatten()
-            target_direction = (
-                contact_target - agent.me.location
-            ).flatten().normalize()
-            velocity_speed = velocity_flat.magnitude()
-            velocity_angle = 0.0
-            if velocity_speed > 1.0 and target_direction.magnitude() > 0.001:
-                velocity_angle = math.acos(cap(
-                    velocity_flat.normalize().dot(target_direction),
-                    -1.0,
-                    1.0
-                ))
-            immediate_launch = (
-                velocity_angle < 0.6 or velocity_speed < 500.0
-            )
-            turn_first = not immediate_launch
-
-        candidate = routine._party_cannon_best_aerial_candidate(
-            agent,
-            contact_target,
-            time_remaining,
-            turn_first=turn_first
-        )
-        return candidate is not None
-
-    except Exception as exc:
-        if not getattr(agent, "_aerial_preflight_error_logged", False):
-            print(
-                f"[AERIAL PREFLIGHT] deferred to runtime controller: "
-                f"{type(exc).__name__}: {exc}",
-                flush=True
-            )
-            try:
-                agent._aerial_preflight_error_logged = True
-            except Exception:
-                pass
-        # The live Aerial routine still performs its own launch validation.
-        return True
-
-
-
 
 
 def wall_surface_for_ball(loc, max_gap=650.0, team=None):
@@ -962,8 +848,10 @@ def useful_non_aerial_shot(agent, ball_location, ball_velocity, shot, intercept_
         ) else 0.0
         enemy_time = max(0.0, turn_time + drive_time + jump_adjustment)
 
-    # Match Main's opponent-arrival safety margin for non-aerial shots.
-    enemy_safety_margin = 0.35
+    # Jump shots need a larger safety margin because they commit Volt
+    # to the jump-and-dodge sequence. Keep the existing margin for every
+    # other non-aerial shot type.
+    enemy_safety_margin = 0.5 if shot.get('shot_type') == 1 else 0.35
     if enemy_time + enemy_safety_margin < time_remaining:
         agent._opponent_rejected_shot = True
         return False
@@ -1132,71 +1020,17 @@ def elevated_dodge_reachable(agent, ball_location, time_to_intercept):
 
 
 
-def _build_shot_routine(agent, candidate):
-    intercept_time = candidate["intercept_time"]
-    best_targets = candidate["targets"]
-    shot_type = candidate["shot_type"]
-
-    if shot_type == 3:
-        return Aerial(
-            intercept_time,
-            best_targets,
-            candidate["fast"]
-        )
-
-    shot_routines = [ground_shot, jump_shot, double_jump]
-    routine = shot_routines[shot_type](intercept_time, best_targets)
-
-    # Main passes parser contact targets directly to jump_shot.
-    # Other routines reuse the contact geometry already evaluated for the
-    # RocketSim rollout, so validation and execution share one target.
-    if shot_type != 1:
-        routine.contact_label = candidate.get("contact_label")
-        routine.contact_point = candidate.get("contact_point")
-        routine.contact_normal = candidate.get("contact_normal")
-        routine.contact_approach_target = candidate.get(
-            "contact_approach_target"
-        )
-
-    return routine
-
-
-def _refine_shot_candidates_with_rocketsim(agent, candidates):
-    if not candidates:
+def _shot_priority_rank(shot, urgent_save=False):
+    """Lower rank wins: aerial > ground > single jump > double jump."""
+    if urgent_save:
+        # Preserve the urgent-save finder’s earliest-contact scoring.
         return 0
-
-    try:
-        from util.rocketsim_planner import RocketSimPlanner
-
-        global _VOLT_ROCKETSIM_PLANNER
-        try:
-            planner = _VOLT_ROCKETSIM_PLANNER
-        except NameError:
-            planner = None
-
-        if planner is None:
-            planner = RocketSimPlanner()
-            _VOLT_ROCKETSIM_PLANNER = planner
-
-        selected = planner.refine_candidates(agent, candidates)
-        if selected is not None and 0 <= selected < len(candidates):
-            return selected
-
-    except Exception as exc:
-        if not getattr(agent, "_rocketsim_fallback_logged", False):
-            print(
-                f"[ROCKETSIM REFINE] fallback to Volt finder: "
-                f"{type(exc).__name__}: {exc}",
-                flush=True
-            )
-            try:
-                agent._rocketsim_fallback_logged = True
-            except Exception:
-                pass
-
-    # RocketSim is an optional refinement layer. The original parser's
-    # earliest valid candidate always remains the safe fallback.
-    return 0
+    return {
+        3: 0,  # Aerial
+        0: 1,  # Ground
+        1: 2,  # Single jump
+        2: 3,  # Double jump
+    }.get(int(shot.get("shot_type", -1)), 99)
 
 
 def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_jump=True, can_ground=True):
@@ -1204,8 +1038,9 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         agent.print("WARNING: All shots were disabled when find_shot was ran")
         return
 
-    # Keep Volt's existing targeted parser and candidate validity rules.
-    # RocketSim only ranks a tiny shortlist after the parser has found them.
+    # Find reachable contacts across the prediction horizon. Shot type
+    # priority is the only ranking rule; for equal priorities, the earliest
+    # reachable intercept wins.
     targets = (
         tuple(target[0]),
         tuple(target[1])
@@ -1240,6 +1075,10 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
     if slices is None:
         return
 
+    best_shot = None
+    best_priority = 99
+    best_intercept_time = None
+    best_ball_location = None
     save_mode = _urgent_save_state(agent)
 
     if save_mode:
@@ -1250,17 +1089,12 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
             flush=True
         )
 
-    candidates = []
-    max_candidates = 3
-
     for ball_slice in slices:
         intercept_time = ball_slice.game_seconds
         time_remaining = intercept_time - agent.time - (1 / 120)
 
         if time_remaining <= 0:
-            if candidates:
-                break
-            return None
+            return
 
         ball_location = (
             ball_slice.physics.location.x,
@@ -1327,10 +1161,16 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         ):
             shot = {**shot, "found": 0}
 
-        # Preserve the existing untargeted aerial fallback. It is used only
-        # when the targeted parser found no shot at this prediction slice.
+        # Keep the existing high-ball fallback: if the targeted parser did
+        # not find a normal aerial, check whether an untargeted fast aerial
+        # can reach this same slice.
+        normal_aerial_available = (
+            shot.get("found") == 1
+            and int(shot.get("shot_type", -1)) == 3
+            and not bool(shot.get("fast", False))
+        )
         if (
-            shot.get("found") != 1
+            not normal_aerial_available
             and slice_can_aerial
             and (
                 agent.boost_amount == "unlimited"
@@ -1359,85 +1199,23 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
                     )
                 )
             ):
-                if candidates:
-                    break
-                if _aerial_candidate_is_viable(
-                    agent, intercept_time, ball_location,
-                    ball_info[1], None, fast_aerial["fast"]
-                ):
-                    fast_aerial["targets"] = None
-                    return Aerial(
-                        intercept_time,
-                        None,
-                        fast_aerial["fast"]
-                    )
+                fast_aerial["targets"] = None
+                fast_priority = _shot_priority_rank(
+                    fast_aerial, urgent_save=save_mode
+                )
+                if best_shot is None or fast_priority < best_priority:
+                    best_shot = fast_aerial
+                    best_priority = fast_priority
+                    best_intercept_time = intercept_time
+                    best_ball_location = Vector(*ball_location)
 
         if shot.get("found") != 1:
-            continue
-
-        shot_type = int(shot.get("shot_type", -1))
-        if shot_type not in (0, 1, 2, 3):
-            continue
-
-        best_targets = (
-            (
-                tuple(shot["targets"][0]),
-                tuple(shot["targets"][1])
-            )
-            if shot.get("targets") is not None
-            else None
-        )
-
-        contact_data = (
-            select_ball_contact(
-                agent,
-                Vector(*ball_location),
-                best_targets
-            )
-            if shot_type in (0, 2) else None
-        )
-        if shot_type == 1:
-            target_center = (
-                (
-                    Vector(*best_targets[0])
-                    + Vector(*best_targets[1])
-                ) * 0.5
-                if best_targets is not None
-                else agent.foe_goal.location
-            )
-            jump_direction = (
-                target_center - Vector(*ball_location)
-            ).flatten().normalize()
-            contact_approach_target = tuple(
-                Vector(*ball_location)
-                - jump_direction * agent.best_shot_value
-            )
-        elif contact_data is not None:
-            contact_approach_target = tuple(
-                contact_data["approach_target"]
-            )
-        else:
-            contact_approach_target = None
-
-        double_jump_plan = None
-        if shot_type == 2:
-            double_jump_plan = _double_jump_candidate_is_viable(
-                agent, ball_location, intercept_time, targets,
-                contact_approach_target
-            )
-            if double_jump_plan is None:
-                continue
-
-        if shot_type == 3 and not _aerial_candidate_is_viable(
-            agent, intercept_time, ball_location, ball_info[1],
-            best_targets, bool(shot.get("fast", False))
-        ):
             continue
 
         # At very low boost, a single-jump shot must leave enough time for
         # the jump and follow-up dodge to actually execute.
         if (
-            shot_type == 1
+            int(shot.get("shot_type", 0)) == 1
             and agent.boost_amount != "unlimited"
             and agent.me.boost < 8
         ):
@@ -1462,55 +1240,64 @@ def find_shot(agent, target, cap_=6, can_aerial=True, can_double_jump=True, can_
         ):
             continue
 
-        candidates.append({
-            "intercept_time": intercept_time,
-            "time_remaining": time_remaining,
-            "sim_time_remaining": intercept_time - agent.time,
-            "ball_location": ball_location,
-            "ball_velocity": ball_info[1],
-            "shot_type": shot_type,
-            "targets": best_targets,
-            "fast": bool(shot.get("fast", False)),
-            "double_jump_time": (
-                double_jump_plan["jump_time"]
-                if double_jump_plan is not None else None
-            ),
-            "contact_label": (
-                contact_data["label"] if contact_data is not None else None
-            ),
-            "contact_point": (
-                contact_data["contact_point"]
-                if contact_data is not None else None
-            ),
-            "contact_normal": (
-                contact_data["normal"] if contact_data is not None else None
-            ),
-            "contact_approach_target": contact_approach_target,
-        })
+        shot_priority = _shot_priority_rank(
+            shot, urgent_save=save_mode
+        )
+        # Slices are chronological. Keeping the first shot at a given
+        # priority makes the earliest intercept the tie-break automatically.
+        if best_shot is None or shot_priority < best_priority:
+            best_shot = shot
+            best_priority = shot_priority
+            best_intercept_time = intercept_time
+            best_ball_location = Vector(*ball_location)
 
-        # Emergency saves retain the old earliest-valid-intercept behaviour.
-        # Normal attacks let RocketSim compare only the first three parser hits.
-        if save_mode or len(candidates) >= max_candidates:
-            break
-
-    if not candidates:
+    if best_shot is None:
         return None
 
-    selected_index = (
-        0
-        if save_mode
-        else _refine_shot_candidates_with_rocketsim(agent, candidates)
+    best_targets = (
+        (
+            tuple(best_shot["targets"][0]),
+            tuple(best_shot["targets"][1])
+        )
+        if best_shot.get("targets") is not None
+        else None
     )
-    selected = candidates[selected_index]
-    if selected_index != 0:
-        print(
-            f"[ROCKETSIM REFINE] selected type={selected['shot_type']} "
-            f"t={selected['time_remaining']:.2f}s "
-            f"candidate={selected_index + 1}/{len(candidates)}",
-            flush=True
+
+    contact = select_ball_contact(
+        agent,
+        best_ball_location,
+        best_targets
+    )
+
+    if best_shot["shot_type"] == 3:
+        routine = Aerial(
+            best_intercept_time,
+            best_targets,
+            best_shot["fast"],
+        )
+    elif best_shot["shot_type"] == 1:
+        routine = jump_shot(best_intercept_time, best_targets)
+    else:
+        shot_routines = [ground_shot, jump_shot, double_jump]
+        routine = shot_routines[best_shot["shot_type"]](
+            best_intercept_time,
+            best_targets
         )
 
-    return _build_shot_routine(agent, selected)
+    routine.contact_label = contact["label"]
+    routine.contact_point = contact["contact_point"]
+    routine.contact_normal = contact["normal"]
+    routine.contact_approach_target = contact["approach_target"]
+
+    print(
+        f"[BALL CONTACT] {contact['label']} "
+        f"point={contact['contact_point']} "
+        f"approach={contact['approach_target']}",
+        flush=True
+    )
+
+    return routine
+
 
 def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
                   can_jump=True, can_ground=True):
@@ -1555,6 +1342,11 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
     slices = get_slices(agent, cap_)
     if slices is None:
         return None
+
+    best_shot = None
+    best_priority = 99
+    best_intercept_time = None
+    best_ball_location = None
 
     for ball_slice in slices:
         intercept_time = ball_slice.game_seconds
@@ -1627,8 +1419,13 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
         ):
             shot = {**shot, "found": 0}
 
+        normal_aerial_available = (
+            shot.get("found") == 1
+            and int(shot.get("shot_type", -1)) == 3
+            and not bool(shot.get("fast", False))
+        )
         if (
-            shot.get("found") != 1
+            not normal_aerial_available
             and slice_can_aerial
             and (
                 agent.boost_amount == "unlimited"
@@ -1657,30 +1454,15 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
                     )
                 )
             ):
-                if _aerial_candidate_is_viable(
-                    agent, intercept_time, ball_location,
-                    ball_info[1], None, fast_aerial["fast"]
-                ):
-                    fast_aerial["targets"] = None
-                    return Aerial(
-                        intercept_time,
-                        None,
-                        fast_aerial["fast"]
-                    )
+                fast_aerial["targets"] = None
+                fast_priority = _shot_priority_rank(fast_aerial)
+                if best_shot is None or fast_priority < best_priority:
+                    best_shot = fast_aerial
+                    best_priority = fast_priority
+                    best_intercept_time = intercept_time
+                    best_ball_location = Vector(*ball_location)
 
         if shot.get("found") != 1:
-            continue
-
-        shot_type = int(shot.get("shot_type", -1))
-        if shot_type == 2 and _double_jump_candidate_is_viable(
-            agent, ball_location, intercept_time, None
-        ) is None:
-            continue
-
-        if shot_type == 3 and not _aerial_candidate_is_viable(
-            agent, intercept_time, ball_location, ball_info[1],
-            None, bool(shot.get("fast", False))
-        ):
             continue
 
         if not useful_non_aerial_shot(
@@ -1692,27 +1474,48 @@ def find_any_shot(agent, cap_=6, can_aerial=True, can_double_jump=True,
         ):
             continue
 
-        best_targets = (
-            (
-                tuple(shot["targets"][0]),
-                tuple(shot["targets"][1])
-            )
-            if shot.get("targets") is not None
-            else None
+        shot_priority = _shot_priority_rank(shot)
+        if best_shot is None or shot_priority < best_priority:
+            best_shot = shot
+            best_priority = shot_priority
+            best_intercept_time = intercept_time
+            best_ball_location = Vector(*ball_location)
+
+    if best_shot is None:
+        return None
+
+    best_targets = (
+        (
+            tuple(best_shot["targets"][0]),
+            tuple(best_shot["targets"][1])
         )
+        if best_shot.get("targets") is not None
+        else None
+    )
 
-        if int(shot.get("shot_type", -1)) == 3:
-            return Aerial(
-                intercept_time,
-                best_targets,
-                shot["fast"]
-            )
-
-        shot_routines = [ground_shot, jump_shot, double_jump]
-        return shot_routines[int(shot["shot_type"])](
-            intercept_time,
+    if best_shot["shot_type"] == 3:
+        routine = Aerial(
+            best_intercept_time,
+            best_targets,
+            best_shot["fast"],
+        )
+        contact = select_ball_contact(
+            agent,
+            best_ball_location,
             best_targets
         )
+        routine.contact_label = contact["label"]
+        routine.contact_point = contact["contact_point"]
+        routine.contact_normal = contact["normal"]
+        routine.contact_approach_target = contact["approach_target"]
+        return routine
+
+    shot_routines = [ground_shot, jump_shot, double_jump]
+    return shot_routines[best_shot["shot_type"]](
+        best_intercept_time,
+        best_targets
+    )
+
 
 def find_pass_shot(agent, cap_=4):
     """Try a simple ground/jump pass toward a point ahead of a teammate.
@@ -1817,20 +1620,37 @@ def get_slices(agent, cap_):
     if max_time <= 0.10:
         return None
 
-    # Match Main's prediction sampling: start at 0.10 s and inspect
-    # every third 120 Hz slice (approximately 40 Hz) throughout the horizon.
-    start_slice = 12
-    end_slice = round(max_time * 120)
-    if end_slice <= start_slice:
-        return None
-
-    skip = cap(end_slice - start_slice / 120, 1, 3)
     selected = []
+    last_sample = -999.0
+    urgent_save = _urgent_save_state(agent)
 
-    for ball_slice in struct.slices[start_slice:end_slice:skip]:
+    for ball_slice in struct.slices:
+        relative_time = ball_slice.game_seconds - agent.time
+
+        if relative_time < 0.10:
+            continue
+
+        if relative_time > max_time:
+            break
+
+        # Defensive saves need the earliest reachable contact, not a
+        # cleaner later shot. Sample their prediction much more densely so
+        # the first viable slice is not skipped by the normal 10 Hz horizon.
+        if urgent_save:
+            sample_interval = 1 / 40
+        else:
+            sample_interval = (
+                0.05 if relative_time < 1.5 else 0.10
+            )
+
+        if relative_time - last_sample < sample_interval:
+            continue
+
         if abs(ball_slice.physics.location.y) > 5250:
             break
+
         selected.append(ball_slice)
+        last_sample = relative_time
 
     return selected if selected else None
 
