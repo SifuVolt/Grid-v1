@@ -82,6 +82,15 @@ class Bot(VirxERLU):
 
         choice = zolfy_drive_choice(self, target)
         if not active_run and not choice["selected"]:
+            now = float(getattr(self, "time", 0.0))
+            if now - getattr(self, "_zolfy_navigation_skip_log_time", -999.0) >= 1.0:
+                self._zolfy_navigation_skip_log_time = now
+                print(
+                    f"[ZOLFY NAV SKIP] owner={owner} boost={self.me.boost:.0f} "
+                    f"distance={choice['distance']:.0f} settle={choice['settle']:.0f} "
+                    f"low_boost={choice['low_boost']} solo={choice['solo']}",
+                    flush=True,
+                )
             return output
 
         # Zolfy's attack path uses Hit -> Pilot.hit -> Pilot.dash. Its
