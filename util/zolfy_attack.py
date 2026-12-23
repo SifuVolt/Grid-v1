@@ -144,7 +144,7 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
         return None
 
     world = _build_world(agent, _basic_state(agent, packet), packet)
-    if not world.ball or world.ball_now is None:
+    if world.kickoff or not world.ball or world.ball_now is None:
         return None
 
     brain = _brain(agent)
