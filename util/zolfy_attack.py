@@ -360,8 +360,26 @@ class _ZolfyRunner:
             aim = ZolfyAim(*jump_aim)
             strike = Strike(world.ball_now, aim, least=350.0, within=9.0)
             ball = world.ball_now
-            spot = (float(ball[0]), float(ball[1]), 17.0)
-            order = Hit(spot, spot, None, [spot, spot, spot], strike=strike, eager=True)
+            dx, dy = float(jump_aim[0]) - ball[0], float(jump_aim[1]) - ball[1]
+            length = max(hypot(dx, dy), 1.0)
+            want_x, want_y = dx / length, dy / length
+            touch = (
+                ball[0] - want_x * 90.0,
+                ball[1] - want_y * 90.0,
+                17.0,
+            )
+            distance = hypot(ball[0] - world.me.pos[0], ball[1] - world.me.pos[1])
+            back = min(1100.0, max(0.0, distance - 500.0) * 0.45)
+            spot = (
+                touch[0] - want_x * back,
+                touch[1] - want_y * back,
+                17.0,
+            )
+            after = [
+                (ball[0] + want_x * 600.0, ball[1] + want_y * 600.0, 17.0),
+                (ball[0] + want_x * 1400.0, ball[1] + want_y * 1400.0, 17.0),
+            ]
+            order = Hit(spot, touch, None, [spot, *after], strike=strike, eager=True)
         elif pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
