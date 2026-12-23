@@ -397,31 +397,8 @@ class _ZolfyRunner:
         self.queue += new[self.owed:]
         self.owed = 0
 
-    def navigation_move_pending(self):
-        """Whether a Zolfy dash/landing sequence is already committed to controls."""
-        return bool(
-            self.plan is not None
-            or self.pilot.opening
-            or self.pilot.turning
-            or self._was_navigation_dodging
-            or any(control.jump for control in self.queue[:BLOCK * 2])
-        )
-
-    def navigation_controls_queued(self):
-        """True when an already-planned jump/dodge block can be drained without replanning."""
-        return bool(
-            self.plan is None
-            and not self.pilot.opening
-            and not self.pilot.turning
-            and (
-                self._was_navigation_dodging
-                or any(control.jump for control in self.queue[:BLOCK * 2])
-            )
-        )
-
     def step_navigation(
         self, agent, target, eager=False, kind="dash", radius=400.0,
-        continue_only=False,
     ):
         """Use Zolfy's original Dash/Hit order and queued Pilot/Planner loop."""
         return self.step(
@@ -430,7 +407,6 @@ class _ZolfyRunner:
             navigation_eager=bool(eager),
             navigation_kind=kind,
             navigation_radius=radius,
-            continue_only=continue_only,
         )
 
     def pause(self, agent):
@@ -453,7 +429,6 @@ class _ZolfyRunner:
     def step(
         self, agent, navigation_target=None, navigation_eager=False,
         navigation_kind="dash", navigation_radius=400.0,
-        continue_only=False,
     ):
         self._paused = False
         packet = getattr(agent, "_zolfy_packet", None)
@@ -508,7 +483,7 @@ class _ZolfyRunner:
 
         if not self.queue and self.plan is not None:
             self.collect(0.003)
-        if self.plan is None and len(self.queue) <= BLOCK and not continue_only:
+        if self.plan is None and len(self.queue) <= BLOCK:
             pending = list(self.sent)[len(self.sent) - self.lag:] if self.lag else []
             world = _build_world(agent, now, packet)
             self.plan = self.worker.submit(
