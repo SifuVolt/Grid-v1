@@ -153,6 +153,24 @@ def defaultThrottle(agent, target_speed, target_angles=None, local_target=None):
 
             agent.controller.boost = boost_needed
 
+    # Capture the world-space destination selected by Volt. The navigation
+    # runner consumes this only after VirxERLU finishes its normal routine
+    # tick, so it never changes which routine/team role chose the target.
+    if (
+        not agent.me.airborne
+        and local_target is not None
+        and target_speed >= 0
+        and agent.stack
+    ):
+        car = agent.me
+        agent._zolfy_navigation_target = (
+            car.location
+            + car.forward * local_target.x
+            + car.right * local_target.y
+            + car.up * local_target.z
+        )
+        agent._zolfy_navigation_owner = agent.stack[0].__class__.__name__
+
     return car_speed
 
 
