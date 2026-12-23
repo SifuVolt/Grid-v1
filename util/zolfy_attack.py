@@ -357,8 +357,11 @@ class _ZolfyRunner:
         elif jump_aim is not None:
             if world.ball_now is None:
                 raise RuntimeError("jump-shot search needs the live ball state")
-            aim = ZolfyAim(*jump_aim)
-            strike = Strike(world.ball_now, aim, least=350.0, within=9.0)
+            aim = ZolfyAim(*jump_aim[:9])
+            strike = Strike(
+                world.ball_now, aim, least=350.0, within=9.0,
+                before=max(0.1, float(jump_aim[9])),
+            )
             ball = world.ball_now
             dx, dy = float(jump_aim[0]) - ball[0], float(jump_aim[1]) - ball[1]
             length = max(hypot(dx, dy), 1.0)
@@ -649,7 +652,10 @@ class jump_shot:
             target_x, target_y, half = float(goal.x), float(goal.y), 500.0
         # fly=2 is the planner's explicit ground-jump mode: it searches jump
         # timing/hold/dodge and attitude, but never generates an aerial flight.
-        return (target_x, target_y, half, 480.0, 4500.0, 700.0, 100.0, 1, 2)
+        return (
+            target_x, target_y, half, 480.0, 4500.0, 700.0, 100.0, 1, 2,
+            max(0.1, self.intercept_time - agent.time),
+        )
 
     def run(self, agent):
         if self.finished:
