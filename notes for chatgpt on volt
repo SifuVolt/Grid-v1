@@ -1880,3 +1880,16 @@ Important validation limits:
   - `util/grid_double_jump.py`: `24e13aa292e4916017f4eede002076faf4888513`
   - `routines of volt`: `fb4f6bb4c6c25b1dcac75f1f3845d804163e2b6f`
 - Source was reviewed after these edits, but no local compile, native RocketSim run, or in-game validation has been performed.
+
+
+## Zolfy RocketSim shot-search integration (2026-12-23)
+
+- User confirmed permission from the Zolfy author to use the original shot-search source.
+- Added an isolated native crate at `zolfy_shot/`. Its `src/shot.rs` is the original Zolfy `planners/dashstriker/src/shot.rs` implementation, including candidate generation/mutation, reachability, RocketSim rollouts, actual car-ball collision checks, four post-contact simulation ticks, scoring, warm-start state, and four-control output.
+- The native `src/lib.rs` is reduced FFI/simulator scaffolding required by `shot.rs`; it does not include the Zolfy chain-dash planner, movement plan, saved 20,000-sequence library, or movement pilot. It uses the published RocketSim 0.4.3 dependency declared by Zolfy.
+- Added `util/zolfy_shot.py` as the Volt adapter. It maps Volt car/ball state into Zolfy's C structs, calls `cd_touch` once per four-tick block, uses Zolfy's attack aim defaults (620 half-width, 480 top, 4500 speed, 700 hurry, 150 leap, boost+WIDE), applies the 280 uu flight floor fallback, and uses 110 initial / 40 warm-start evaluations with a 14 ms budget.
+- `tools for volt` now installs the adapter in-place on the selected targeted ground, single-jump, and double-jump routine. Volt's original routine retains ownership of the approach and its class identity; Zolfy takes over the final strike when the car is grounded/upright and inside its strike radius. Existing Aerial, dedicated wall-shot, `find_any_shot`, teamplay selection, and the original shot parser remain unchanged.
+- The old `util/rocketsim_planner.py` was not modified or imported by this integration. No files in Volt-Rust were changed.
+- Collision meshes are expected at repository-root `collision_meshes/soccar`; the user already verified `mesh_0.cmf` exists in their local Python Volt folder. Meshes are not committed into the crate.
+- Build command: `cargo build --release --manifest-path zolfy_shot/Cargo.toml`. The Python adapter loads `zolfy_shot/target/release/zolfy_shot.dll` on Windows.
+- No native compile or in-game validation has yet been performed. The active branch's root `rlbot.toml` still loads `src/bot.py` (Noob Black), not the Volt handoff files; confirm the local Volt launcher/copy path before assuming this branch's handoff code is what the game is running.
