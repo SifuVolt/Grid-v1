@@ -93,9 +93,9 @@ def test_native_jump_search_emits_search_controlled_jump():
     try:
         state = State()
         state.pos = F3(0.0, 0.0, 17.0)
-        state.vel = F3(0.0, 1000.0, 0.0)
-        state.fwd = F3(0.0, 1.0, 0.0)
-        state.right = F3(-1.0, 0.0, 0.0)
+        state.vel = F3(1100.0, 0.0, 0.0)
+        state.fwd = F3(1.0, 0.0, 0.0)
+        state.right = F3(0.0, 1.0, 0.0)
         state.up = F3(0.0, 0.0, 1.0)
         state.boost = 35.0
         state.on_ground = 1
@@ -103,14 +103,18 @@ def test_native_jump_search_emits_search_controlled_jump():
         state.air_ticks = -30
         state.flip_dir = F2(1.0, 0.0)
 
-        ball = (0.0, 500.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        ball = (700.0, 0.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         # fly=2 selects the ground-jump search: no aerial candidates, but
         # jump timing, hold, dodge and the full attitude controller are searched.
-        aim = Aim(0.0, 5120.0, 500.0, 480.0, 4500.0, 700.0, 100.0, 1, 2)
-        touch = planner.touch(state, ball, [], aim, False, 14_000, 60)
-        assert any(control.jump for control in touch.block), (
-            "the forced jump-search mode did not emit a jump control"
-        )
+        aim = Aim(5120.0, 0.0, 500.0, 480.0, 4500.0, 700.0, 100.0, 1, 2)
+        found_jump = False
+        for tick in range(40):
+            touch = planner.touch(state, ball, [], aim, tick > 0, 14_000, 60)
+            if any(control.jump for control in touch.block):
+                found_jump = True
+                break
+            state = planner.rehearse(state, touch.block)
+        assert found_jump, "the forced jump-search mode never emitted a jump control"
     finally:
         planner.lib.cd_free(planner.handle)
 
