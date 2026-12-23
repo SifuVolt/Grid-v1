@@ -344,32 +344,18 @@ class _ZolfyRunner:
         elif jump_aim is not None:
             if world.ball_now is None:
                 raise RuntimeError("jump-shot search needs the live ball state")
-            aim = ZolfyAim(*jump_aim[:9])
-            strike = Strike(
-                world.ball_now, aim, least=350.0, within=9.0,
-                before=max(0.1, float(jump_aim[9])),
+
+            # Keep Zolfy's actual attack order, including its Hit spot/touch,
+            # three approach points, eager flag, keep value, Strike thresholds,
+            # and any pass alternative. Volt changes only the shot-search Aim.
+            me = Car(
+                tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
+                world.me.boost, world.index,
             )
-            ball = world.ball_now
-            dx, dy = float(jump_aim[0]) - ball[0], float(jump_aim[1]) - ball[1]
-            length = max(hypot(dx, dy), 1.0)
-            want_x, want_y = dx / length, dy / length
-            touch = (
-                ball[0] - want_x * 90.0,
-                ball[1] - want_y * 90.0,
-                17.0,
-            )
-            distance = hypot(ball[0] - world.me.pos[0], ball[1] - world.me.pos[1])
-            back = min(1100.0, max(0.0, distance - 500.0) * 0.45)
-            spot = (
-                touch[0] - want_x * back,
-                touch[1] - want_y * back,
-                17.0,
-            )
-            after = [
-                (ball[0] + want_x * 600.0, ball[1] + want_y * 600.0, 17.0),
-                (ball[0] + want_x * 1400.0, ball[1] + want_y * 1400.0, 17.0),
-            ]
-            order = Hit(spot, touch, None, [spot, *after], strike=strike, eager=True)
+            order = self.brain.attack(me, world, alone=False)
+            strike = getattr(order, "strike", None)
+            if strike is not None:
+                strike.aim = ZolfyAim(*jump_aim[:9])
         elif pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
@@ -383,7 +369,7 @@ class _ZolfyRunner:
             getattr(order, "point", None) or order.spot
         ]
         self.aim = at[0][:2]
-        if navigation_target is None and order.__class__.__name__ == "Dash" and getattr(order, "strike", None) is None:
+        if navigation_target is None and jump_aim is None and order.__class__.__name__ == "Dash" and getattr(order, "strike", None) is None:
             raise RuntimeError("Zolfy attack selected its wall-ball Dash; Volt wall-shot handling must own this case")
         pilot.think(world.me, order)
         new_controls = pilot.queue[n:]
