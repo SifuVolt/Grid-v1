@@ -12,7 +12,10 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from math import cos, hypot, sin
 from pathlib import Path
 
-from rlbot import flat
+try:
+    from rlbot import flat
+except ImportError:
+    flat = None
 
 from zolfy_shot.upstream.brain import Brain, Car, World
 from zolfy_shot.upstream.pilot import Pilot, guard
@@ -132,7 +135,8 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
     # Zolfy's archived Bot/Pilot consumes the RLBot v5 flat GamePacket. Do
     # not fabricate its jump/dodge state from VirxERLU's reduced car wrapper.
     if (
-        packet is None
+        flat is None
+        or packet is None
         or not hasattr(packet, "players")
         or not hasattr(packet, "match_info")
         or not hasattr(packet, "balls")
@@ -318,7 +322,8 @@ class _ZolfyRunner:
     def step(self, agent):
         packet = getattr(agent, "_zolfy_packet", None)
         if (
-            packet is None
+            flat is None
+            or packet is None
             or not hasattr(packet, "players")
             or not hasattr(packet, "match_info")
             or not hasattr(packet, "balls")
