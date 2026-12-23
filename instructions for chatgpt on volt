@@ -2818,3 +2818,10 @@ class Bot(VirxERLU):
             self.print(quick_chat)
 if __name__ == "__main__":
     Bot().run()
+
+
+## Jump-search chain-dash handoff correction (2026-12-24)
+
+- The Zolfy jump-shot adapter builds a Hit carrying a Strike. Pilot.think tries Strike first; if accepted, its physics-search block replaces the Hit approach for that planning block. Do not let this search take over outside archived Zolfy STRIKE_FROM (2400 uu) for a ground jump shot. Beyond that range, omit Strike so Pilot.think reaches Hit -> Pilot.hit -> Dash and the native chain-dash approach runs.
+- Pilot.hit previously delegated with Dash(order.points, order.radius, keep=order.keep), silently dropping Pilot.eager even though Pilot.think had set it from the Hit order. Forward eager=self.eager when constructing the delegated Dash.
+- These are the two required links for Zolfy chain-dash to remain active during a long jump-shot run-up. The physics search takes over inside STRIKE_FROM.
