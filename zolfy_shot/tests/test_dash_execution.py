@@ -73,10 +73,7 @@ def test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination():
     result = runner.make_plan(
         world,
         list(pilot.queue),
-        navigation_target=(3900.0, -4000.0, 17.0),
-        navigation_eager=False,
-        navigation_kind="hit",
-        navigation_radius=175.0,
+        navigation_mode=True,
     )
 
     assert calls == [world, chosen]

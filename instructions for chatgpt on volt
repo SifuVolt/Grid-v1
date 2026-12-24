@@ -124,14 +124,9 @@ class Bot(VirxERLU):
             self._zolfy_navigation_last_radius = None
             return output
 
-        # Every ordinary Volt ground destination is a native Zolfy Dash
-        # order. The archived Pilot/Planner decides whether to turn, hop,
-        # dodge, chain-dash, land, or continue with ordinary driving.
-        navigation_kind = "dash"
-        navigation_radius = getattr(self, "_zolfy_navigation_radius", None)
-        if navigation_radius is None:
-            navigation_radius = 175.0 if owner == "goto_boost" else 400.0
-
+        # Volt's captured destination only identifies the active movement
+        # owner. Zolfy's Brain chooses the actual order/destination every
+        # four ticks, and its Pilot/Planner executes that order.
         try:
             if runner is None:
                 runner = _ZolfyRunner(self)
@@ -140,11 +135,8 @@ class Bot(VirxERLU):
                 # though Volt may enable navigation in the middle of a match.
                 runner.frame = packet.match_info.frame_num - 1
 
-            eager = True
             controls = runner.step_navigation(
-                self, target, eager=eager,
-                kind=navigation_kind, radius=navigation_radius,
-                continue_only=continue_only,
+                self, continue_only=continue_only,
             )
             for name, value in controls.items():
                 setattr(self.controller, name, value)
@@ -153,14 +145,13 @@ class Bot(VirxERLU):
                 print(
                     f"[ZOLFY NAV START] owner={owner} "
                     f"boost={self.me.boost:.0f} "
-                    f"distance={self.me.location.flat_dist(Vector(*target)):.0f} "
-                    f"mode=eager",
+                    "mode=Zolfy Brain decision",
                     flush=True,
                 )
             self._zolfy_navigation_active = True
-            self._zolfy_navigation_eager = eager
-            self._zolfy_navigation_kind = navigation_kind
-            self._zolfy_navigation_radius = navigation_radius
+            self._zolfy_navigation_eager = False
+            self._zolfy_navigation_kind = "brain"
+            self._zolfy_navigation_radius = 400.0
 
         except Exception as exc:
             print(

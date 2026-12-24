@@ -299,17 +299,14 @@ class _ZolfyRunner:
             print(f"[ZOLFY] controller latency is {best} ticks", flush=True)
             self.lag = best
 
-    def make_plan(
-        self, world, pending, navigation_target=None,
-        navigation_eager=True, navigation_kind="dash", navigation_radius=400.0,
-    ):
+    def make_plan(self, world, pending, navigation_mode=False):
         pilot = self.pilot
         pilot.queue = pending
         n = len(pending)
         if pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
-        elif navigation_target is not None:
+        elif navigation_mode:
             # Match DashStriker.bot.make_plan: the complete Zolfy Brain chooses
             # the next order from the current world every four ticks. Volt's
             # captured target identifies which ordinary movement routine owns
@@ -327,7 +324,7 @@ class _ZolfyRunner:
         self.aim = at[0][:2]
         pilot.think(world.me, order)
         new_controls = pilot.queue[n:]
-        if navigation_target is not None and any(c.jump in (1, 2) for c in new_controls):
+        if navigation_mode and any(c.jump in (1, 2) for c in new_controls):
             print(
                 f"[ZOLFY NAV PLAN] options={pilot.tried} "
                 f"hop={sum(c.jump == 2 for c in new_controls)} "
@@ -376,21 +373,15 @@ class _ZolfyRunner:
             )
         )
 
-    def step_navigation(
-        self, agent, target, eager=True, kind="dash", radius=400.0,
-        continue_only=False,
-    ):
-        """Run Zolfy's original Brain decision and queued Pilot/Planner loop.
+    def step_navigation(self, agent, continue_only=False):
+        """Run one block from Zolfy's Brain decision and queued Pilot/Planner.
 
-        The Volt target is only the movement-owner handoff signal. Brain.decide()
-        selects the actual destination and order, as in DashStriker.bot.py.
+        Volt decides whether ordinary navigation owns the car; Zolfy's Brain
+        chooses the actual order and destination from the full world state.
         """
         return self.step(
             agent,
-            navigation_target=_vec(target),
-            navigation_eager=bool(eager),
-            navigation_kind=kind,
-            navigation_radius=radius,
+            navigation_mode=True,
             continue_only=continue_only,
         )
 
@@ -411,11 +402,7 @@ class _ZolfyRunner:
             self.frame = packet.match_info.frame_num
         self._paused = True
 
-    def step(
-        self, agent, navigation_target=None, navigation_eager=True,
-        navigation_kind="dash", navigation_radius=400.0,
-        continue_only=False,
-    ):
+    def step(self, agent, navigation_mode=False, continue_only=False):
         self._paused = False
         packet = getattr(agent, "_zolfy_packet", None)
         if (
@@ -476,10 +463,7 @@ class _ZolfyRunner:
                 self.make_plan,
                 world,
                 pending + self.queue,
-                navigation_target,
-                navigation_eager,
-                navigation_kind,
-                navigation_radius,
+                navigation_mode,
             )
 
         if self.queue:
@@ -491,13 +475,13 @@ class _ZolfyRunner:
             c.jump = 0
 
         self.sent.append(c)
-        if navigation_target is not None and c.jump in (1, 2):
+        if navigation_mode and c.jump in (1, 2):
             print(
                 f"[ZOLFY NAV INPUT] frame={frame} jump={c.jump} "
                 f"boost={me.boost:.0f}",
                 flush=True,
             )
-        if navigation_target is not None and now.flipping and not getattr(self, "_was_navigation_dodging", False):
+        if navigation_mode and now.flipping and not getattr(self, "_was_navigation_dodging", False):
             print(
                 f"[ZOLFY NAV CONFIRMED] frame={frame} air_state=Dodging "
                 f"boost={me.boost:.0f}",
