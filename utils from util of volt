@@ -39,6 +39,33 @@ def defaultPD(agent, local_target, upside_down=False, up=None):
     return target_angles
 
 
+def capture_zolfy_navigation_target(agent, target, radius=None):
+    """Expose a ground destination to the archived Zolfy Pilot for this frame."""
+    if target is None or not agent.stack or agent.me.airborne:
+        return False
+
+    if hasattr(target, "x"):
+        x, y, z = target.x, target.y, target.z
+    else:
+        x, y, z = target
+    agent._zolfy_navigation_target = Vector(x, y, z)
+    agent._zolfy_navigation_owner = agent.stack[-1].__class__.__name__
+    agent._zolfy_navigation_radius = (
+        None if radius is None else float(radius)
+    )
+
+    now = float(getattr(agent, "time", 0.0))
+    if now - getattr(agent, "_zolfy_navigation_capture_log_time", -999.0) >= 1.0:
+        agent._zolfy_navigation_capture_log_time = now
+        print(
+            f"[ZOLFY NAV TARGET] owner={agent._zolfy_navigation_owner} "
+            f"boost={agent.me.boost:.0f} "
+            f"target=({x:.0f},{y:.0f},{z:.0f})",
+            flush=True,
+        )
+    return True
+
+
 def defaultThrottle(agent, target_speed, target_angles=None, local_target=None):
     # accelerates the car to a desired speed using throttle and boost
     car_speed = agent.me.local_velocity().x
@@ -152,6 +179,16 @@ def defaultThrottle(agent, target_speed, target_angles=None, local_target=None):
             )
 
             agent.controller.boost = boost_needed
+
+    if not agent.me.airborne and local_target is not None and target_speed >= 0:
+        car = agent.me
+        target = (
+            car.location
+            + car.forward * local_target.x
+            + car.right * local_target.y
+            + car.up * local_target.z
+        )
+        capture_zolfy_navigation_target(agent, target)
 
     return car_speed
 

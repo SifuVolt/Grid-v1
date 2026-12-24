@@ -17,7 +17,7 @@ except ImportError:
     flat = None
 
 from zolfy_shot.upstream.brain import Brain, Car, World
-from zolfy_shot.upstream.pilot import Pilot, guard
+from zolfy_shot.upstream.pilot import Dash, Hit, Pilot, guard
 from zolfy_shot.upstream.planner import BLOCK, F2, F3, Ctl, Planner, State
 
 THREADS = 1
@@ -216,6 +216,8 @@ class _ZolfyRunner:
         self.options = 0
         self.ticks = 0
         self.aim = (0.0, 0.0)
+        self._paused = False
+        self._was_navigation_dodging = False
         self.restart()
 
     def restart(self):
@@ -227,6 +229,7 @@ class _ZolfyRunner:
         self.slide = 0.0
         self.jump_ticks = 0
         self.was_dodging = False
+        self._was_navigation_dodging = False
         self.since_dodge = 999
         self.dodge_dir = (1.0, 0.0)
 
@@ -296,11 +299,31 @@ class _ZolfyRunner:
             print(f"[ZOLFY] controller latency is {best} ticks", flush=True)
             self.lag = best
 
-    def make_plan(self, world, pending):
+    def make_plan(
+        self, world, pending, navigation_target=None,
+        navigation_eager=True, navigation_kind="dash", navigation_radius=400.0,
+    ):
         pilot = self.pilot
         pilot.queue = pending
         n = len(pending)
-        if pilot.flight is not None:
+        if navigation_target is not None:
+            # This is the same order type used by Zolfy's Brain for support,
+            # boost-pad routes and repositioning. Pilot.dash() invokes the
+            # archived native Planner; it chooses the actual hop/dodge/drive
+            # sequence. Do not replace it with a hand-written dash controller.
+            target = _vec(navigation_target)
+            if navigation_kind == "hit":
+                order = Hit(
+                    target, target, None, [target, target, target],
+                    eager=bool(navigation_eager),
+                )
+            else:
+                order = Dash(
+                    [target, target, target],
+                    radius=float(navigation_radius),
+                    eager=bool(navigation_eager),
+                )
+        elif pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
         else:
@@ -313,10 +336,19 @@ class _ZolfyRunner:
             getattr(order, "point", None) or order.spot
         ]
         self.aim = at[0][:2]
-        if order.__class__.__name__ == "Dash" and getattr(order, "strike", None) is None:
+        if navigation_target is None and order.__class__.__name__ == "Dash" and getattr(order, "strike", None) is None:
             raise RuntimeError("Zolfy attack selected its wall-ball Dash; Volt wall-shot handling must own this case")
         pilot.think(world.me, order)
-        return pilot.queue[n:]
+        new_controls = pilot.queue[n:]
+        if navigation_target is not None and any(c.jump in (1, 2) for c in new_controls):
+            print(
+                f"[ZOLFY NAV PLAN] options={pilot.tried} "
+                f"hop={sum(c.jump == 2 for c in new_controls)} "
+                f"dodge={sum(c.jump == 1 for c in new_controls)} "
+                f"target=({target[0]:.0f},{target[1]:.0f})",
+                flush=True,
+            )
+        return new_controls
 
     def collect(self, wait=0.0):
         if self.plan is None:
@@ -335,7 +367,65 @@ class _ZolfyRunner:
         self.queue += new[self.owed:]
         self.owed = 0
 
-    def step(self, agent):
+    def navigation_move_pending(self):
+        """Whether a Zolfy dash/landing sequence is already committed to controls."""
+        return bool(
+            self.plan is not None
+            or self.pilot.opening
+            or self.pilot.turning
+            or self._was_navigation_dodging
+            or any(control.jump for control in self.queue[:BLOCK * 2])
+        )
+
+    def navigation_controls_queued(self):
+        """True when an already-planned jump/dodge block can be drained without replanning."""
+        return bool(
+            self.plan is None
+            and not self.pilot.opening
+            and not self.pilot.turning
+            and (
+                self._was_navigation_dodging
+                or any(control.jump for control in self.queue[:BLOCK * 2])
+            )
+        )
+
+    def step_navigation(
+        self, agent, target, eager=True, kind="dash", radius=400.0,
+        continue_only=False,
+    ):
+        """Use Zolfy's original Dash/Hit order and queued Pilot/Planner loop."""
+        return self.step(
+            agent,
+            navigation_target=_vec(target),
+            navigation_eager=bool(eager),
+            navigation_kind=kind,
+            navigation_radius=radius,
+            continue_only=continue_only,
+        )
+
+    def pause(self, agent):
+        """Discard this navigation queue when Volt changes to a protected routine."""
+        if self._paused:
+            return
+        if self.plan is not None:
+            try:
+                self.plan.result()
+            except Exception:
+                pass
+        self.restart()
+        self.pilot.reset()
+        self.state_is_clear = False
+        packet = getattr(agent, "_zolfy_packet", None)
+        if packet is not None:
+            self.frame = packet.match_info.frame_num
+        self._paused = True
+
+    def step(
+        self, agent, navigation_target=None, navigation_eager=True,
+        navigation_kind="dash", navigation_radius=400.0,
+        continue_only=False,
+    ):
+        self._paused = False
         packet = getattr(agent, "_zolfy_packet", None)
         if (
             flat is None
@@ -357,10 +447,10 @@ class _ZolfyRunner:
         ticks = frame - self.frame
         self.frame = frame
 
-        # Unlike the standalone Zolfy bot, Volt may pop this routine and
-        # let another controller run. After a missing game frame its queued
-        # controls no longer describe the car, so restart from the live state.
-        if not playing or ticks < 0 or ticks > 1:
+        # Match the archived DashStriker loop: tolerate packet/frame gaps up
+        # to 30 ticks, consume skipped controls, and keep the dash combo alive.
+        # Volt's explicit pause() handles controller handoffs.
+        if not playing or ticks < 0 or ticks > 30:
             if self.plan is not None:
                 self.plan.result()
             self.restart()
@@ -388,10 +478,18 @@ class _ZolfyRunner:
 
         if not self.queue and self.plan is not None:
             self.collect(0.003)
-        if self.plan is None and len(self.queue) <= BLOCK:
+        if self.plan is None and len(self.queue) <= BLOCK and not continue_only:
             pending = list(self.sent)[len(self.sent) - self.lag:] if self.lag else []
             world = _build_world(agent, now, packet)
-            self.plan = self.worker.submit(self.make_plan, world, pending + self.queue)
+            self.plan = self.worker.submit(
+                self.make_plan,
+                world,
+                pending + self.queue,
+                navigation_target,
+                navigation_eager,
+                navigation_kind,
+                navigation_radius,
+            )
 
         if self.queue:
             c = guard(self.queue[0], now, self.lag)
@@ -402,6 +500,19 @@ class _ZolfyRunner:
             c.jump = 0
 
         self.sent.append(c)
+        if navigation_target is not None and c.jump in (1, 2):
+            print(
+                f"[ZOLFY NAV INPUT] frame={frame} jump={c.jump} "
+                f"boost={me.boost:.0f}",
+                flush=True,
+            )
+        if navigation_target is not None and now.flipping and not getattr(self, "_was_navigation_dodging", False):
+            print(
+                f"[ZOLFY NAV CONFIRMED] frame={frame} air_state=Dodging "
+                f"boost={me.boost:.0f}",
+                flush=True,
+            )
+        self._was_navigation_dodging = bool(now.flipping)
         if c.jump == 1:
             self.since_dodge = 0
         return self.output(c)
