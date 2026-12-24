@@ -109,6 +109,39 @@ def test_jump_search_reuses_the_navigation_runner_without_resetting_it():
     assert agent._zolfy_navigation_runner is navigation_runner
 
 
+def test_navigation_make_plan_always_submits_native_dash_order():
+    class PilotStub:
+        def __init__(self):
+            self.queue = []
+            self.received_order = None
+
+        def think(self, now, order):
+            self.received_order = order
+
+    runner = _ZolfyRunner.__new__(_ZolfyRunner)
+    runner.pilot = PilotStub()
+    runner.aim = (0.0, 0.0)
+    world = SimpleNamespace(
+        me=SimpleNamespace(
+            pos=(0.0, 0.0, 17.0),
+            vel=(500.0, 0.0, 0.0),
+            fwd=(1.0, 0.0, 0.0),
+            boost=20.0,
+        ),
+        index=0,
+    )
+
+    runner.make_plan(
+        world, [], navigation_target=(1800.0, 0.0, 17.0),
+        navigation_eager=True, navigation_kind="hit", navigation_radius=175.0,
+    )
+
+    order = runner.pilot.received_order
+    assert isinstance(order, Dash), "Volt navigation was not sent through native Pilot.dash()"
+    assert order.eager
+    assert order.radius == 175.0
+
+
 def test_jump_search_preserves_zolfy_brain_attack_geometry():
     native_strike = Strike(
         (2200.0, 300.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
@@ -290,6 +323,7 @@ if __name__ == "__main__":
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
     test_native_jump_search_emits_search_controlled_jump()
     test_jump_search_reuses_the_navigation_runner_without_resetting_it()
+    test_navigation_make_plan_always_submits_native_dash_order()
     test_jump_search_preserves_zolfy_brain_attack_geometry()
     test_jump_search_hit_order_executes_native_chain_dash_before_touch_search()
     test_jump_search_waits_for_native_hit_dash_before_touch_search()
