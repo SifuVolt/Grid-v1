@@ -37,6 +37,57 @@ def test_boost_pad_route_uses_zolfy_refill_dash_order():
     assert order == {"kind": "dash", "radius": 175.0, "eager": False}, order
 
 
+def test_shot_navigation_uses_zolfy_brain_attack_order():
+    native_order = Hit(
+        (1200.0, 300.0, 17.0),
+        (900.0, 300.0, 17.0),
+        None,
+        [(1200.0, 300.0, 17.0), (1800.0, 300.0, 17.0), (2600.0, 300.0, 17.0)],
+        eager=True,
+    )
+
+    class CapturingPilot:
+        def __init__(self):
+            self.queue = []
+            self.received_order = None
+
+        def think(self, now, order):
+            self.received_order = order
+
+    class CapturingBrain:
+        def __init__(self):
+            self.args = None
+
+        def attack(self, me, world, alone):
+            self.args = (me, world, alone)
+            return native_order
+
+    runner = _ZolfyRunner.__new__(_ZolfyRunner)
+    runner.pilot = CapturingPilot()
+    runner.brain = CapturingBrain()
+    world = SimpleNamespace(
+        me=SimpleNamespace(
+            pos=(0.0, 0.0, 17.0),
+            vel=(1100.0, 0.0, 0.0),
+            fwd=(1.0, 0.0, 0.0),
+            boost=40.0,
+        ),
+        index=0,
+    )
+
+    controls = runner.make_plan(
+        world, [], navigation_target=(3000.0, 0.0, 17.0),
+        navigation_eager=True, navigation_kind="hit",
+    )
+
+    assert runner.brain.args[1] is world
+    assert runner.brain.args[2] is False  # Volt already selected the attacker.
+    assert runner.pilot.received_order is native_order
+    assert runner.pilot.received_order.spot == (1200.0, 300.0, 17.0)
+    assert runner.pilot.received_order.points[1] == (1800.0, 300.0, 17.0)
+    assert controls == []
+
+
 def test_archived_pilot_emits_real_chain_dash_from_dash_order():
     folder = Path("zolfy_shot/upstream")
     planner = Planner(1, folder=folder, known=True)
@@ -300,6 +351,7 @@ if __name__ == "__main__":
     test_attack_approaches_use_zolfy_eager_hit_order()
     test_support_and_reposition_keep_zolfy_eager_policy()
     test_boost_pad_route_uses_zolfy_refill_dash_order()
+    test_shot_navigation_uses_zolfy_brain_attack_order()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
     test_native_jump_search_emits_search_controlled_jump()
     test_jump_search_reuses_the_navigation_runner_without_resetting_it()
