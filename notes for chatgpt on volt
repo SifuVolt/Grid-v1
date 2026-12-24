@@ -2023,10 +2023,18 @@ Important validation limits:
 - Tests now assert that shot-runup destinations also map to native Dash. Static source/test update only; in-game chain-dash frequency still needs local verification.
 
 
-## 23. Jump-shot search must retain Zolfy's native attack and chain-dash logic (2026-12-24)
+## 23. Jump-search must not bypass Zolfy chain-dash approach (2026-12-24)
 
-- Do not add a special Pilot.think() gate that postpones or disables the Strike search based on Hit distance. Zolfy's native order is: try Strike first; if it rejects the touch, fall through to Hit; Hit then calls Pilot.dash() whenever its native settle condition says the approach is not finished. This is the normal source behaviour and must remain intact.
-- Volt's jump-shot adapter must not manufacture its own Hit geometry or loosen the Strike acceptance threshold. In _ZolfyRunner.make_plan(..., jump_aim=...), call the archived Brain.attack(me, world, alone=False) to obtain the actual Zolfy order, then replace only order.strike.aim with Volt's jump-search Aim when the order contains a Strike.
-- This preserves Zolfy's own Hit.spot, Hit.touch, approach points, eager/keep settings, Strike.least (400 in the attacking half / -300 in the defending half), Strike.within (WITHIN=9.0), Strike.before, alternate pass Strike, and any native Dash/Aerial order selected by Brain.attack. The jump-search Aim remains Volt's selected target and fly=2 mode.
-- Keep upstream Pilot decision code source-faithful: no approach_first exception in Pilot.think(), no extra hit_needs_dash() helper, no eager override added to the Dash constructed by Pilot.hit(), and the original truthy Aim.fly range selection in Pilot.strike(). The Rust planner's fly=2 extension may require a jump, but it does not justify changing the Python Pilot's original control flow.
-- Regression tests now verify Strike-first then Hit fallback, an actual native chain opener/dodge after a rejected Strike, preservation of the exact Brain.attack Hit/Strike fields when the jump Aim is substituted, and the original nonzero-fly strike range. The CI workflow must pass before considering the code verified; in-game dash frequency still requires a match test.
+- The Zolfy jump-shot adapter creates a Hit with a Strike. `Pilot.think()` evaluates Strike before Hit. If the search accepts a touch, it queues physics-search controls and never enters `Pilot.hit()` for that block. This is why the jump-search feature could replace the chain-dash approach with the touch planner's direct controls.
+- In `util/zolfy_attack.py`, only attach the jump-search Strike once the live ball is within archived `STRIKE_FROM = 2400` uu. Beyond that distance, leave `Hit.strike=None`; `Pilot.think()` then reaches `Pilot.hit()`, which delegates to native `Pilot.dash()`.
+- In `zolfy_shot/upstream/pilot.py`, `Pilot.hit()` previously constructed its delegated Dash without forwarding `self.eager`. Pass `eager=self.eager` so the eager Hit run-up retains Zolfy's eager hop speed/room thresholds instead of silently reverting to normal Dash thresholds.
+- Added tests for the 2400-uu search handoff and eager propagation through Hit -> Dash. The actual in-game frequency still needs local testing.
+
+## Chain-dash preservation for Volt jump-shot search (2026-12-24)
+
+- The archived Zolfy attack creates a Hit order. Pilot.think() normally tries a Strike first, then Pilot.hit() calls Pilot.dash() while the car is still outside the native settle threshold. Pilot.dash() owns the planner's chain-dash decisions.
+- Volt's jump-shot adapter uses Aim.fly == 2. In zolfy_shot/src/shot.rs, mode 2 means jump-required touch search; mode 1 alone means an aerial/flight search. Do not treat every non-zero fly value as an aerial.
+- Pilot.think() now defers a fresh mode-2 jump search while the associated Hit still satisfies the exact Pilot.hit() dash condition: non-floor surface, or distance to Hit.spot greater than EAGER_SETTLE + EAGER_SETTLE_TIME * horizontal_speed (or the non-eager equivalent). During that interval it falls through to Pilot.hit() -> native Pilot.dash() and preserves the archived chain-dash opener/landing sequence. Once Hit itself would stop dashing and settle/steer the final stretch, the jump search may take over. An already-started strike (going) is allowed to continue.
+- Pilot.hit_needs_dash() is shared by Pilot.think() and Pilot.hit() so the hand-off uses the same condition rather than a second guessed distance threshold.
+- Pilot.strike() now uses FLY_FROM only for Aim.fly == 1; mode 2 uses STRIKE_FROM. This preserves the original aerial range while preventing the new jump-only mode from inheriting the aerial search range.
+- Regression tests cover the mode-2 Hit-to-Dash hand-off (far approach versus settled final stretch) and the distinction between mode-1 aerial range and mode-2 ground-strike range. These tests have been added but not executed in this environment; no in-game test has been performed.
