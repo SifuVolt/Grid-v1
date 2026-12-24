@@ -59,7 +59,7 @@ def test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination():
     def think(now, order):
         assert now is world.me
         calls.append(order)
-        pilot.queue.append(object())
+        pilot.queue.append(SimpleNamespace(jump=0))
 
     pilot.think = think
     runner.pilot = pilot
@@ -143,6 +143,8 @@ def test_long_ground_routes_are_handed_to_zolfy_before_legacy_returns():
     assert "self.brain.decide(world)" in (ROOT / "util/zolfy_attack.py").read_text()
     assert 'runner = getattr(self, "_zolfy_runner", None)' in agent_source
     assert "_zolfy_navigation_runner" not in agent_source
+    assert 'current_name != "zolfy_attack"' in agent_source
+    assert "self._zolfy_runner = runner" in agent_source
 
 
 def test_support_routine_has_no_small_pad_detour():
