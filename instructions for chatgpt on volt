@@ -9,8 +9,8 @@ import math
 
 class Bot(VirxERLU):
     def get_output(self, packet):
-        # Both Zolfy runners consume the original RLBot v5 packet. The
-        # navigation runner needs authoritative jump/dodge and input state.
+        # The single Zolfy runner consumes the original RLBot v5 packet for
+        # both ordinary movement and the Zolfy attacker routine.
         self._zolfy_packet = packet
         self._zolfy_navigation_target = None
         self._zolfy_navigation_owner = None
@@ -22,7 +22,7 @@ class Bot(VirxERLU):
         target = getattr(self, "_zolfy_navigation_target", None)
         owner = getattr(self, "_zolfy_navigation_owner", None)
         owner_id = getattr(self, "_zolfy_navigation_owner_id", None)
-        runner = getattr(self, "_zolfy_navigation_runner", None)
+        runner = getattr(self, "_zolfy_runner", None)
         continue_only = False
 
         # A replacement routine must not inherit controls planned for the
@@ -110,7 +110,9 @@ class Bot(VirxERLU):
         )
 
         if not eligible:
-            if runner is not None:
+            # zolfy_attack.run() has already stepped this same runner inside
+            # super().get_output(); do not reset its committed Pilot queue.
+            if runner is not None and current_name != "zolfy_attack":
                 runner.pause(self)
             self._zolfy_navigation_active = False
             self._zolfy_navigation_eager = False
@@ -133,7 +135,7 @@ class Bot(VirxERLU):
         try:
             if runner is None:
                 runner = _ZolfyRunner(self)
-                self._zolfy_navigation_runner = runner
+                self._zolfy_runner = runner
                 # Match the source bot's first one-tick frame delta even
                 # though Volt may enable navigation in the middle of a match.
                 runner.frame = packet.match_info.frame_num - 1
@@ -179,13 +181,12 @@ class Bot(VirxERLU):
         return output
 
     def retire(self):
-        for runner_name in ("_zolfy_runner", "_zolfy_navigation_runner"):
-            runner = getattr(self, runner_name, None)
-            if runner is not None:
-                try:
-                    runner.close()
-                except Exception as exc:
-                    print(f"[ZOLFY] {runner_name} shutdown failed: {exc}", flush=True)
+        runner = getattr(self, "_zolfy_runner", None)
+        if runner is not None:
+            try:
+                runner.close()
+            except Exception as exc:
+                print(f"[ZOLFY] Zolfy runner shutdown failed: {exc}", flush=True)
         return super().retire()
 
     def init(self):

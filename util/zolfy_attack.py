@@ -306,38 +306,25 @@ class _ZolfyRunner:
         pilot = self.pilot
         pilot.queue = pending
         n = len(pending)
-        if navigation_target is not None:
-            # This is the same order type used by Zolfy's Brain for support,
-            # boost-pad routes and repositioning. Pilot.dash() invokes the
-            # archived native Planner; it chooses the actual hop/dodge/drive
-            # sequence. Do not replace it with a hand-written dash controller.
-            target = _vec(navigation_target)
-            if navigation_kind == "hit":
-                order = Hit(
-                    target, target, None, [target, target, target],
-                    eager=bool(navigation_eager),
-                )
-            else:
-                order = Dash(
-                    [target, target, target],
-                    radius=float(navigation_radius),
-                    eager=bool(navigation_eager),
-                )
-        elif pilot.flight is not None:
+        if pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
+        elif navigation_target is not None:
+            # Match DashStriker.bot.make_plan: the complete Zolfy Brain chooses
+            # the next order from the current world every four ticks. Volt's
+            # captured target identifies which ordinary movement routine owns
+            # the car; it is not substituted for Zolfy's chosen destination.
+            order = self.brain.decide(world)
         else:
             me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
                     world.me.boost, world.index)
-            # Volt has already elected the attacker. Do not run Zolfy's team
-            # ranking or its solo-opponent retreat decision.
+            # The dedicated Volt shot facade has already elected the attacker.
+            # Keep this path on Zolfy's native attacker order generator.
             order = self.brain.attack(me, world, alone=False)
         at = getattr(order, "points", None) or [
             getattr(order, "point", None) or order.spot
         ]
         self.aim = at[0][:2]
-        if navigation_target is None and order.__class__.__name__ == "Dash" and getattr(order, "strike", None) is None:
-            raise RuntimeError("Zolfy attack selected its wall-ball Dash; Volt wall-shot handling must own this case")
         pilot.think(world.me, order)
         new_controls = pilot.queue[n:]
         if navigation_target is not None and any(c.jump in (1, 2) for c in new_controls):
@@ -345,7 +332,7 @@ class _ZolfyRunner:
                 f"[ZOLFY NAV PLAN] options={pilot.tried} "
                 f"hop={sum(c.jump == 2 for c in new_controls)} "
                 f"dodge={sum(c.jump == 1 for c in new_controls)} "
-                f"target=({target[0]:.0f},{target[1]:.0f})",
+                f"brain_target=({self.aim[0]:.0f},{self.aim[1]:.0f})",
                 flush=True,
             )
         return new_controls
@@ -393,7 +380,11 @@ class _ZolfyRunner:
         self, agent, target, eager=True, kind="dash", radius=400.0,
         continue_only=False,
     ):
-        """Use Zolfy's original Dash/Hit order and queued Pilot/Planner loop."""
+        """Run Zolfy's original Brain decision and queued Pilot/Planner loop.
+
+        The Volt target is only the movement-owner handoff signal. Brain.decide()
+        selects the actual destination and order, as in DashStriker.bot.py.
+        """
         return self.step(
             agent,
             navigation_target=_vec(target),

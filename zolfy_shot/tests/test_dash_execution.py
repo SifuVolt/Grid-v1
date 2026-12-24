@@ -41,19 +41,44 @@ def test_pilot_hit_forwards_eager_to_its_dash():
 
 
 
-def test_navigation_defaults_to_eager_without_boost_or_team_gate():
+def test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination():
     runner = object.__new__(_ZolfyRunner)
-    captured = {}
+    world = SimpleNamespace(me=object(), index=0)
+    chosen = Dash(
+        [(420.0, 850.0, 17.0), (900.0, 1200.0, 17.0), (1400.0, 1600.0, 17.0)],
+        radius=80.0,
+        eager=True,
+    )
+    calls = []
+    pilot = SimpleNamespace(queue=[object()], flight=None, tried=0)
 
-    def capture_step(agent, **kwargs):
-        captured.update(kwargs)
-        return {}
+    def decide(actual_world):
+        calls.append(actual_world)
+        return chosen
 
-    runner.step = capture_step
-    runner.step_navigation(SimpleNamespace(), (1200.0, 0.0, 17.0))
+    def think(now, order):
+        assert now is world.me
+        calls.append(order)
+        pilot.queue.append(object())
 
-    assert captured["navigation_eager"] is True
-    assert captured["navigation_target"] == (1200.0, 0.0, 17.0)
+    pilot.think = think
+    runner.pilot = pilot
+    runner.brain = SimpleNamespace(decide=decide)
+    runner.aim = (0.0, 0.0)
+
+    result = runner.make_plan(
+        world,
+        list(pilot.queue),
+        navigation_target=(3900.0, -4000.0, 17.0),
+        navigation_eager=False,
+        navigation_kind="hit",
+        navigation_radius=175.0,
+    )
+
+    assert calls == [world, chosen]
+    assert runner.aim == (420.0, 850.0)
+    assert len(result) == 1
+
 
 def test_runner_read_handles_the_live_dodge_transition():
     import util.zolfy_attack as zolfy_module
@@ -115,6 +140,9 @@ def test_long_ground_routes_are_handed_to_zolfy_before_legacy_returns():
     assert "capture_zolfy_navigation_target(agent, final_target)" in routines_source
     assert "radius=175.0 if best_pad is not None else 400.0" in routines_source
     assert "if not boost.large:" in routines_source
+    assert "self.brain.decide(world)" in (ROOT / "util/zolfy_attack.py").read_text()
+    assert 'runner = getattr(self, "_zolfy_runner", None)' in agent_source
+    assert "_zolfy_navigation_runner" not in agent_source
 
 
 def test_support_routine_has_no_small_pad_detour():
@@ -197,7 +225,7 @@ def test_archived_pilot_emits_real_chain_dash_from_dash_order():
 
 if __name__ == "__main__":
     test_pilot_hit_forwards_eager_to_its_dash()
-    test_navigation_defaults_to_eager_without_boost_or_team_gate()
+    test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination()
     test_runner_read_handles_the_live_dodge_transition()
     test_long_ground_routes_are_handed_to_zolfy_before_legacy_returns()
     test_support_routine_has_no_small_pad_detour()

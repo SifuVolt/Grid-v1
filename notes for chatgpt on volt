@@ -1968,3 +1968,13 @@ Important validation limits:
 
 
 - Owner-transition hardening: when a different routine instance takes over and supplies a new target, the old Pilot queue is explicitly paused/reset and its frame baseline is resynchronised before planning the new route. The same routine instance retains its in-flight chain-dash queue.
+
+
+## Zolfy full four-tick movement decision loop (2026-12-24)
+
+- Compared the user's linked `Vermatten/Zolfy-Botpack/Zolfy/rlbot/bot.py` and every Python source module in `Zolfy/rlbot` against the imported `zolfy_shot/upstream` modules. The imported `brain.py`, `pilot.py`, `planner.py`, `hunter.py`, `surface.py`, `speedflip.py`, and `recorder.py` match the current Zolfy main source; differences are package-relative imports, the Volt DLL path, and the existing eager-Hit-to-Dash handoff needed by the integration. `bot_reference.py` matches the linked `bot.py` apart from package-relative imports.
+- Corrected the missing decision layer: ordinary Volt movement now calls the original `Brain.decide(world)` every four-tick planning block. The captured Volt destination is only an ownership/eligibility signal; it no longer replaces Zolfy's chosen route or creates a synthetic `Dash([target, target, target])`. An in-progress Zolfy aerial still uses `Brain.follow`; the dedicated Zolfy shot routine still uses `Brain.attack`.
+- Unified ordinary navigation and the `zolfy_attack` routine onto one `_zolfy_runner`, one Brain, one Pilot, one native Planner, one worker, and one queued-control timeline. The navigation path no longer constructs a second independent Pilot/Planner or resets the shared queue merely because the active routine is `zolfy_attack`.
+- Removed the special rejection of Zolfy's wall-ball Dash order so the archived Pilot can handle the order as the source bot does. Volt's separately selected wall-shot/wall-drive routines remain protected from ordinary navigation takeover.
+- Replaced the old test that asserted synthetic eager Dash orders with a regression test proving the actual Zolfy Brain order and destination reach Pilot unchanged, even when Volt's captured target and legacy eager/radius arguments differ.
+- Validation status: source changes and tests are committed on `zolfy-chain-dash-port`; CI must pass before treating the code as build-verified, and a Rocket League match is still required to validate actual chain frequency, smoothness, teamplay, and controller timing. No in-game result is claimed.
