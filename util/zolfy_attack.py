@@ -56,6 +56,23 @@ def zolfy_navigation_order(owner, agent):
         "eager": hit or low_boost or solo or defensive_return,
     }
 
+def zolfy_navigation_allowed(owner, agent, active=False):
+    """Apply Volt's team-size/boost policy to native movement Dash orders.
+
+    Shot Hit orders are unaffected. An active Pilot sequence is allowed to
+    finish even if boost rises above the start threshold mid-hop/dodge.
+    """
+    if active:
+        return True
+
+    order = zolfy_navigation_order(owner, agent)
+    if order["kind"] != "dash":
+        return True
+
+    teammate_count = len(getattr(agent, "friends", ()) or ())
+    return teammate_count not in (1, 2) or float(agent.me.boost) < 14.0
+
+
 def _key(c):
     return tuple(round(float(v), 2) for v in
                  (c.throttle, c.steer, c.pitch, c.yaw, c.roll)) + (

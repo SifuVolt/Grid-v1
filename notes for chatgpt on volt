@@ -2048,3 +2048,11 @@ Important validation limits:
 - The existing `Pilot.think()` gate remains: for `fly=2`, the touch search is deferred while the native Hit still satisfies Zolfy's own eager-settle/dash condition. The native `Pilot.hit() -> Pilot.dash() -> Planner.plan()` path therefore remains in control for the full native run-up; the jump-touch search takes over only when that Hit would settle.
 - Added regression coverage for shared-runner reuse, preservation of the native Brain.attack Hit geometry, and a real native Planner/Pilot chain opener plus dodge from a Hit that also carries a jump-search Strike.
 - Static edits and tests committed; CI must pass before calling the change verified. No in-game match has been run in this environment. The planner still decides when a hop/dodge is physically appropriate, exactly as in Zolfy; this does not force an invalid dash every tick or replace Zolfy's own settle/turn/landing checks.
+
+
+## 25. Team-size boost gate for Zolfy movement dashes (2026-12-24)
+
+- On the saved `zolfy-attack-port` baseline, ordinary native Zolfy movement `Dash` orders are now gated by team size: in 2v2 (one teammate) and 3v3 (two teammates), a new movement Dash may start only when boost is strictly below 14.
+- At exactly 14 boost or above, the navigation adapter leaves movement to Volt's normal controller in 2v2/3v3. 1v1 and other team sizes are unchanged.
+- The gate does not apply to `Hit` orders used for shot approaches. It also does not interrupt an already-active native Pilot hop/dodge/landing sequence if boost crosses the threshold while that sequence is running.
+- Regression tests cover 2v2/3v3 at 14 and below, unchanged 1v1 behavior, unaffected shot Hit orders, and active-sequence completion. These tests require CI/local execution; no in-game behavior has been verified yet.

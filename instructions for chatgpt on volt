@@ -1,6 +1,8 @@
 from util import routines, tools, utils
 from util.agent import Vector, VirxERLU
-from util.zolfy_attack import _ZolfyRunner, zolfy_navigation_order
+from util.zolfy_attack import (
+    _ZolfyRunner, zolfy_navigation_allowed, zolfy_navigation_order,
+)
 
 import json
 import math
@@ -75,6 +77,9 @@ class Bot(VirxERLU):
             and not self.me.demolished
             and not self.disable_driving
             and not getattr(self, "_zolfy_navigation_disabled", False)
+            # In 2v2/3v3, ordinary Zolfy movement Dash orders may start only
+            # below 14 boost. Let an already-started native sequence finish.
+            and zolfy_navigation_allowed(owner, self, active=active_run)
         )
 
         if not eligible:
