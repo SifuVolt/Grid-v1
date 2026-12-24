@@ -18,7 +18,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Compile the archived Zolfy native planner
+      - name: Compile the current upstream Zolfy native planner
         run: cargo build --release --manifest-path zolfy_shot/Cargo.toml
       - name: Check Python syntax
         shell: pwsh
@@ -26,7 +26,7 @@ jobs:
           python -m py_compile util/zolfy_attack.py
           python -m compileall -q zolfy_shot/upstream
           python -c "import py_compile; py_compile.compile('tools for volt', doraise=True); py_compile.compile('instructions for chatgpt on volt', doraise=True); py_compile.compile('utils from util of volt', doraise=True); py_compile.compile('routines of volt', doraise=True)"
-      - name: Fetch pinned Zolfy dash-plan seed library
+      - name: Fetch pinned current Zolfy dash-plan seed library
         shell: pwsh
         run: .\zolfy_shot\fetch_dashes.ps1
       - name: Verify Zolfy dash selection and actual Dash/Pilot controls

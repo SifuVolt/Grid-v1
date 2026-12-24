@@ -1,9 +1,9 @@
 $ErrorActionPreference = "Stop"
 
 $destination = Join-Path $PSScriptRoot "upstream\dashes.bin"
-$url = "https://raw.githubusercontent.com/Vermatten/Zolfy-Botpack/f6d957ab670e2f5a7776e594b1610cef416fd503/Zolfy/rlbot/dashes.bin"
+$url = "https://raw.githubusercontent.com/Vermatten/Zolfy-Botpack/7bd475996c9f4d44bc1d71893c4e8037c54f5dd8/Zolfy/rlbot/dashes.bin"
 
-Write-Host "Downloading the archived Zolfy dash-plan library..."
+Write-Host "Downloading the pinned current Zolfy dash-plan library..."
 Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $destination
 
 $size = (Get-Item $destination).Length

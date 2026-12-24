@@ -1,37 +1,43 @@
-# Zolfy DashStriker attacker port for Volt
+# Zolfy movement and shot planner port for Volt
 
-This feature branch replaces the earlier reduced touch-only adapter with the archived **18 December 2026 DashStriker V3.5** attacker source.
+This branch ports the current Zolfy DashStriker movement planner into Volt while keeping Volt's RLBot/VirxERLU host and protected routines.
 
-## Pinned source
+## Exact upstream source
 
-Upstream repository: https://github.com/Vermatten/Zolfy-Botpack
+Repository: https://github.com/Vermatten/Zolfy-Botpack
 
-Pinned commit: `f6d957ab670e2f5a7776e594b1610cef416fd503`
+Inspected and pinned upstream commit: `7bd475996c9f4d44bc1d71893c4e8037c54f5dd8`
 
-The following are imported from that commit:
-- Native Rust planner: `lib.rs`, `shot.rs`, and `arena.rs`.
-- Python attack and execution modules: `brain.py`, `pilot.py`, `planner.py`, `hunter.py`, `surface.py`, and `speedflip.py`.
-- The original RLBot v5 worker/queue implementation is retained as `upstream/bot_reference.py`.
-- The matching Soccar RocketSim collision meshes are included.
+The source files were compared against that commit:
 
-Only package-relative imports, the Cargo package name, and the native DLL lookup path are adapted for Volt. The attack geometry, touch search, movement search, Pilot control logic, and four-tick planning queue are sourced from the pinned upstream code.
+- `Zolfy/rlbot/bot.py` is retained as `zolfy_shot/upstream/bot_reference.py`; only package-relative imports differ.
+- `brain.py`, `pilot.py`, `planner.py`, `hunter.py`, `surface.py`, `speedflip.py`, and `recorder.py` are copied from the same Zolfy source. Differences are limited to package-relative imports and the Volt native-DLL lookup path in `planner.py`.
+- `planners/dashstriker/src/lib.rs`, `shot.rs`, and `arena.rs` are copied byte-for-byte into `zolfy_shot/src/`.
+- The Cargo package and output DLL are named `zolfy_shot` so Volt can load `zolfy_shot.dll`; the RocketSim dependency remains version `0.4.3`.
+- The 16 Soccar collision meshes match the upstream files. The `dashes.bin` seed library is 8,240,000 bytes and has the same Git blob SHA as the current upstream file: `c8db40a56a7949f171516856b5dbd434f9a748e4`.
 
-## Volt integration
+## How the movement loop works
 
-`Bot.get_output()` in `instructions for chatgpt on volt` retains the current RLBot v5 flat `GamePacket` for the routine. `util/zolfy_attack.py` uses its original `PlayerInfo`, ball, boost-pad timer, and prediction fields to build Zolfy's `Car`, `World`, and `State`; it does not infer jump/dodge state from VirxERLU's reduced `car_object` wrapper. It runs the original Zolfy `Brain.attack` and `Pilot.think` pipeline through the background worker and queued-control loop. If the runtime packet does not expose the v5 `players`/`match_info`/`balls` fields, Zolfy is not selected and Volt's existing finder remains the fallback.
+The source bot plans a block of four controls at a time. Its background worker uses the current world and already-queued controls; the Brain chooses the next order, the Pilot turns that order into controls, and the native Planner searches and rehearses candidate movement sequences.
 
-`tools for volt` routes normal targeted and untargeted shot finding through this Zolfy attack candidate when all normal shot types are enabled. The existing Volt finder remains a fallback if Zolfy has no eligible candidate or the native planner fails.
+Volt now uses one shared `_zolfy_runner` for ordinary navigation and the Zolfy attack routine. That means one Brain, one Pilot, one native Planner, one worker, and one queued-control timeline rather than two competing movement pilots.
 
-Volt retains:
-- Team-role and active-challenger election. Zolfy's `Brain.decide` is not called; only `Brain.attack(..., alone=False)` is used for the elected attacker.
-- Volt kickoff logic.
-- Volt emergency-save/defensive-emergency handling.
-- The dedicated wall-shot and wall-drive selection path. Zolfy wall-ball `Dash` orders are deferred to Volt's wall path.
-- Specialized finder calls that deliberately disable some shot types.
+For ordinary ground navigation:
 
-Zolfy's own `Pilot` controls the attacker's approach and final touch. This is necessary because the original planner expects its own queued controls and movement-state rehearsal; it is not a Volt ground/jump routine with only a Zolfy touch search patched into it.
+1. Volt's routine stack decides whether ordinary movement is currently allowed to own the controller. The captured Volt target is only an owner/eligibility signal; it is not passed to the Zolfy planner as a destination.
+2. On each four-tick planning block, the runner calls the original `Brain.decide(world)`. Zolfy selects the order and actual destination from the full world state.
+3. An in-progress Zolfy flight uses `Brain.follow`, matching the source bot.
+4. `Pilot.think` dispatches the order. `Pilot.dash` calls the native `Planner.plan`, which searches hop/dodge/drive/landing sequences using RocketSim and the saved `dashes.bin` plans.
+5. The original queued-control, frame-gap, latency measurement, guard, and four-tick worker flow is retained in the Volt bridge.
 
-The attacker is passed as `alone=False`, so Zolfy's solo-opponent retreat rule cannot cancel Volt's elected challenge. Opponent ETA may still influence Zolfy's source-defined hurry value; it does not veto the attack.
+The native planner is not a hand-written dash controller. It mutates and evaluates ten four-tick segments, uses warm-start plans from `dashes.bin`, simulates candidate sequences in RocketSim, and returns the next four controls. The Python Pilot handles order dispatch, turns, hop/dodge sequencing, wall surfaces, landing, aerials, and touch execution.
+
+## Volt-specific substitutions and boundaries
+
+- Volt's active routine/role gate determines when ordinary Zolfy navigation can take over. When it does, Zolfy's own `Brain.decide` chooses the movement order and destination; it is not constrained to the Volt routine's captured point.
+- If Volt has already elected an attacker and pushed the dedicated `zolfy_attack` routine, the shared runner uses Zolfy's source `Brain.attack(me, world, alone=False)` for that attack. This is the deliberate substitute for Zolfy's own team-ranking call at that point: Volt has already made the attacker election. The same Pilot and queued controls continue across the handoff.
+- Volt's kickoff, emergency-save, emergency-clear, wall-shot/wall-drive selection, and other protected special routines remain Volt-owned and are not overwritten by ordinary navigation.
+- This is a faithful port of Zolfy's movement decision and execution machinery within Volt's existing host, not a replacement of every Volt behaviour with the complete standalone DashStriker bot. In particular, Volt still controls when the movement layer is eligible and retains its existing attacker election.
 
 ## Build and assets
 
@@ -39,22 +45,11 @@ From the repository root on Windows:
 
 ```powershell
 cargo build --release --manifest-path zolfy_shot/Cargo.toml
-```
-
-The DLL is loaded from `zolfy_shot/target/release/zolfy_shot.dll`.
-
-The exact upstream `dashes.bin` seed library is 8,240,000 bytes and is not stored in this Git branch. Fetch it from the pinned upstream commit once:
-
-```powershell
 .\zolfy_shot\fetch_dashes.ps1
 ```
 
-The Zolfy attack routine deliberately does not start until this exact seed library is present; if it is missing, the bridge falls back to Volt's existing shot finder instead of silently running a degraded approximation.
+The DLL is loaded from `zolfy_shot/target/release/zolfy_shot.dll`. The seed library is downloaded from the pinned upstream commit and checked for its expected size. The runner refuses to initialize without it.
 
-## Legacy adapter
+## Validation
 
-`util/zolfy_shot.py` is the earlier reduced hybrid adapter. It is not imported by the new integration and must remain disabled. Do not reactivate it.
-
-## Validation status
-
-Windows CI run `51322615082` (commit `ae8afcbf68f1`) and run `51322670015` (commit `649e7e1ca340`) passed: release DLL build, Python syntax checks, pinned `dashes.bin` download, and native planner/Pilot initialization with the seed library enabled. The latest code revision under test is `fac7b3d73bba`; Windows CI run `51323437566` completed successfully, including the pinned seed download and initialization of both native Planner instances. Subsequent commits only update documentation. No Rocket League match or live Volt runtime test has been performed.
+The Windows CI workflow compiles the native planner, checks Python syntax, downloads the seed library, runs the Dash/Pilot regression tests, and smoke-tests both native Planner instances. A passing CI run validates source/build/initialization and the deterministic native tests; it does not establish in-match dash frequency, smoothness, or teamplay quality. A Rocket League match test is still required.
