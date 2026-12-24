@@ -14,7 +14,26 @@ class Bot(VirxERLU):
         self._zolfy_packet = packet
         self._zolfy_navigation_target = None
         self._zolfy_navigation_owner = None
+        self._zolfy_jump_search_active = False
         output = super().get_output(packet)
+
+        current = self.stack[-1] if self.stack else None
+        current_name = current.__class__.__name__ if current is not None else None
+        jump_search_owner = (
+            bool(getattr(self, "_zolfy_jump_search_active", False))
+            or (current_name == "jump_shot" and hasattr(current, "finished"))
+        )
+        if jump_search_owner:
+            # The jump-shot routine is driving the shared navigation Pilot.
+            # Do not let the navigation wrapper pause/reset its queue after
+            # that routine has emitted this packet's controls.
+            self._zolfy_navigation_active = False
+            self._zolfy_navigation_eager = False
+            self._zolfy_navigation_kind = None
+            self._zolfy_navigation_radius = 400.0
+            self._zolfy_navigation_last_target = None
+            self._zolfy_navigation_last_owner = None
+            return output
 
         active_run = bool(getattr(self, "_zolfy_navigation_active", False))
         target = getattr(self, "_zolfy_navigation_target", None)
@@ -36,8 +55,6 @@ class Bot(VirxERLU):
             self._zolfy_navigation_last_target = target
             self._zolfy_navigation_last_owner = owner
 
-        current = self.stack[-1] if self.stack else None
-        current_name = current.__class__.__name__ if current is not None else None
         protected = {
             "zolfy_attack", "jump_shot", "Aerial", "Redirect", "double_jump",
             "recovery", "flip", "half_flip", "speedflip_kickoff",
@@ -165,9 +182,11 @@ class Bot(VirxERLU):
         return output
 
     def retire(self):
+        closed = set()
         for runner_name in ("_zolfy_runner", "_zolfy_navigation_runner"):
             runner = getattr(self, runner_name, None)
-            if runner is not None:
+            if runner is not None and id(runner) not in closed:
+                closed.add(id(runner))
                 try:
                     runner.close()
                 except Exception as exc:
