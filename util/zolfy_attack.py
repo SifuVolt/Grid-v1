@@ -344,19 +344,32 @@ class _ZolfyRunner:
         elif jump_aim is not None:
             if world.ball_now is None:
                 raise RuntimeError("jump-shot search needs the live ball state")
-            me = Car(
-                tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
-                world.me.boost, world.index,
+            aim = ZolfyAim(*jump_aim[:9])
+            strike = Strike(
+                world.ball_now, aim, least=350.0, within=9.0,
+                before=max(0.1, float(jump_aim[9])),
             )
-            # Keep Zolfy's real Brain.attack() order and approach geometry.
-            # The jump search changes only the strike aim/deadline; Pilot.think()
-            # still sends the native Hit through Hit -> Dash while it is outside
-            # Zolfy's own eager-settle threshold.
-            order = self.brain.attack(me, world, alone=False)
-            strike = getattr(order, "strike", None)
-            if strike is not None:
-                strike.aim = ZolfyAim(*jump_aim[:9])
-                strike.before = min(float(strike.before), float(jump_aim[9]))
+            ball = world.ball_now
+            dx, dy = float(jump_aim[0]) - ball[0], float(jump_aim[1]) - ball[1]
+            length = max(hypot(dx, dy), 1.0)
+            want_x, want_y = dx / length, dy / length
+            touch = (
+                ball[0] - want_x * 90.0,
+                ball[1] - want_y * 90.0,
+                17.0,
+            )
+            distance = hypot(ball[0] - world.me.pos[0], ball[1] - world.me.pos[1])
+            back = min(1100.0, max(0.0, distance - 500.0) * 0.45)
+            spot = (
+                touch[0] - want_x * back,
+                touch[1] - want_y * back,
+                17.0,
+            )
+            after = [
+                (ball[0] + want_x * 600.0, ball[1] + want_y * 600.0, 17.0),
+                (ball[0] + want_x * 1400.0, ball[1] + want_y * 1400.0, 17.0),
+            ]
+            order = Hit(spot, touch, None, [spot, *after], strike=strike, eager=True)
         elif pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
@@ -623,24 +636,6 @@ def _attach_fallback(candidate, factory):
     candidate.fallback_factory = factory
     return candidate
 
-def _jump_search_runner(agent):
-    """Use the same Pilot that owns Volt's Zolfy navigation queue.
-
-    Creating a second runner or resetting the Pilot here discards an in-flight
-    chain-dash opener/dodge and starts the jump search with a fresh drive queue.
-    """
-    runner = getattr(agent, "_zolfy_navigation_runner", None)
-    if runner is None:
-        runner = getattr(agent, "_zolfy_runner", None)
-    if runner is None:
-        runner = _ZolfyRunner(agent)
-        packet = getattr(agent, "_zolfy_packet", None)
-        if packet is not None:
-            runner.frame = packet.match_info.frame_num - 1
-    agent._zolfy_navigation_runner = runner
-    return runner
-
-
 class jump_shot:
     """Volt-selected jump intercept executed by Zolfy's physics-searching Pilot."""
     def __init__(self, intercept_time, targets=None, fallback_factory=None):
@@ -687,8 +682,12 @@ class jump_shot:
             agent.shot_time = -1
             return
         try:
-            runner = _jump_search_runner(agent)
+            runner = getattr(agent, "_zolfy_runner", None)
+            if runner is None:
+                runner = _ZolfyRunner(agent)
+                agent._zolfy_runner = runner
             if not self.started:
+                runner.reset_for_jump_shot(agent)
                 self.started = True
                 print(
                     f"[ZOLFY JUMP SEARCH] start T={self.intercept_time - agent.time:.3f} "
@@ -699,9 +698,6 @@ class jump_shot:
             controls = runner.step(agent, jump_aim=self._aim(agent))
             for name, value in controls.items():
                 setattr(agent.controller, name, value)
-            # Tell Bot.get_output not to pause/reset this shared Pilot after
-            # the routine has produced its controls for the current packet.
-            agent._zolfy_jump_search_active = True
             if agent.time - self.last_log >= 0.5:
                 self.last_log = agent.time
                 print(
@@ -711,7 +707,6 @@ class jump_shot:
                     flush=True,
                 )
         except Exception as exc:
-            agent._zolfy_jump_search_active = False
             print(f"[ZOLFY JUMP SEARCH] failed; reverting to Volt jump shot: {exc}", flush=True)
             self.finished = True
             agent.pop()
