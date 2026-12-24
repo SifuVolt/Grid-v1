@@ -2049,3 +2049,13 @@ Important validation limits:
 - Added regression coverage for shared-runner reuse, preservation of the native Brain.attack Hit geometry, and a real native Planner/Pilot chain opener plus dodge from a Hit that also carries a jump-search Strike.
 - Static edits and tests committed; CI must pass before calling the change verified. No in-game match has been run in this environment. The planner still decides when a hop/dodge is physically appropriate, exactly as in Zolfy; this does not force an invalid dash every tick or replace Zolfy's own settle/turn/landing checks.
 
+
+
+## 25. Use Zolfy's actual Brain.attack order for Volt shot run-ups (2026-12-24)
+
+- Source comparison: the linked `Vermatten/Zolfy-Botpack/Zolfy/rlbot/bot.py` calls `self.brain.decide(world)` in its native `make_plan()`, then passes that returned order directly to `pilot.think(world.me, order)`. It does not replace an attack Hit with a synthetic Hit whose spot, touch, and all three waypoints are the same Volt destination.
+- Volt's previous navigation adapter did exactly that synthetic Hit construction for `ground_shot`, `jump_shot`, and `short_shot`. This discarded Zolfy's attack approach geometry and gave `Pilot.hit()` a collapsed target/route. That is not a 1:1 use of Zolfy's attack movement order.
+- The shot-navigation branch now calls the archived `self.brain.attack(me, world, alone=False)` and passes the returned native order unchanged to `Pilot.think()`. Volt has already elected the attacker, so it does not rerun Zolfy's team ranking. Zolfy's real spot, touch, three-point route, eager flag, and Strike remain intact.
+- Non-attack navigation still uses the native `Dash -> Pilot.dash -> Planner.plan` path. The underlying `Pilot`, `Planner`, state reader, queued-control loop, latency tracking, and controller output remain the archived Zolfy implementation/port.
+- Added a regression test asserting shot navigation passes the exact `Brain.attack()` order object to `Pilot.think()`, rather than constructing a synthetic Hit.
+- This is a source-faithful correction to the attack order handoff, not a claim that every frame must contain a dodge. Zolfy's own planner still decides based on its original hop room, speed, alignment, settle and landing conditions. CI and in-game chain frequency must still be checked.
