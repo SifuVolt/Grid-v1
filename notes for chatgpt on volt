@@ -1965,3 +1965,6 @@ Important validation limits:
 
 
 - Final handoff hardening: the navigation adapter now checks both the routine class name and the identity of the active stack object. A new `goto` instance cannot inherit a previous `goto` instance's stale target/queued movement merely because both share the same class name.
+
+
+- Owner-transition hardening: when a different routine instance takes over and supplies a new target, the old Pilot queue is explicitly paused/reset and its frame baseline is resynchronised before planning the new route. The same routine instance retains its in-flight chain-dash queue.

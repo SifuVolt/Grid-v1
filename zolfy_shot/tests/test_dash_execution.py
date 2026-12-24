@@ -106,7 +106,10 @@ def test_long_ground_routes_are_handed_to_zolfy_before_legacy_returns():
     routines_source = (ROOT / "routines of volt").read_text()
     assert "def capture_zolfy_navigation_target(agent, target, radius=None):" in utils_source
     assert "agent._zolfy_navigation_owner_id = id(agent.stack[-1])" in utils_source
-    assert "id(current) == owner_id" in (ROOT / "instructions for chatgpt on volt").read_text()
+    agent_source = (ROOT / "instructions for chatgpt on volt").read_text()
+    assert "id(current) == owner_id" in agent_source
+    assert "owner_id != previous_owner_id" in agent_source
+    assert "runner.frame = packet.match_info.frame_num - 1" in agent_source
     assert "car.forward * local_target.x" in utils_source
     assert "car.right * local_target.y" in utils_source
     assert "capture_zolfy_navigation_target(agent, final_target)" in routines_source

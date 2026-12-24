@@ -24,6 +24,21 @@ class Bot(VirxERLU):
         owner_id = getattr(self, "_zolfy_navigation_owner_id", None)
         runner = getattr(self, "_zolfy_navigation_runner", None)
         continue_only = False
+
+        # A replacement routine must not inherit controls planned for the
+        # previous routine instance, even when both instances share a class.
+        previous_owner_id = getattr(self, "_zolfy_navigation_last_owner_id", None)
+        if (
+            target is not None
+            and active_run
+            and previous_owner_id is not None
+            and owner_id != previous_owner_id
+        ):
+            if runner is not None:
+                runner.pause(self)
+                runner.frame = packet.match_info.frame_num - 1
+            active_run = False
+
         if target is None and active_run:
             # A landing can be reported as OnGround while Zolfy's dodge or
             # its queued landing controls are still being executed. Collect
