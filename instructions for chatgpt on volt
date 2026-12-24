@@ -105,9 +105,10 @@ class Bot(VirxERLU):
             self._zolfy_navigation_last_owner = None
             return output
 
-        # Every captured Volt ground destination is sent as a native
-        # eager Zolfy Dash -> Pilot.dash -> Planner order. Do not insert a
-        # synthetic Hit/settle band or return to Volt's defaultDrive here.
+        # Zolfy's attack path uses Hit -> Pilot.hit -> Pilot.dash. Its
+        # support/boost/reposition paths use Dash -> Pilot.dash directly.
+        # Keep that distinction rather than routing every Volt target through
+        # one synthetic order.
         order = zolfy_navigation_order(owner, self)
         if active_run:
             navigation_kind = getattr(self, "_zolfy_navigation_kind", order["kind"])

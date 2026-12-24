@@ -40,16 +40,20 @@ def _vec(v):
 
 
 def zolfy_navigation_order(owner, agent):
-    """Every captured Volt ground destination is a native eager Zolfy Dash.
+    """Map Volt's destination to Zolfy's native Hit/Dash order and eager mode.
 
-    Do not wrap a Volt shot run-up in a synthetic Hit: Hit has a contact
-    settle band and hands the final stretch to wheel steering early. A Dash
-    keeps the native Planner in charge of the whole ground route.
+    Preserve Zolfy's original eager policy: low boost or a solo car uses eager
+    Pilot settling; defensive shadow returns are eager in every team size.
+    This selects planner mode only -- it does not gate whether navigation runs.
     """
+    hit = owner in {"ground_shot", "jump_shot", "short_shot"}
+    low_boost = float(agent.me.boost) < 12.0
+    solo = not bool(agent.friends)
+    defensive_return = owner == "shadow"
     return {
-        "kind": "dash",
+        "kind": "hit" if hit else "dash",
         "radius": 175.0 if owner == "goto_boost" else 400.0,
-        "eager": True,
+        "eager": hit or low_boost or solo or defensive_return,
     }
 
 def _key(c):
@@ -326,11 +330,17 @@ class _ZolfyRunner:
             # archived native Planner; it chooses the actual hop/dodge/drive
             # sequence. Do not replace it with a hand-written dash controller.
             target = _vec(navigation_target)
-            order = Dash(
-                [target, target, target],
-                radius=float(navigation_radius),
-                eager=bool(navigation_eager),
-            )
+            if navigation_kind == "hit":
+                order = Hit(
+                    target, target, None, [target, target, target],
+                    eager=bool(navigation_eager),
+                )
+            else:
+                order = Dash(
+                    [target, target, target],
+                    radius=float(navigation_radius),
+                    eager=bool(navigation_eager),
+                )
         elif jump_aim is not None:
             if world.ball_now is None:
                 raise RuntimeError("jump-shot search needs the live ball state")
