@@ -5,7 +5,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from util.zolfy_attack import zolfy_navigation_order
+from util.zolfy_attack import _ZolfyRunner, _jump_search_runner, zolfy_navigation_order
 
 
 def agent(boost=60.0, friends=()):
@@ -110,6 +110,115 @@ def test_native_jump_search_emits_search_controlled_jump():
 
 
 
+def test_jump_search_reuses_the_navigation_runner_without_resetting_it():
+    navigation_runner = SimpleNamespace()
+    agent = SimpleNamespace(
+        _zolfy_navigation_runner=navigation_runner,
+        _zolfy_runner=SimpleNamespace(),
+    )
+    assert _jump_search_runner(agent) is navigation_runner
+    assert agent._zolfy_navigation_runner is navigation_runner
+
+
+def test_jump_search_preserves_zolfy_brain_attack_geometry():
+    native_strike = Strike(
+        (2200.0, 300.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        Aim(0.0, 5120.0, 620.0, 480.0, 4500.0, 700.0, 100.0, 1, 0),
+        least=500.0,
+        before=4.0,
+    )
+    native_order = Hit(
+        (1500.0, 200.0, 17.0),
+        (1800.0, 250.0, 17.0),
+        None,
+        [(1500.0, 200.0, 17.0), (2400.0, 500.0, 17.0), (3200.0, 800.0, 17.0)],
+        strike=native_strike,
+        eager=True,
+    )
+
+    class PilotStub:
+        def __init__(self):
+            self.queue = []
+            self.received_order = None
+
+        def think(self, now, order):
+            self.received_order = order
+
+    runner = _ZolfyRunner.__new__(_ZolfyRunner)
+    runner.pilot = PilotStub()
+    runner.brain = SimpleNamespace(attack=lambda me, world, alone: native_order)
+    runner.aim = (0.0, 0.0)
+    world = SimpleNamespace(
+        me=SimpleNamespace(
+            pos=(0.0, 0.0, 17.0),
+            vel=(1100.0, 0.0, 0.0),
+            fwd=(1.0, 0.0, 0.0),
+            boost=25.0,
+        ),
+        index=0,
+        ball_now=(2200.0, 300.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    )
+    jump_aim = (5120.0, 0.0, 500.0, 480.0, 4500.0, 700.0, 100.0, 1, 2, 1.5)
+
+    runner.make_plan(world, [], jump_aim=jump_aim)
+
+    assert runner.pilot.received_order is native_order
+    assert native_order.spot == (1500.0, 200.0, 17.0)
+    assert native_order.points == [
+        (1500.0, 200.0, 17.0),
+        (2400.0, 500.0, 17.0),
+        (3200.0, 800.0, 17.0),
+    ]
+    assert native_order.eager
+    assert native_strike.aim.fly == 2
+    assert native_strike.aim.x == 5120.0
+    assert native_strike.before == 1.5
+
+
+def test_jump_search_hit_order_executes_native_chain_dash_before_touch_search():
+    planner = Planner(1, folder=Path("zolfy_shot/upstream"), known=True)
+    try:
+        pilot = Pilot(planner, evals=130, micros=14_000, dashes=True)
+        state = State()
+        state.pos = F3(0.0, 0.0, 17.0)
+        state.vel = F3(1100.0, 0.0, 0.0)
+        state.fwd = F3(1.0, 0.0, 0.0)
+        state.right = F3(0.0, 1.0, 0.0)
+        state.up = F3(0.0, 0.0, 1.0)
+        state.boost = 0.0
+        state.on_ground = 1
+        state.wheels = 4
+        state.air_ticks = -30
+        state.flip_dir = F2(1.0, 0.0)
+
+        target = (3500.0, 0.0, 17.0)
+        strike = Strike(
+            (4000.0, 0.0, 92.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            Aim(5120.0, 0.0, 500.0, 480.0, 4500.0, 700.0, 100.0, 1, 2),
+            least=350.0,
+            before=8.0,
+        )
+        order = Hit(target, target, None, [target, target, target], strike=strike, eager=True)
+
+        found_hop = False
+        found_dodge = False
+        for _ in range(90):
+            pilot.queue = []
+            pilot.think(state, order)
+            block = list(pilot.queue)
+            assert len(block) == 4, "Zolfy Pilot did not append a four-tick block"
+            found_hop |= any(control.jump == 2 for control in block)
+            found_dodge |= any(control.jump == 1 for control in block)
+            if found_dodge:
+                break
+            state = planner.rehearse(state, block)
+
+        assert found_hop, "jump-search Hit did not enter Zolfy's native Dash opener"
+        assert found_dodge, "jump-search Hit did not execute Zolfy's native chain dodge"
+    finally:
+        planner.lib.cd_free(planner.handle)
+
+
 def test_jump_search_waits_for_native_hit_dash_before_touch_search():
     state = State()
     state.pos = F3(0.0, 0.0, 17.0)
@@ -193,6 +302,9 @@ if __name__ == "__main__":
     test_boost_pad_route_uses_zolfy_refill_dash_order()
     test_archived_pilot_emits_real_chain_dash_from_dash_order()
     test_native_jump_search_emits_search_controlled_jump()
+    test_jump_search_reuses_the_navigation_runner_without_resetting_it()
+    test_jump_search_preserves_zolfy_brain_attack_geometry()
+    test_jump_search_hit_order_executes_native_chain_dash_before_touch_search()
     test_jump_search_waits_for_native_hit_dash_before_touch_search()
     test_jump_only_search_uses_ground_strike_range_not_aerial_range()
     print("Zolfy native Dash/Pilot and jump-search tests passed")
