@@ -331,19 +331,11 @@ class _ZolfyRunner:
             # sequence. Do not replace it with a hand-written dash controller.
             target = _vec(navigation_target)
             if navigation_kind == "hit":
-                # Match DashStriker.bot.make_plan(): use the actual Zolfy
-                # Brain.attack() order, not a synthetic Hit whose spot/touch/
-                # waypoints all collapse onto Volt's navigation target.
-                # Brain.attack supplies Zolfy's native approach geometry and
-                # eager Hit; Pilot.think -> Pilot.hit -> Pilot.dash then runs
-                # the original chain-dash movement path.
-                me = Car(
-                    tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
-                    world.me.boost, world.index,
+                order = Hit(
+                    target, target, None, [target, target, target],
+                    eager=bool(navigation_eager),
                 )
-                order = self.brain.attack(me, world, alone=False)
             else:
-                # Non-attack navigation remains the native Zolfy Dash order.
                 order = Dash(
                     [target, target, target],
                     radius=float(navigation_radius),
