@@ -10,7 +10,7 @@ from zolfy_shot.upstream.pilot import Dash, Pilot
 from zolfy_shot.upstream.planner import F2, F3, Planner, State
 
 
-def test_pilot_hit_forwards_eager_to_its_dash():
+def test_pilot_hit_uses_the_original_zolfy_dash_handoff():
     pilot = object.__new__(Pilot)
     pilot.eager = True
     state = State()
@@ -37,8 +37,12 @@ def test_pilot_hit_forwards_eager_to_its_dash():
     )
     pilot.hit(None, order)
     assert len(captured) == 1
-    assert captured[0].eager is True
-
+    assert captured[0].points == order.points
+    assert captured[0].radius == order.radius
+    # The Pilot retains self.eager from the Hit order, exactly as upstream;
+    # it does not add a non-source eager field to the synthetic Dash order.
+    assert pilot.eager is True
+    assert captured[0].eager is False
 
 
 def test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination():
@@ -226,7 +230,7 @@ def test_archived_pilot_emits_real_chain_dash_from_dash_order():
 
 
 if __name__ == "__main__":
-    test_pilot_hit_forwards_eager_to_its_dash()
+    test_pilot_hit_uses_the_original_zolfy_dash_handoff()
     test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination()
     test_runner_read_handles_the_live_dodge_transition()
     test_long_ground_routes_are_handed_to_zolfy_before_legacy_returns()
