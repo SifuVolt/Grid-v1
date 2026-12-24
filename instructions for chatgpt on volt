@@ -14,12 +14,14 @@ class Bot(VirxERLU):
         self._zolfy_packet = packet
         self._zolfy_navigation_target = None
         self._zolfy_navigation_owner = None
+        self._zolfy_navigation_owner_id = None
         self._zolfy_navigation_radius = None
         output = super().get_output(packet)
 
         active_run = bool(getattr(self, "_zolfy_navigation_active", False))
         target = getattr(self, "_zolfy_navigation_target", None)
         owner = getattr(self, "_zolfy_navigation_owner", None)
+        owner_id = getattr(self, "_zolfy_navigation_owner_id", None)
         runner = getattr(self, "_zolfy_navigation_runner", None)
         continue_only = False
         if target is None and active_run:
@@ -34,12 +36,15 @@ class Bot(VirxERLU):
             if self.me.airborne or dash_pending:
                 target = getattr(self, "_zolfy_navigation_last_target", None)
                 owner = getattr(self, "_zolfy_navigation_last_owner", None)
+                owner_id = getattr(self, "_zolfy_navigation_last_owner_id", None)
+                self._zolfy_navigation_owner_id = owner_id
                 self._zolfy_navigation_radius = getattr(
                     self, "_zolfy_navigation_last_radius", None
                 )
         elif target is not None:
             self._zolfy_navigation_last_target = target
             self._zolfy_navigation_last_owner = owner
+            self._zolfy_navigation_last_owner_id = owner_id
             self._zolfy_navigation_last_radius = self._zolfy_navigation_radius
 
         current = self.stack[-1] if self.stack else None
@@ -51,7 +56,11 @@ class Bot(VirxERLU):
             "generic_kickoff", "emergency_clear", "emergency_save",
             "wall_shot", "WallShot", "wall_approach", "wall_dash",
         }
-        active = current if current_name == owner else None
+        active = (
+            current
+            if current_name == owner and current is not None and id(current) == owner_id
+            else None
+        )
         committed = any(
             bool(getattr(routine, name, False))
             for routine in self.stack
@@ -70,7 +79,9 @@ class Bot(VirxERLU):
         eligible = (
             target is not None
             and owner is not None
+            and owner_id is not None
             and owner == current_name
+            and owner_id == id(current)
             and active is not None
             and not protected_stack
             and owner not in protected
@@ -92,6 +103,7 @@ class Bot(VirxERLU):
             self._zolfy_navigation_radius = 400.0
             self._zolfy_navigation_last_target = None
             self._zolfy_navigation_last_owner = None
+            self._zolfy_navigation_last_owner_id = None
             self._zolfy_navigation_last_radius = None
             return output
 
@@ -146,6 +158,7 @@ class Bot(VirxERLU):
             self._zolfy_navigation_kind = None
             self._zolfy_navigation_last_target = None
             self._zolfy_navigation_last_owner = None
+            self._zolfy_navigation_last_owner_id = None
             self._zolfy_navigation_last_radius = None
 
         return output

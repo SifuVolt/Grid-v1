@@ -50,6 +50,7 @@ def capture_zolfy_navigation_target(agent, target, radius=None):
         x, y, z = target
     agent._zolfy_navigation_target = Vector(x, y, z)
     agent._zolfy_navigation_owner = agent.stack[-1].__class__.__name__
+    agent._zolfy_navigation_owner_id = id(agent.stack[-1])
     agent._zolfy_navigation_radius = (
         None if radius is None else float(radius)
     )

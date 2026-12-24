@@ -1962,3 +1962,6 @@ Important validation limits:
 - Added regression coverage for that live dodge-state transition, eager Hit-to-Dash propagation, default eager navigation, long-route target capture, small-pad filtering, committed queue handoff, and a native Planner/Pilot hop-plus-dodge sequence. The eager Hit test now builds a complete native `State` rather than a partial mock.
 - Windows CI now runs for this branch and checks Python syntax, builds the archived native planner, fetches the pinned `dashes.bin`, runs the native Dash/Pilot tests, and initializes both planners.
 - Validation boundary: source-level checks and CI can establish syntax, native initialization, and reproducible planner output; they cannot establish in-match smoothness, frequency, or teamplay performance. A Rocket League match test is still required before treating this as proven. The local runner must build the native DLL and fetch `dashes.bin` using the instructions in `zolfy_shot/README.md`; use the Volt bot configuration rather than the repository's separate default bot configuration.
+
+
+- Final handoff hardening: the navigation adapter now checks both the routine class name and the identity of the active stack object. A new `goto` instance cannot inherit a previous `goto` instance's stale target/queued movement merely because both share the same class name.
