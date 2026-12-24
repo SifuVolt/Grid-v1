@@ -238,23 +238,62 @@ fn features(q: &CarState, g: &Goal, air: i32) -> Look {
 }
 
 /// Good plans found earlier with a large budget, each with the situation it was for.
-#[derive(Default)]
-struct Library { looks: Vec<Look>, plans: Vec<Plan> }
+///
+/// The numbers stay where the caller has them, so that several bots can share one copy: first the situations
+/// in groups of LANES (first feature of each, second feature of each, ...), then the plans, SEGS * 9 floats each.
+struct Library { data: *const f32, n: usize }
+/// Situations compared at a time; `n` is a multiple of it.
+const LANES: usize = 8;
 impl Library {
-    fn nearest(&self, x: &Look, n: usize) -> Vec<Plan> {
-        if n == 0 || self.plans.is_empty() { return Vec::new(); }
-        let mut d: Vec<(f32, usize, bool)> = Vec::with_capacity(self.looks.len());
-        for (i, l) in self.looks.iter().enumerate() {
-            let (mut same, mut mirrored, mut rest) = (0.0, 0.0, 0.0);
-            for k in 0..5 { same += (x[k] - l[k]).powi(2); mirrored += (x[k] + l[k]).powi(2); }
-            for k in 5..FEATURES { rest += (x[k] - l[k]).powi(2); }
-            d.push(if same <= mirrored { (same + rest, i, false) } else { (mirrored + rest, i, true) });
+    fn plan(&self, i: usize) -> Plan {
+        let e = unsafe { std::slice::from_raw_parts(self.data.add(self.n * FEATURES + i * SEGS * 9), SEGS * 9) };
+        std::array::from_fn(|i| { let s = &e[9 * i..][..9];
+            Seg { c: [s[0], s[1], s[2], s[3], s[4]], slide: s[5] > 0.5, dodge: (s[7] >= 0.0).then_some((s[6], s[7] as usize)), hop: (s[8] >= 0.0).then_some(s[8] as usize) } })
+    }
+
+    /// Some situations are in the library more than once, with different plans. Which of them come first is then up to the
+    /// sorting; this is the order the bots were tuned and tested with.
+    #[cold]
+    fn among_equals(&self, blocks: &[[[f32; LANES]; FEATURES]], x: &Look, n: usize) -> Vec<(f32, usize, bool)> {
+        let mut d: Vec<(f32, usize, bool)> = Vec::with_capacity(self.n);
+        for (b, block) in blocks.iter().enumerate() {
+            let (mut same, mut mirrored, mut rest) = ([0.0f32; LANES], [0.0f32; LANES], [0.0f32; LANES]);
+            for k in 0..5 { for j in 0..LANES { let (p, q) = (x[k] - block[k][j], x[k] + block[k][j]); same[j] += p * p; mirrored[j] += q * q; } }
+            for k in 5..FEATURES { for j in 0..LANES { let p = x[k] - block[k][j]; rest[j] += p * p; } }
+            for j in 0..LANES { let flip = same[j] > mirrored[j]; d.push((if flip { mirrored[j] } else { same[j] } + rest[j], b * LANES + j, flip)); }
         }
-        let n = n.min(d.len());
         d.select_nth_unstable_by(n - 1, |a, b| a.0.total_cmp(&b.0));
         d.truncate(n);
         d.sort_by(|a, b| a.0.total_cmp(&b.0));
-        d.iter().map(|&(_, i, flip)| if flip { self.plans[i].map(|s| Seg { c: [s.c[0], -s.c[1], s.c[2], -s.c[3], -s.c[4]], dodge: s.dodge.map(|(a, k)| (-a, k)), ..s }) } else { self.plans[i] }).collect()
+        d
+    }
+
+    /// The `n` plans for the situations most like `x`, best first. A situation in the mirror counts as well.
+    fn nearest(&self, x: &Look, n: usize) -> Vec<Plan> {
+        if n == 0 || self.n <= n { return Vec::new(); }
+        let blocks = unsafe { std::slice::from_raw_parts(self.data as *const [[f32; LANES]; FEATURES], self.n / LANES) };
+        let mut d: Vec<(f32, usize, bool)> = Vec::with_capacity(n + 2);
+        let keep = n + 1;                                    // one more, to see a tie for the last place
+        let mut worst = f32::INFINITY;                       // distance to beat
+        for (b, block) in blocks.iter().enumerate() {
+            let (mut same, mut mirrored, mut rest) = ([0.0f32; LANES], [0.0f32; LANES], [0.0f32; LANES]);
+            for k in 0..5 { for j in 0..LANES { let (p, q) = (x[k] - block[k][j], x[k] + block[k][j]); same[j] += p * p; mirrored[j] += q * q; } }
+            let near: [f32; LANES] = std::array::from_fn(|j| if same[j] <= mirrored[j] { same[j] } else { mirrored[j] });
+            if !near.iter().fold(false, |a, v| a | (*v <= worst)) { continue; }      // the rest only adds to it
+            for k in 5..FEATURES { for j in 0..LANES { let p = x[k] - block[k][j]; rest[j] += p * p; } }
+            for j in 0..LANES {
+                let v = near[j] + rest[j];
+                if v < worst {
+                    let at = d.partition_point(|e| e.0 <= v);
+                    d.insert(at, (v, b * LANES + j, same[j] > mirrored[j]));
+                    d.truncate(keep);
+                    if d.len() == keep { worst = d[n].0; }
+                }
+            }
+        }
+        if d.windows(2).any(|w| w[0].0 == w[1].0) { d = self.among_equals(blocks, x, n); }
+        d.truncate(n);
+        d.iter().map(|&(_, i, flip)| if flip { self.plan(i).map(|s| Seg { c: [s.c[0], -s.c[1], s.c[2], -s.c[3], -s.c[4]], dodge: s.dodge.map(|(a, k)| (-a, k)), ..s }) } else { self.plan(i) }).collect()
     }
 }
 
@@ -297,7 +336,11 @@ impl Run {
     }
 }
 
-pub struct Planner { workers: Vec<Worker>, warm: Plan, since: f32, air: i32, tune: Tune, known: Library, last: (Look, Plan), touch: Option<shot::Touch> }
+pub struct Planner { workers: Vec<Worker>, warm: Plan, since: f32, air: i32, tune: Tune, known: Library, last: (Look, Plan), resting: Vec<Mind>, touch: Option<shot::Touch> }
+
+/// What a planner carries over from one plan to the next.
+#[derive(Clone)]
+struct Mind { warm: Plan, since: f32, air: i32, rngs: Vec<u64> }
 
 fn v3(a: [f32; 3]) -> Vec3A { Vec3A::new(a[0], a[1], a[2]) }
 fn a3(v: Vec3A) -> [f32; 3] { [v.x, v.y, v.z] }
@@ -381,7 +424,7 @@ pub unsafe extern "C" fn cd_new(meshes: *const c_char, threads: i32, seed: u64) 
     }).collect::<Vec<_>>();
     let mut r = Rng(seed * 31 + 17);
     let warm = std::array::from_fn(|_| random_seg(&mut r, 0.1));
-    Box::into_raw(Box::new(Planner { workers, warm, since: 99.0, air: 0, tune: Tune { patience: usize::MAX, margin: f32::MAX, fresh: [0.4, 0.05, 0.05], seeds: 0 }, known: Library::default(), last: ([0.0; FEATURES], warm), touch: None }))
+    Box::into_raw(Box::new(Planner { workers, warm, since: 99.0, air: 0, tune: Tune { patience: usize::MAX, margin: f32::MAX, fresh: [0.4, 0.05, 0.05], seeds: 0 }, known: Library { data: std::ptr::null(), n: 0 }, last: ([0.0; FEATURES], warm), resting: Vec::new(), touch: None }))
 }
 
 #[unsafe(no_mangle)]
@@ -490,16 +533,30 @@ pub unsafe extern "C" fn cd_tune(p: *mut Planner, patience: i32, margin: f32, fr
     unsafe { &mut *p }.tune = Tune { patience: patience.max(1) as usize, margin, fresh: [fresh0, fresh1, fresh2], seeds: seeds.max(0) as usize };
 }
 
-/// `n` library entries of ENTRY floats: the situation, then per segment 5 sticks, slide, dodge angle, dodge tick (-1: none), hop tick (-1: none).
+/// `n` library entries, laid out as described at `Library`. The numbers are not copied: they must outlive the planner.
+/// A plan has per segment 5 sticks, slide, dodge angle, dodge tick (-1: none), hop tick (-1: none).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cd_library(p: *mut Planner, data: *const f32, n: i32) {
-    let all = unsafe { std::slice::from_raw_parts(data, n as usize * ENTRY) };
     let known = &mut unsafe { &mut *p }.known;
-    for e in all.chunks_exact(ENTRY) {
-        known.looks.push(std::array::from_fn(|i| e[i]));
-        known.plans.push(std::array::from_fn(|i| { let s = &e[FEATURES + 9 * i..][..9];
-            Seg { c: [s[0], s[1], s[2], s[3], s[4]], slide: s[5] > 0.5, dodge: (s[7] >= 0.0).then_some((s[6], s[7] as usize)), hop: (s[8] >= 0.0).then_some(s[8] as usize) } }));
-    }
+    (known.data, known.n) = (data, n as usize);
+}
+
+/// Gives the planner `n` separate memories, all as they are now, so that `n` users can take turns with it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cd_minds(p: *mut Planner, n: i32) {
+    let p = unsafe { &mut *p };
+    let m = Mind { warm: p.warm, since: p.since, air: p.air, rngs: p.workers.iter().map(|w| w.rng.0).collect() };
+    p.resting = vec![m; n as usize];
+}
+
+/// Puts the memory in use away as `old` and goes on with `new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cd_turn(p: *mut Planner, old: i32, new: i32) {
+    let p = unsafe { &mut *p };
+    p.resting[old as usize] = Mind { warm: p.warm, since: p.since, air: p.air, rngs: p.workers.iter().map(|w| w.rng.0).collect() };
+    let m = p.resting[new as usize].clone();
+    (p.warm, p.since, p.air) = (m.warm, m.since, m.air);
+    for (w, r) in p.workers.iter_mut().zip(m.rngs) { w.rng.0 = r; }
 }
 
 /// The last search as a library entry.

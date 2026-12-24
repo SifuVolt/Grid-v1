@@ -4,6 +4,10 @@ use super::*;
 
 /// Longest time looked ahead, in ticks.
 const REACH: i32 = 132;
+/// The same with `WIDE`: when every way to get there counts.
+const FAR: i32 = 200;
+/// Bit of `Aim::boost`: also try the handbrake and reversing, look further ahead, and allow for turning round first.
+const WIDE: i32 = 2;
 /// The same for a flight.
 const FLIGHT: i32 = 250;
 const BALL_R: f32 = 91.25;
@@ -15,7 +19,9 @@ const NEVER: i32 = 9999;
 #[derive(Clone, Copy)]
 pub struct Touch { hold: i32, steer: f32, side: f32, speed: f32, jump: i32, up: i32, flip: i32, angle: f32,
     /// a flight: be at the ball on this tick, `lift` above or below the line of the shot (0: no flight)
-    meet: i32, lift: f32 }
+    meet: i32, lift: f32,
+    /// handbrake for this many ticks; a speed below zero is driving backwards
+    slide: i32 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -38,7 +44,15 @@ struct Result { score: f32, at: i32, vel: Vec3A, miss: f32 }
 fn random_touch(r: &mut Rng) -> Touch {
     let jump = if r.f() < 0.45 { r.k(80) as i32 } else { NEVER };
     Touch { hold: if r.f() < 0.5 { 0 } else { r.k(50) as i32 }, steer: r.stick(), side: (r.f() * 2.0 - 1.0) * 130.0, speed: 500.0 + r.f() * 1800.0,
-        jump, up: if r.f() < 0.6 { 3 } else { 3 + r.k(21) as i32 }, flip: if r.f() < 0.75 { 2 + r.k(14) as i32 } else { -1 }, angle: (r.f() * 2.0 - 1.0) * 1.8, meet: 0, lift: 0.0 }
+        jump, up: if r.f() < 0.6 { 3 } else { 3 + r.k(21) as i32 }, flip: if r.f() < 0.75 { 2 + r.k(14) as i32 } else { -1 }, angle: (r.f() * 2.0 - 1.0) * 1.8, meet: 0, lift: 0.0, slide: 0 }
+}
+
+fn wide_touch(r: &mut Rng) -> Touch {
+    let mut s = random_touch(r);
+    let x = r.f();
+    if x < 0.2 { s.slide = 6 + r.k(60) as i32; s.hold = 0; }
+    else if x < 0.35 { s.speed = -400.0 - r.f() * 1200.0; s.hold = 0; s.angle += std::f32::consts::PI; }
+    s
 }
 
 /// A jump now or soon, then boosting to where the ball will be. `flip` is the second jump here.
@@ -47,7 +61,8 @@ fn random_flight(r: &mut Rng) -> Touch {
         lift: (r.f() * 2.0 - 1.0) * 60.0, meet: 25 + r.k(FLIGHT as usize - 30) as i32, speed: 2300.0, hold: 0, ..random_touch(r) }
 }
 
-fn changed(mut s: Touch, r: &mut Rng) -> Touch {
+fn changed(mut s: Touch, r: &mut Rng, wide: bool) -> Touch {
+    if wide && s.meet == 0 && r.f() < 0.15 { s.slide = if s.slide > 0 && r.f() < 0.3 { 0 } else { (s.slide + ((r.f() + r.f() - 1.0) * 30.0) as i32).clamp(0, 90) }; return s; }
     if s.meet > 0 {
         for _ in 0..1 + r.k(2) {
             let g = r.f() + r.f() - 1.0;
@@ -67,10 +82,10 @@ fn changed(mut s: Touch, r: &mut Rng) -> Touch {
             0 => s.hold = (s.hold + (g * 16.0) as i32).max(0),
             1 => s.steer = (s.steer + g * 0.8).clamp(-1.0, 1.0),
             2 | 3 => s.side = (s.side + g * 60.0).clamp(-150.0, 150.0),
-            4 => s.speed = (s.speed + g * 600.0).clamp(300.0, 2300.0),
+            4 => s.speed = if s.speed < 0.0 { (s.speed + g * 600.0).clamp(-1700.0, -300.0) } else { (s.speed + g * 600.0).clamp(300.0, 2300.0) },
             5 => if s.jump == NEVER { let n = random_touch(r); (s.jump, s.up, s.flip, s.angle) = (r.k(60) as i32, n.up, n.flip, n.angle) } else if s.jump >= 0 { s.jump = (s.jump + (g * 12.0) as i32).max(0) },
             6 => { s.up = (s.up + (g * 8.0) as i32).clamp(3, 24); s.flip = if s.flip < 0 { 2 + r.k(14) as i32 } else { (s.flip + (g * 8.0) as i32).max(2) }; }
-            7 => s.angle = (s.angle + g * 1.2).clamp(-3.1, 3.1),
+            7 => s.angle = if s.speed < 0.0 { s.angle + g * 1.2 } else { (s.angle + g * 1.2).clamp(-3.1, 3.1) },
             _ => if s.jump >= 0 && r.f() < 0.5 { s.jump = NEVER } else { s.flip = -1 },
         }
     }
@@ -163,9 +178,14 @@ impl Driver {
         // a point beside the ball, at right angles to the way there
         let to = Vec3A::new(to.x + to.y / flat * s.side, to.y - to.x / flat * s.side, 0.0);
         let off = to.dot(r).atan2(to.dot(f));
-        let boost = a.boost != 0 && q.boost > 0.0 && v < s.speed - 60.0 && s.speed > 1400.0 && self.t >= s.hold;
+        let boost = a.boost & 1 != 0 && q.boost > 0.0 && v < s.speed - 60.0 && s.speed > 1400.0 && self.t >= s.hold;
         let mut c = CarControls { throttle: ((s.speed - v) / 60.0).clamp(-1.0, 1.0), steer: if self.t < s.hold { s.steer } else { (3.0 * off).clamp(-1.0, 1.0) },
-            pitch: 0.0, yaw: 0.0, roll: 0.0, jump: false, boost, handbrake: false };
+            pitch: 0.0, yaw: 0.0, roll: 0.0, jump: false, boost, handbrake: self.t < s.slide };
+        if s.speed < 0.0 && self.t >= s.hold {        // tail first
+            let back = (-to.dot(r)).atan2(-to.dot(f));
+            c.steer = (3.0 * back).clamp(-1.0, 1.0) * if v > 0.0 { 1.0 } else { -1.0 };
+            c.boost = false;
+        }
         // still coming down from a dash: land on the wheels, nose within reach of the way the car is going
         if !q.is_on_ground() && self.t < s.jump && !self.dodged {
             let v = Vec3A::new(q.phys.vel.x, q.phys.vel.y, 0.0);
@@ -197,7 +217,8 @@ impl Worker {
         self.arena.clear_persistent_manifolds();
         let mut d = Driver { t: 0, grounded: true, dodged: false };
         let (mut near, mut near_at, mut aside) = (f32::MAX, 0, 0.0);
-        for k in 0..if s.meet > 0 { (s.meet + 12).min(FLIGHT) } else { REACH } {
+        let wide = a.boost & WIDE != 0;
+        for k in 0..if s.meet > 0 { (s.meet + 12).min(FLIGHT) } else if wide { FAR } else { REACH } {
             let (q, b) = (self.state(), self.arena.get_ball_state().phys);
             self.arena.set_car_controls(self.car, d.controls(s, &q, &b, a, path));
             let hit = self.arena.step_tick().iter().any(|e| matches!(e, ArenaEvent::CarHitBall(_)));
@@ -212,23 +233,25 @@ impl Worker {
                 let (good, miss) = worth(b.pos, b.vel, a);
                 return Result { score: good - a.hurry * k as f32 / 120.0 - if s.jump <= k { a.leap } else { 0.0 } - if s.meet > 0 { 2.0 * (from.boost - self.state().boost).max(0.0) } else { 0.0 }, at: k, vel: b.vel, miss };
             }
+            if wide && self.arena.get_ball_state().phys.pos.y.abs() > 5120.0 + BALL_R { break; }      // a goal
             let gap = self.arena.get_ball_state().phys.pos - self.state().phys.pos;
             let l = gap.length();
             if l < near { near = l; near_at = k; aside = (gap.x * (a.y - b.pos.y) - gap.y * (a.x - b.pos.x)).abs() / (a.x - b.pos.x).hypot(a.y - b.pos.y).max(1.0); }
-            else if k > near_at + if s.meet > 0 { 60 } else { 8 } { break; }
+            else if k > near_at + if s.meet > 0 { 60 } else if wide && near > 260.0 { 70 } else { 8 } { break; }
         }
         Result { score: -2500.0 - near - 0.5 * aside, at: -1, vel: Vec3A::ZERO, miss: 9999.0 }
     }
 
     fn find_touch(&mut self, from: CarState, ball: BallState, warm: Option<Touch>, a: &Aim, path: &[Vec3A], evals: usize, until: Option<Instant>, fresh: f32) -> (Result, Touch, usize) {
-        let mut best = warm.unwrap_or(Touch { hold: 0, steer: 0.0, side: 0.0, speed: 1400.0, jump: NEVER, up: 3, flip: 6, angle: 0.0, meet: 0, lift: 0.0 });
+        let mut best = warm.unwrap_or(Touch { hold: 0, steer: 0.0, side: 0.0, speed: 1400.0, jump: NEVER, up: 3, flip: 6, angle: 0.0, meet: 0, lift: 0.0, slide: 0 });
+        let wide = a.boost & WIDE != 0;
         let mut top = self.touch(from, ball, &best, a, path);
         let fly = a.fly != 0 && from.boost > 12.0;
         let mut n = 1;
         while n < evals && until.is_none_or(|t| Instant::now() < t) {
-            let mut s = if best.jump >= 0 && self.rng.f() < fresh { if fly && self.rng.f() < 0.6 { random_flight(&mut self.rng) } else { random_touch(&mut self.rng) } } else { changed(best, &mut self.rng) };
+            let mut s = if best.jump >= 0 && self.rng.f() < fresh { if fly && self.rng.f() < 0.6 { random_flight(&mut self.rng) } else if wide { wide_touch(&mut self.rng) } else { random_touch(&mut self.rng) } } else { changed(best, &mut self.rng, wide) };
             if s.meet > 0 {
-                for _ in 0..30 { if reachable(&s, &from, path, a) { break; } s = if best.meet > 0 { changed(best, &mut self.rng) } else { random_flight(&mut self.rng) }; }
+                for _ in 0..30 { if reachable(&s, &from, path, a) { break; } s = if best.meet > 0 { changed(best, &mut self.rng, wide) } else { random_flight(&mut self.rng) }; }
             }
             let r = self.touch(from, ball, &s, a, path);
             if r.score > top.score { top = r; best = s; }
@@ -292,13 +315,13 @@ pub unsafe extern "C" fn cd_touch(p: *mut Planner, now: *const State, ball: *con
     for i in 0..BLOCK {
         let (q, b) = (k.state(), k.arena.get_ball_state().phys);
         let c = d.controls(&best, &q, &b, &a, &path);
-        unsafe { *out.add(i) = Ctl { throttle: c.throttle, steer: c.steer, pitch: c.pitch, yaw: c.yaw, roll: c.roll, jump: if c.jump { 3 } else { 0 }, boost: c.boost as i32, handbrake: 0 }; }
+        unsafe { *out.add(i) = Ctl { throttle: c.throttle, steer: c.steer, pitch: c.pitch, yaw: c.yaw, roll: c.roll, jump: if c.jump { 3 } else { 0 }, boost: c.boost as i32, handbrake: c.handbrake as i32 }; }
         k.arena.set_car_controls(k.car, c);
         k.arena.step_tick();
     }
     for k in p.workers.iter_mut() { k.park_ball(); }
     let n = BLOCK as i32;
-    p.touch = Some(Touch { hold: (best.hold - n).max(0), jump: if best.jump == NEVER { NEVER } else { best.jump - n }, meet: if best.meet > 0 { (best.meet - n).max(1) } else { 0 }, ..best });
+    p.touch = Some(Touch { hold: (best.hold - n).max(0), slide: (best.slide - n).max(0), jump: if best.jump == NEVER { NEVER } else { best.jump - n }, meet: if best.meet > 0 { (best.meet - n).max(1) } else { 0 }, ..best });
     let o = unsafe { std::slice::from_raw_parts_mut(info, 7) };
     o.copy_from_slice(&[top.score, if top.at < 0 { -1.0 } else { (top.at + 1) as f32 / 120.0 }, top.vel.x, top.vel.y, top.vel.z, top.miss, best.meet as f32]);
     total as i32
