@@ -380,16 +380,26 @@ class Pilot:
         strike = getattr(order, "strike", None)
         if strike is not None:
             going, self.striking = self.striking, 0
-            choices = [(1, strike, strike.least)]
-            if strike.other is not None:                 # a good shot, else the pass, else any useful touch
-                choices = [(1, strike, strike.good), (2, strike.other, strike.other.least)] + choices
-            for kind, s, least in choices:
-                if self.strike(now, s, least, going == kind):
-                    self.striking = kind
-                    self.jumping = []
+            # Volt's fly=2 is a jump-only touch search, not Zolfy's fly=1
+            # aerial search. Let the native Hit -> Dash approach run first:
+            # it owns the car until the exact point where Hit would settle.
+            approach_first = (
+                isinstance(order, Hit)
+                and not going
+                and strike.aim.fly == 2
+                and self.hit_needs_dash(self.after(now), order)
+            )
+            if not approach_first:
+                choices = [(1, strike, strike.least)]
+                if strike.other is not None:             # a good shot, else the pass, else any useful touch
+                    choices = [(1, strike, strike.good), (2, strike.other, strike.other.least)] + choices
+                for kind, s, least in choices:
+                    if self.strike(now, s, least, going == kind):
+                        self.striking = kind
+                        self.jumping = []
+                        return
+                if strike.path and self.leap(now, strike):
                     return
-            if strike.path and self.leap(now, strike):
-                return
             self.jumping = []
         else:
             self.striking = 0
@@ -517,13 +527,18 @@ class Pilot:
             moves = moves + level(s, point)
         return False
 
+    def hit_needs_dash(self, s: State, order: Hit) -> bool:
+        """The exact native Hit threshold for handing its approach to Dash."""
+        d = hypot(order.spot[0] - s.pos[0], order.spot[1] - s.pos[1])
+        near, ahead = (EAGER_SETTLE, EAGER_SETTLE_TIME) if self.eager else (SETTLE, SETTLE_TIME)
+        return surface_of(s) is not FLOOR or d > near + ahead * hypot(s.vel[0], s.vel[1])
+
     def hit(self, now: State, order: Hit):
         """Cover the distance by chain dashing, then settle on the wheels and steer on to the ball."""
         s = self.after(now)
         d = hypot(order.spot[0] - s.pos[0], order.spot[1] - s.pos[1])
-        near, ahead = (EAGER_SETTLE, EAGER_SETTLE_TIME) if self.eager else (SETTLE, SETTLE_TIME)
-        if surface_of(s) is not FLOOR or d > near + ahead * hypot(s.vel[0], s.vel[1]):
-            self.dash(now, Dash(order.points, order.radius, keep=order.keep))
+        if self.hit_needs_dash(s, order):
+            self.dash(now, Dash(order.points, order.radius, keep=order.keep, eager=self.eager))
         elif (s.wheels >= 3 and s.up[2] > 0.9 or WHEELIE and (s.wheels >= 2 if WHEELIE == 1 else s.wheels == 2 and s.fwd[2] > 0.3) and s.up[2] > TIPPED and s.pos[2] < 60) and not s.flipping:
             self.settled += 1
             way = d + hypot(order.touch[0] - order.spot[0], order.touch[1] - order.spot[1])
@@ -548,7 +563,7 @@ class Pilot:
     def strike(self, now: State, order: Strike, least: float, going: bool) -> bool:
         """The last second before a touch: tries touches in the simulator and adds a block of the best one."""
         b = order.ball
-        if not going and (hypot(b[0] - now.pos[0], b[1] - now.pos[1]) > (FLY_FROM if order.aim.fly else STRIKE_FROM) or (b[2] > STRIKE_TOP and not order.aim.fly)):
+        if not going and (hypot(b[0] - now.pos[0], b[1] - now.pos[1]) > (FLY_FROM if order.aim.fly == 1 else STRIKE_FROM) or (b[2] > STRIKE_TOP and not order.aim.fly)):
             return False
         if not going:
             s = self.after(now)
