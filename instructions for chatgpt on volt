@@ -72,7 +72,7 @@ class Bot(VirxERLU):
 
         # Kickoff and Grid's defensive/emergency positioning no longer own
         # movement. Give the same Zolfy runner the ball as its live target.
-        force_contact = phase_kickoff or emergency
+        force_contact = phase_kickoff or emergency or current_name == "grid_defense"
         if force_contact and current is not None:
             target = self.ball.location
             owner = current_name
