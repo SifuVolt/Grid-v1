@@ -285,8 +285,10 @@ class Brain:
             if foe < t - SHADOW_EDGE - (STICK if self.last in ATTACKS else 0.0) + (STICK if self.last == "shadow" else 0.0):
                 return self.shadow(me, w, fp if SHADOW_FOE else p)
         self.last = "wall ball" if walled else "ball"
-        if walled:
-            return Dash([p, p, p], 80, eager=True)
+        # Keep Zolfy's native surface-relative Dash route for a wall ball,
+        # but attach the same RocketSim Strike used on the floor. Pilot first
+        # chain-dashes to the wall; once attached, its touch search can compare
+        # direct wall contact and a wall-jump aerial against waiting.
         want = shot(p, me.pos, w.side)
         if PASSING and (to := self.pass_to(me, w, t, p, want)) is not None:
             self.last = "pass"                   # perhaps: a good shot still comes first
@@ -324,11 +326,13 @@ class Brain:
                 for seconds, point, _ in w.ball
             )
             flight_search = FLY and (
-                p[2] > FLY_OVER or flight_now or flight_before_ground
+                walled or p[2] > FLY_OVER or flight_now or flight_before_ground
             )
             aim = Aim(0.0, w.side * BACK, GOAL_HALF, 480.0, POWER, hurry, LEAP, 1 + WIDE_BALL, int(flight_search))
             strike = Strike(w.ball_now, aim, LEAST if p[1] * w.side > 0 else LEAST_HOME, other,
                             within=WITHIN, heights=[(s, q[2]) for s, q, _ in w.ball] if FLY_LEAST else None, floor=FLY_LEAST, good=GOOD_SHOT if lane_clear(p, (0.0, w.side * BACK), w.foes) else GUARDED_SHOT)
+        if walled:
+            return Dash([p, p, p], 80, eager=True, strike=strike)
         if RUN_UP and not w.mates and wait and (not RUN_UP_FOE or foe > t + RUN_UP_FOE) and (spare := t - travel(me, (*touch, 17), self.dashes)) > RUN_UP:
             self.last = "run up"
             return Dash([self.run_up(me, w, t, touch, want, spare), (*touch, 17), after[0]], 250, strike=strike, eager=True)
