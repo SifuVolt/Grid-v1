@@ -1,6 +1,7 @@
 from util import routines, tools, utils
 from util.agent import Vector, VirxERLU
 from util.zolfy_attack import _ZolfyRunner
+import rlbot.flat as flat
 
 import json
 import math
