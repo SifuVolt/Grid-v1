@@ -352,17 +352,34 @@ impl Worker {
         // whether they can actually reach the fixed contact geometry.
         let fly = a.fly != 0 && from.boost > 1.0;
         let launch_flight = fly && from.is_on_ground();
+        let warm_flight = best.meet > 0;
+        let mut flight_anchor = best;
+        // Spend the first third establishing the best ordinary touch geometry.
+        // Then hold its side/lift offsets fixed while the remaining budget
+        // searches aerial take-offs against that same contact geometry.
+        let flight_start_after = (evals / 3).max(8).min(evals.max(1));
+        let mut flight_started = warm_flight || !launch_flight;
         let mut flight_profile = 0usize;
         let mut n = 1;
         while n < evals && until.is_none_or(|t| Instant::now() < t) {
-            // Always seed flight candidates when take-off is available. The old
-            // search only introduced them after the current best already had
-            // a jump, so a fresh search could spend its entire budget grounded.
-            // Once a flight is already warm-started, continue refining it in air.
-            let mut s = if launch_flight && n % 2 == 0
-                || fly && best.meet > 0 && self.rng.f() < 0.45
-            {
-                next_flight_candidate(&best, &mut self.rng, &mut flight_profile)
+            if launch_flight && !flight_started && n >= flight_start_after {
+                flight_anchor = best;
+                flight_started = true;
+            }
+
+            let mut s = if warm_flight {
+                // Continue the already-selected flight from its current state;
+                // do not invent a second take-off after the car is airborne.
+                changed(best, &mut self.rng, wide)
+            } else if launch_flight && flight_started {
+                // New aerials share the best ground-shot side/lift contact.
+                // Mutate a winning aerial occasionally, otherwise cycle through
+                // every explicit fast-aerial and one-jump-flip profile.
+                if best.meet > 0 && n % 4 == 0 {
+                    changed(best, &mut self.rng, wide)
+                } else {
+                    next_flight_candidate(&flight_anchor, &mut self.rng, &mut flight_profile)
+                }
             } else if self.rng.f() < fresh {
                 if wide { wide_touch(&mut self.rng) } else { random_touch(&mut self.rng) }
             } else {
@@ -379,7 +396,7 @@ impl Worker {
             if s.meet > 0 {
                 let mut retries = 0;
                 while !reachable(&s, &from, path, a) && retries < 12 {
-                    s = next_flight_candidate(&best, &mut self.rng, &mut flight_profile);
+                    s = next_flight_candidate(&flight_anchor, &mut self.rng, &mut flight_profile);
                     retries += 1;
                 }
                 if !reachable(&s, &from, path, a) {
