@@ -86,7 +86,7 @@ class Bot(VirxERLU):
             "recovery", "flip", "half_flip", "speedflip_kickoff",
             "kickoff_cheat", "kickoff", "kickoff_boost", "kickoff_dodge",
             "generic_kickoff", "emergency_clear", "emergency_save",
-            "wall_shot", "WallShot", "wall_approach", "wall_dash",
+            "wall_shot", "WallShot", "wall_dash",
         }
         if phase_kickoff:
             protected.add("goto_boost")
