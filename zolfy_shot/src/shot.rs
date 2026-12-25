@@ -244,12 +244,19 @@ impl Worker {
 
     fn find_touch(&mut self, from: CarState, ball: BallState, warm: Option<Touch>, a: &Aim, path: &[Vec3A], evals: usize, until: Option<Instant>, fresh: f32) -> (Result, Touch, usize) {
         let mut best = warm.unwrap_or(Touch { hold: 0, steer: 0.0, side: 0.0, speed: 1400.0, jump: NEVER, up: 3, flip: 6, angle: 0.0, meet: 0, lift: 0.0, slide: 0 });
+        // In Volt's contact mode, fly also gates jump-based shot touches.
+        // Pilot.dash() uses a separate planner path, so native chain-dash hops
+        // remain available when this flag is off.
+        if a.fly == 0 { best.jump = NEVER; best.meet = 0; }
         let wide = a.boost & WIDE != 0;
         let mut top = self.touch(from, ball, &best, a, path);
         let fly = a.fly != 0 && from.boost > 12.0;
         let mut n = 1;
         while n < evals && until.is_none_or(|t| Instant::now() < t) {
             let mut s = if best.jump >= 0 && self.rng.f() < fresh { if fly && self.rng.f() < 0.6 { random_flight(&mut self.rng) } else if wide { wide_touch(&mut self.rng) } else { random_touch(&mut self.rng) } } else { changed(best, &mut self.rng, wide) };
+            // Never let a warm-start or mutated candidate sneak a jump-shot
+            // below the selected ball-contact height threshold.
+            if a.fly == 0 { s.jump = NEVER; s.meet = 0; }
             if s.meet > 0 {
                 for _ in 0..30 { if reachable(&s, &from, path, a) { break; } s = if best.meet > 0 { changed(best, &mut self.rng, wide) } else { random_flight(&mut self.rng) }; }
             }
