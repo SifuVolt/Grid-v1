@@ -21,6 +21,8 @@ pub struct Touch { hold: i32, steer: f32, side: f32, speed: f32, jump: i32, up: 
     double_hold: i32, dodge: bool, angle: f32,
     /// a flight: be at the ball on this tick, `lift` above or below the line of the shot (0: no flight)
     meet: i32, lift: f32,
+    /// The surface normal at take-off; retained across four-tick replans.
+    normal: Vec3A,
     /// handbrake for this many ticks; a speed below zero is driving backwards
     slide: i32 }
 
@@ -46,7 +48,7 @@ fn random_touch(r: &mut Rng) -> Touch {
     let jump = if r.f() < 0.45 { r.k(80) as i32 } else { NEVER };
     Touch { hold: if r.f() < 0.5 { 0 } else { r.k(50) as i32 }, steer: r.stick(), side: (r.f() * 2.0 - 1.0) * 130.0, speed: 500.0 + r.f() * 1800.0,
         jump, up: if r.f() < 0.6 { 3 } else { 3 + r.k(21) as i32 }, flip: if r.f() < 0.75 { 2 + r.k(14) as i32 } else { -1 },
-        double_hold: 0, dodge: false, angle: (r.f() * 2.0 - 1.0) * 1.8, meet: 0, lift: 0.0, slide: 0 }
+        double_hold: 0, dodge: false, angle: (r.f() * 2.0 - 1.0) * 1.8, meet: 0, lift: 0.0, normal: Vec3A::Z, slide: 0 }
 }
 
 fn wide_touch(r: &mut Rng) -> Touch {
@@ -102,7 +104,7 @@ fn flight_candidate(base: &Touch, r: &mut Rng, profile: usize) -> Touch {
         hold: 0, steer: 0.0, side: base.side, speed: 2300.0,
         jump, up, flip, double_hold, dodge,
         angle: if dodge { (r.f() * 2.0 - 1.0) * 1.25 } else { 0.0 },
-        meet: min_meet + extra, lift: base.lift, slide: 0,
+        meet: min_meet + extra, lift: base.lift, normal: base.normal, slide: 0,
     }
 }
 
@@ -220,7 +222,7 @@ fn reachable(s: &Touch, q: &CarState, path: &[Vec3A], a: &Aim) -> bool {
     let jump_lift = 292.0 * air + 1458.0 * (h * air - h * h / 2.0) + second_lift;
     // Jump impulse follows the car's take-off normal (which may be a wall),
     // while gravity always remains world-down.
-    let normal = q.phys.rot_mat.z_axis;
+    let normal = s.normal;
     let gap = contact(s, *b, a, normal) - q.phys.pos - q.phys.vel * t
         - normal * jump_lift + Vec3A::Z * (325.0 * air * air);
 
@@ -243,7 +245,7 @@ impl Driver {
             let k = self.t - s.jump;
             if k == 0 {
                 self.grounded = q.is_on_ground();
-                if self.grounded { self.normal = q.phys.rot_mat.z_axis; }
+                self.normal = s.normal;
             }
             let left = (s.meet - self.t).max(1) as f32 / 120.0;
             let goal = contact(s, path[(s.meet as usize).min(path.len() - 1)], a, self.normal);
@@ -325,7 +327,7 @@ impl Worker {
         self.restore(from);
         self.arena.set_ball_state(ball);
         self.arena.clear_persistent_manifolds();
-        let mut d = Driver { t: 0, grounded: true, dodged: false, normal: Vec3A::Z };
+        let mut d = Driver { t: 0, grounded: true, dodged: false, normal: s.normal };
         let (mut near, mut near_at, mut aside) = (f32::MAX, 0, 0.0);
         let wide = a.boost & WIDE != 0;
         for k in 0..if s.meet > 0 { (s.meet + 12).min(FLIGHT) } else if wide { FAR } else { REACH } {
@@ -358,7 +360,7 @@ impl Worker {
         let mut best = warm.unwrap_or(Touch {
             hold: 0, steer: 0.0, side: 0.0, speed: 1400.0, jump: NEVER,
             up: 3, flip: 6, double_hold: 0, dodge: false, angle: 0.0,
-            meet: 0, lift: 0.0, slide: 0,
+            meet: 0, lift: 0.0, normal: from.phys.rot_mat.z_axis, slide: 0,
         });
         // In Volt's contact mode, fly also gates jump-based shot touches.
         // Pilot.dash() uses a separate planner path, so native chain-dash hops
@@ -369,6 +371,7 @@ impl Worker {
             best.double_hold = 0;
             best.dodge = false;
         }
+        if from.is_on_ground() { best.normal = from.phys.rot_mat.z_axis; }
         let wide = a.boost & WIDE != 0;
         let mut top = self.touch(from, ball, &best, a, path);
         // Short, low-boost aerials are still worth simulating; RocketSim decides
@@ -485,7 +488,7 @@ pub unsafe extern "C" fn cd_touch(p: *mut Planner, now: *const State, ball: *con
     let best = warm.unwrap();
     let k = &mut p.workers[0];
     k.restore(from); k.arena.set_ball_state(s); k.arena.clear_persistent_manifolds();
-    let mut d = Driver { t: 0, grounded: true, dodged: false, normal: Vec3A::Z };
+    let mut d = Driver { t: 0, grounded: true, dodged: false, normal: s.normal };
     for i in 0..BLOCK {
         let (q, b) = (k.state(), k.arena.get_ball_state().phys);
         let c = d.controls(&best, &q, &b, &a, &path);
@@ -509,7 +512,7 @@ mod aerial_search_tests {
         Touch {
             hold: 0, steer: 0.0, side: 42.0, speed: 1400.0,
             jump: NEVER, up: 3, flip: -1, double_hold: 0, dodge: false,
-            angle: 0.0, meet: 0, lift: 0.0, slide: 0,
+            angle: 0.0, meet: 0, lift: 0.0, normal: Vec3A::Z, slide: 0,
         }
     }
 
