@@ -19,6 +19,23 @@ class Bot(VirxERLU):
         self._zolfy_navigation_radius = None
         output = super().get_output(packet)
 
+        # Kickoff routines own the controller from kickoff pause through the
+        # first touch. Do not let the post-processing Zolfy navigation bridge
+        # replace their speedflip/cheat/boost controls with a Dash order.
+        if packet.match_info.match_phase == flat.MatchPhase.Kickoff:
+            runner = getattr(self, "_zolfy_runner", None)
+            if runner is not None:
+                runner.pause(self)
+            self._zolfy_navigation_active = False
+            self._zolfy_navigation_eager = False
+            self._zolfy_navigation_kind = None
+            self._zolfy_navigation_radius = 400.0
+            self._zolfy_navigation_last_target = None
+            self._zolfy_navigation_last_owner = None
+            self._zolfy_navigation_last_owner_id = None
+            self._zolfy_navigation_last_radius = None
+            return output
+
         active_run = bool(getattr(self, "_zolfy_navigation_active", False))
         target = getattr(self, "_zolfy_navigation_target", None)
         owner = getattr(self, "_zolfy_navigation_owner", None)
@@ -65,15 +82,14 @@ class Bot(VirxERLU):
 
         current = self.stack[-1] if self.stack else None
         current_name = current.__class__.__name__ if current is not None else None
-        phase_kickoff = packet.match_info.match_phase == flat.MatchPhase.Kickoff
         try:
             emergency = bool(self.defensive_emergency())
         except Exception:
             emergency = False
 
-        # Kickoff and Grid's defensive/emergency positioning no longer own
-        # movement. Give the same Zolfy runner the ball as its live target.
-        force_contact = phase_kickoff or emergency or current_name == "grid_defense"
+        # Grid's defensive/emergency positioning can use the Zolfy runner.
+        # Kickoff is handled above by Volt's dedicated kickoff routines.
+        force_contact = emergency or current_name == "grid_defense"
         if force_contact and current is not None:
             target = self.ball.location
             owner = current_name
