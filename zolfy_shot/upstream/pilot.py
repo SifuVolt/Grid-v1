@@ -37,8 +37,10 @@ STRIKE_FROM = 2400.0  # a touch is looked for within this distance of the ball
 AIR_STRIKE = True
 STRIKE_TOP = 450.0    # and below this height
 FLY_FROM = 3600.0     # the same when it may fly
-STRIKE_OPTIONS = 110  # touches tried per block
+STRIKE_OPTIONS = 110  # grounded touches tried per block
 KEEP_OPTIONS = 40     # the same once one has been found
+AERIAL_TOUCH_MICROS = 24_000
+AERIAL_TOUCH_OPTIONS = 320
 SETTLE = 700.0        # this far from the ball, plus SETTLE_TIME at the current speed, the chain ends and the wheels take over
 SETTLE_TIME = 0.5
 # in attack: dash for longer and start new chains sooner
@@ -554,7 +556,20 @@ class Pilot:
             s = self.after(now)
             if (s.up[2] < 0.3 or s.pos[2] > 200 or surface_of(s) is not FLOOR) if AIR_STRIKE else (s.wheels < 3 or s.up[2] < 0.9 or s.flipping or surface_of(s) is not FLOOR):
                 return False
-        t = self.planner.touch(now, b, self.queue, order.aim, going, self.micros, max(30, int((KEEP_OPTIONS if going else STRIKE_OPTIONS) * order.more) // self.planner.threads))
+        touch_options = max(
+            30,
+            int((KEEP_OPTIONS if going else STRIKE_OPTIONS) * order.more)
+            // self.planner.threads,
+        )
+        touch_micros = self.micros
+        if order.aim.fly:
+            # Flight mode compares fast aerial profiles against the same
+            # ground-selected contact point, so it gets a larger search slice.
+            touch_micros = max(touch_micros, AERIAL_TOUCH_MICROS)
+            touch_options = max(touch_options, AERIAL_TOUCH_OPTIONS)
+        t = self.planner.touch(
+            now, b, self.queue, order.aim, going, touch_micros, touch_options
+        )
         if t.time is not None and t.flight and order.heights and order.floor > 0:
             at = t.time + len(self.queue) / 120
             if min(order.heights, key=lambda h: abs(h[0] - at))[1] < order.floor:      # too low to fly for: the same on the ground

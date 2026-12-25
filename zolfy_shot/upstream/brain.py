@@ -46,6 +46,7 @@ WITHIN = 9.0           # the same in attack
 KICK_HURRY = 1500.0    # there, being first counts for more, but a solid hit for most
 FLY = True             # aerials by the touch planner
 FLY_OVER = 300.0       # look for aerials when the ball gets this high
+FLIGHT_LOOKAHEAD = 3.0 # RocketSim's expanded aerial-touch search horizon
 GOAL_HALF = 620.0      # a shot this far from the middle of the goal still counts as on target (the post is at 893)
 DEMO = 1               # with three or more: in attack, the second car charges at the defender closest to the ball
 DEMO_FROM = 0.0        # the ball must be this far into their half
@@ -313,7 +314,19 @@ class Brain:
                 # nobody near and too far out to shoot: keep the ball close and take it along
                 go = unit((-0.5 * p[0], w.side * BACK - p[1], 0.0))
                 other = Strike(w.ball_now, Aim(p[0] + 4000 * go[0], p[1] + 4000 * go[1], 500.0, 0.0, CONTROL_SPEED, 500.0, 300.0, 0, 0), PASS_LEAST, within=WITHIN)
-            aim = Aim(0.0, w.side * BACK, GOAL_HALF, 480.0, POWER, hurry, LEAP, 1 + WIDE_BALL, int(FLY and p[2] > FLY_OVER))
+            # Do not gate aerial simulation only on the eventual ground-reach
+            # point: that point may be low even though a faster high-ball
+            # contact exists before it. Let RocketSim compare those options.
+            flight_now = bool(w.ball and w.ball[0][1][2] > FLY_OVER)
+            flight_before_ground = any(
+                FLY_OVER < point[2]
+                and 0.20 <= seconds <= min(FLIGHT_LOOKAHEAD, t - 0.05)
+                for seconds, point, _ in w.ball
+            )
+            flight_search = FLY and (
+                p[2] > FLY_OVER or flight_now or flight_before_ground
+            )
+            aim = Aim(0.0, w.side * BACK, GOAL_HALF, 480.0, POWER, hurry, LEAP, 1 + WIDE_BALL, int(flight_search))
             strike = Strike(w.ball_now, aim, LEAST if p[1] * w.side > 0 else LEAST_HOME, other,
                             within=WITHIN, heights=[(s, q[2]) for s, q, _ in w.ball] if FLY_LEAST else None, floor=FLY_LEAST, good=GOOD_SHOT if lane_clear(p, (0.0, w.side * BACK), w.foes) else GUARDED_SHOT)
         if RUN_UP and not w.mates and wait and (not RUN_UP_FOE or foe > t + RUN_UP_FOE) and (spare := t - travel(me, (*touch, 17), self.dashes)) > RUN_UP:

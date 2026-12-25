@@ -21,6 +21,8 @@ jobs:
           python-version: "3.11"
       - name: Compile the current upstream Zolfy native planner
         run: cargo build --release --manifest-path zolfy_shot/Cargo.toml
+      - name: Test RocketSim aerial candidate profiles
+        run: cargo test --manifest-path zolfy_shot/Cargo.toml
       - name: Check Python syntax
         shell: pwsh
         run: |

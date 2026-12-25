@@ -9,7 +9,7 @@ const FAR: i32 = 200;
 /// Bit of `Aim::boost`: also try the handbrake and reversing, look further ahead, and allow for turning round first.
 const WIDE: i32 = 2;
 /// The same for a flight.
-const FLIGHT: i32 = 250;
+const FLIGHT: i32 = 360;
 const BALL_R: f32 = 91.25;
 /// `jump` when there is none. A jump that has already started has a negative tick.
 const NEVER: i32 = 9999;
@@ -17,7 +17,8 @@ const NEVER: i32 = 9999;
 /// One way to go for the ball: hold a steer for a while, then home in on a point beside it at a chosen speed,
 /// and perhaps jump or dodge into it.
 #[derive(Clone, Copy)]
-pub struct Touch { hold: i32, steer: f32, side: f32, speed: f32, jump: i32, up: i32, flip: i32, angle: f32,
+pub struct Touch { hold: i32, steer: f32, side: f32, speed: f32, jump: i32, up: i32, flip: i32,
+    double_hold: i32, dodge: bool, angle: f32,
     /// a flight: be at the ball on this tick, `lift` above or below the line of the shot (0: no flight)
     meet: i32, lift: f32,
     /// handbrake for this many ticks; a speed below zero is driving backwards
@@ -44,7 +45,8 @@ struct Result { score: f32, at: i32, vel: Vec3A, miss: f32 }
 fn random_touch(r: &mut Rng) -> Touch {
     let jump = if r.f() < 0.45 { r.k(80) as i32 } else { NEVER };
     Touch { hold: if r.f() < 0.5 { 0 } else { r.k(50) as i32 }, steer: r.stick(), side: (r.f() * 2.0 - 1.0) * 130.0, speed: 500.0 + r.f() * 1800.0,
-        jump, up: if r.f() < 0.6 { 3 } else { 3 + r.k(21) as i32 }, flip: if r.f() < 0.75 { 2 + r.k(14) as i32 } else { -1 }, angle: (r.f() * 2.0 - 1.0) * 1.8, meet: 0, lift: 0.0, slide: 0 }
+        jump, up: if r.f() < 0.6 { 3 } else { 3 + r.k(21) as i32 }, flip: if r.f() < 0.75 { 2 + r.k(14) as i32 } else { -1 },
+        double_hold: 0, dodge: false, angle: (r.f() * 2.0 - 1.0) * 1.8, meet: 0, lift: 0.0, slide: 0 }
 }
 
 fn wide_touch(r: &mut Rng) -> Touch {
@@ -55,25 +57,72 @@ fn wide_touch(r: &mut Rng) -> Touch {
     s
 }
 
-/// A jump now or soon, then boosting to where the ball will be. `flip` is the second jump here.
-fn random_flight(r: &mut Rng) -> Touch {
-    Touch { jump: if r.f() < 0.5 { 0 } else { r.k(50) as i32 }, up: [4, 12, 24, 24][r.k(4)], flip: if r.f() < 0.5 { 2 } else { -1 }, side: (r.f() * 2.0 - 1.0) * 60.0,
-        lift: (r.f() * 2.0 - 1.0) * 60.0, meet: 25 + r.k(FLIGHT as usize - 30) as i32, speed: 2300.0, hold: 0, ..random_touch(r) }
+/// Flight samples keep the selected ground-shot contact geometry (side and lift).
+/// They vary take-off timing, first-jump hold, fast double-jump timing/hold, and
+/// single-jump directional dodges. RocketSim then judges the actual contact.
+fn flight_candidate(base: &Touch, r: &mut Rng, profile: usize) -> Touch {
+    let (up, flip, double_hold, dodge) = match profile % 16 {
+        0 => (3, 1, 3, false),
+        1 => (4, 1, 3, false),
+        2 => (6, 1, 3, false),
+        3 => (3, 2, 3, false),
+        4 => (6, 2, 3, false),
+        5 => (4, -1, 0, false),
+        6 => (8, -1, 0, false),
+        7 => (12, -1, 0, false),
+        8 => (24, -1, 0, false),
+        9 => (4, 12, 1, true),
+        10 => (6, 20, 1, true),
+        11 => (8, 32, 1, true),
+        12 => (4, 6, 3, false),
+        13 => (8, 8, 3, false),
+        14 => (12, 3, 3, false),
+        _ => (18, 2, 3, false),
+    };
+    let jump = [0, 1, 2, 4, 6, 9, 12, 16, 20][r.k(9)] as i32;
+    let first_end = jump + up + flip.max(0) + double_hold;
+    let min_meet = (first_end + 18).max(25).min(FLIGHT - 1);
+    let span = (FLIGHT - min_meet).max(1) as usize;
+    let near_span = span.min(100);
+    let extra = (if r.f() < 0.7 { r.k(near_span + 1) } else { r.k(span + 1) }) as i32;
+    Touch {
+        hold: 0, steer: 0.0, side: base.side, speed: 2300.0,
+        jump, up, flip, double_hold, dodge,
+        angle: if dodge { (r.f() * 2.0 - 1.0) * 1.25 } else { 0.0 },
+        meet: min_meet + extra, lift: base.lift, slide: 0,
+    }
 }
 
 fn changed(mut s: Touch, r: &mut Rng, wide: bool) -> Touch {
     if wide && s.meet == 0 && r.f() < 0.15 { s.slide = if s.slide > 0 && r.f() < 0.3 { 0 } else { (s.slide + ((r.f() + r.f() - 1.0) * 30.0) as i32).clamp(0, 90) }; return s; }
     if s.meet > 0 {
+        // Keep the ground-selected contact point fixed while refining flight timing.
         for _ in 0..1 + r.k(2) {
             let g = r.f() + r.f() - 1.0;
-            match r.k(6) {
-                0 | 1 => s.meet = (s.meet + (g * 20.0) as i32).max(1),
-                2 => s.side = (s.side + g * 50.0).clamp(-130.0, 130.0),
-                3 => s.lift = (s.lift + g * 50.0).clamp(-130.0, 130.0),
-                4 => if s.jump >= 0 { s.jump = (s.jump + (g * 14.0) as i32).max(0) },
-                _ => { s.up = (s.up + (g * 10.0) as i32).clamp(3, 24); if r.f() < 0.4 { s.flip = if s.flip < 0 { 2 } else { -1 } } }
+            match r.k(7) {
+                0 | 1 => s.meet = (s.meet + (g * 24.0) as i32).max(1),
+                2 => if s.jump >= 0 { s.jump = (s.jump + (g * 8.0) as i32).clamp(0, 30) },
+                3 => s.up = (s.up + (g * 6.0) as i32).clamp(3, 24),
+                4 => {
+                    s.flip = if s.flip < 0 { 1 + r.k(30) as i32 } else if r.f() < 0.5 { -1 } else { (s.flip + (g * 8.0) as i32).clamp(1, 60) };
+                    if s.flip < 0 { s.double_hold = 0; s.dodge = false; }
+                    else if r.f() < 0.5 { s.double_hold = 1; s.dodge = true; }
+                    else { s.double_hold = 3; s.dodge = false; }
+                }
+                5 => {
+                    s.double_hold = [1, 2, 3, 4, 6][r.k(5)];
+                    if s.double_hold == 1 && r.f() < 0.5 { s.dodge = true; }
+                    else { s.dodge = false; }
+                }
+                _ => if s.dodge { s.angle = (s.angle + g * 0.5).clamp(-1.25, 1.25); } else if r.f() < 0.2 {
+                    s.dodge = true; s.double_hold = 1; s.flip = 1 + r.k(45) as i32;
+                    s.angle = (r.f() * 2.0 - 1.0) * 1.25;
+                },
             }
         }
+        if s.flip < 0 { s.double_hold = 0; s.dodge = false; }
+        let min_meet = (s.jump + s.up + s.flip.max(0) + s.double_hold + 18).max(25);
+        s.meet = s.meet.max(min_meet).min(FLIGHT - 1);
         return s;
     }
     for _ in 0..1 + r.k(2) {
@@ -83,10 +132,14 @@ fn changed(mut s: Touch, r: &mut Rng, wide: bool) -> Touch {
             1 => s.steer = (s.steer + g * 0.8).clamp(-1.0, 1.0),
             2 | 3 => s.side = (s.side + g * 60.0).clamp(-150.0, 150.0),
             4 => s.speed = if s.speed < 0.0 { (s.speed + g * 600.0).clamp(-1700.0, -300.0) } else { (s.speed + g * 600.0).clamp(300.0, 2300.0) },
-            5 => if s.jump == NEVER { let n = random_touch(r); (s.jump, s.up, s.flip, s.angle) = (r.k(60) as i32, n.up, n.flip, n.angle) } else if s.jump >= 0 { s.jump = (s.jump + (g * 12.0) as i32).max(0) },
+            5 => if s.jump == NEVER {
+                let n = random_touch(r);
+                (s.jump, s.up, s.flip, s.double_hold, s.dodge, s.angle) =
+                    (r.k(60) as i32, n.up, n.flip, n.double_hold, n.dodge, n.angle);
+            } else if s.jump >= 0 { s.jump = (s.jump + (g * 12.0) as i32).max(0) },
             6 => { s.up = (s.up + (g * 8.0) as i32).clamp(3, 24); s.flip = if s.flip < 0 { 2 + r.k(14) as i32 } else { (s.flip + (g * 8.0) as i32).max(2) }; }
             7 => s.angle = if s.speed < 0.0 { s.angle + g * 1.2 } else { (s.angle + g * 1.2).clamp(-3.1, 3.1) },
-            _ => if s.jump >= 0 && r.f() < 0.5 { s.jump = NEVER } else { s.flip = -1 },
+            _ => if s.jump >= 0 && r.f() < 0.5 { s.jump = NEVER; s.double_hold = 0; s.dodge = false; } else { s.flip = -1; s.double_hold = 0; s.dodge = false; },
         }
     }
     s
@@ -139,7 +192,13 @@ fn reachable(s: &Touch, q: &CarState, path: &[Vec3A], a: &Aim) -> bool {
     let (t, air) = (s.meet as f32 / 120.0, (s.meet - s.jump) as f32 / 120.0);
     if air < 0.15 { return false; }
     let h = s.up as f32 / 120.0;
-    let lift = 292.0 * air + 1458.0 * (h * air - h * h / 2.0) + if s.flip >= 0 { 292.0 * (air - h - 0.03).max(0.0) } else { 0.0 } - 325.0 * air * air;
+    let second_at = h + s.flip.max(0) as f32 / 120.0;
+    let second_air = (air - second_at).max(0.0);
+    let second_hold = (s.double_hold as f32 / 120.0).min(second_air);
+    let second_lift = if s.flip >= 0 && !s.dodge {
+        292.0 * second_air + 1458.0 * (second_hold * second_air - second_hold * second_hold / 2.0)
+    } else { 0.0 };
+    let lift = 292.0 * air + 1458.0 * (h * air - h * h / 2.0) + second_lift - 325.0 * air * air;
     let gap = contact(s, *b, a) - q.phys.pos - q.phys.vel * t - Vec3A::Z * lift;
     let push = (air - 0.25).max(0.0);
     gap.length() < 500.0 * push * push + 350.0 * (s.jump as f32 / 120.0).powi(2) + 120.0 && gap.z > -250.0
@@ -164,7 +223,19 @@ impl Driver {
                 boost: k > 3 && q.boost > 0.0 && size > 70.0 && q.phys.rot_mat.x_axis.dot(nose) > 0.8 && size > 17.0 * left * 1.0 };
             if self.grounded {
                 if k < s.up { c.jump = true; if k < 3 { c.pitch = 0.0; c.yaw = 0.0; c.roll = 0.0; } }
-                if s.flip >= 0 && k == s.up + s.flip { c.jump = true; c.pitch = 0.0; c.yaw = 0.0; c.roll = 0.0; }
+                let second = s.up + s.flip;
+                if s.flip >= 0 && k >= second && k < second + s.double_hold {
+                    c.jump = true;
+                    if s.dodge {
+                        c.pitch = -s.angle.cos();
+                        c.yaw = s.angle.sin();
+                        c.roll = 0.0;
+                    } else {
+                        c.pitch = 0.0;
+                        c.yaw = 0.0;
+                        c.roll = 0.0;
+                    }
+                }
             }
             self.t += 1;
             return c;
@@ -231,7 +302,9 @@ impl Worker {
                 }
                 let b = self.arena.get_ball_state().phys;
                 let (good, miss) = worth(b.pos, b.vel, a);
-                return Result { score: good - a.hurry * k as f32 / 120.0 - if s.jump <= k { a.leap } else { 0.0 } - if s.meet > 0 { 2.0 * (from.boost - self.state().boost).max(0.0) } else { 0.0 }, at: k, vel: b.vel, miss };
+                return Result { score: good - a.hurry * k as f32 / 120.0
+                    - if s.jump <= k { if s.meet > 0 { a.leap * 0.2 } else { a.leap } } else { 0.0 }
+                    - if s.meet > 0 { 2.0 * (from.boost - self.state().boost).max(0.0) } else { 0.0 }, at: k, vel: b.vel, miss };
             }
             if wide && self.arena.get_ball_state().phys.pos.y.abs() > 5120.0 + BALL_R { break; }      // a goal
             let gap = self.arena.get_ball_state().phys.pos - self.state().phys.pos;
@@ -243,22 +316,55 @@ impl Worker {
     }
 
     fn find_touch(&mut self, from: CarState, ball: BallState, warm: Option<Touch>, a: &Aim, path: &[Vec3A], evals: usize, until: Option<Instant>, fresh: f32) -> (Result, Touch, usize) {
-        let mut best = warm.unwrap_or(Touch { hold: 0, steer: 0.0, side: 0.0, speed: 1400.0, jump: NEVER, up: 3, flip: 6, angle: 0.0, meet: 0, lift: 0.0, slide: 0 });
+        let mut best = warm.unwrap_or(Touch {
+            hold: 0, steer: 0.0, side: 0.0, speed: 1400.0, jump: NEVER,
+            up: 3, flip: 6, double_hold: 0, dodge: false, angle: 0.0,
+            meet: 0, lift: 0.0, slide: 0,
+        });
         // In Volt's contact mode, fly also gates jump-based shot touches.
         // Pilot.dash() uses a separate planner path, so native chain-dash hops
         // remain available when this flag is off.
-        if a.fly == 0 { best.jump = NEVER; best.meet = 0; }
+        if a.fly == 0 {
+            best.jump = NEVER;
+            best.meet = 0;
+            best.double_hold = 0;
+            best.dodge = false;
+        }
         let wide = a.boost & WIDE != 0;
         let mut top = self.touch(from, ball, &best, a, path);
-        let fly = a.fly != 0 && from.boost > 12.0;
+        // Short, low-boost aerials are still worth simulating; RocketSim decides
+        // whether they can actually reach the fixed contact geometry.
+        let fly = a.fly != 0 && from.boost > 1.0;
         let mut n = 1;
         while n < evals && until.is_none_or(|t| Instant::now() < t) {
-            let mut s = if best.jump >= 0 && self.rng.f() < fresh { if fly && self.rng.f() < 0.6 { random_flight(&mut self.rng) } else if wide { wide_touch(&mut self.rng) } else { random_touch(&mut self.rng) } } else { changed(best, &mut self.rng, wide) };
+            // Always seed flight candidates when flight is enabled. The old
+            // search only introduced them after the current best already had
+            // a jump, so a fresh search could spend its entire budget grounded.
+            let mut s = if fly && (n % 2 == 0 || best.meet > 0 && self.rng.f() < 0.45) {
+                flight_candidate(&best, &mut self.rng, n)
+            } else if self.rng.f() < fresh {
+                if wide { wide_touch(&mut self.rng) } else { random_touch(&mut self.rng) }
+            } else {
+                changed(best, &mut self.rng, wide)
+            };
             // Never let a warm-start or mutated candidate sneak a jump-shot
             // below the selected ball-contact height threshold.
-            if a.fly == 0 { s.jump = NEVER; s.meet = 0; }
+            if a.fly == 0 {
+                s.jump = NEVER;
+                s.meet = 0;
+                s.double_hold = 0;
+                s.dodge = false;
+            }
             if s.meet > 0 {
-                for _ in 0..30 { if reachable(&s, &from, path, a) { break; } s = if best.meet > 0 { changed(best, &mut self.rng, wide) } else { random_flight(&mut self.rng) }; }
+                let mut retries = 0;
+                while !reachable(&s, &from, path, a) && retries < 12 {
+                    s = flight_candidate(&best, &mut self.rng, n + retries + 1);
+                    retries += 1;
+                }
+                if !reachable(&s, &from, path, a) {
+                    n += 1;
+                    continue;
+                }
             }
             let r = self.touch(from, ball, &s, a, path);
             if r.score > top.score { top = r; best = s; }
@@ -332,4 +438,37 @@ pub unsafe extern "C" fn cd_touch(p: *mut Planner, now: *const State, ball: *con
     let o = unsafe { std::slice::from_raw_parts_mut(info, 7) };
     o.copy_from_slice(&[top.score, if top.at < 0 { -1.0 } else { (top.at + 1) as f32 / 120.0 }, top.vel.x, top.vel.y, top.vel.z, top.miss, best.meet as f32]);
     total as i32
+}
+
+#[cfg(test)]
+mod aerial_search_tests {
+    use super::*;
+
+    fn base_touch() -> Touch {
+        Touch {
+            hold: 0, steer: 0.0, side: 42.0, speed: 1400.0,
+            jump: NEVER, up: 3, flip: -1, double_hold: 0, dodge: false,
+            angle: 0.0, meet: 0, lift: 0.0, slide: 0,
+        }
+    }
+
+    #[test]
+    fn flight_profiles_include_fast_aerial_and_single_jump_flip() {
+        let base = base_touch();
+        let mut rng = Rng(0x1234_5678_9abc_def1);
+        let fast = flight_candidate(&base, &mut rng, 0);
+        assert_eq!((fast.up, fast.flip, fast.double_hold, fast.dodge), (3, 1, 3, false));
+
+        let single = flight_candidate(&base, &mut rng, 5);
+        assert_eq!((single.up, single.flip, single.double_hold, single.dodge), (4, -1, 0, false));
+
+        let flipping = flight_candidate(&base, &mut rng, 9);
+        assert_eq!((flipping.up, flipping.flip, flipping.double_hold, flipping.dodge), (4, 12, 1, true));
+
+        for candidate in [fast, single, flipping] {
+            assert_eq!(candidate.side, base.side);
+            assert_eq!(candidate.lift, base.lift);
+            assert!(candidate.meet > candidate.jump + candidate.up + candidate.flip.max(0) + candidate.double_hold);
+        }
+    }
 }
