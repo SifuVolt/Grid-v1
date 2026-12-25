@@ -19,23 +19,6 @@ class Bot(VirxERLU):
         self._zolfy_navigation_radius = None
         output = super().get_output(packet)
 
-        # Kickoff routines own the controller from kickoff pause through the
-        # first touch. Do not let the post-processing Zolfy navigation bridge
-        # replace their speedflip/cheat/boost controls with a Dash order.
-        if packet.match_info.match_phase == flat.MatchPhase.Kickoff:
-            runner = getattr(self, "_zolfy_runner", None)
-            if runner is not None:
-                runner.pause(self)
-            self._zolfy_navigation_active = False
-            self._zolfy_navigation_eager = False
-            self._zolfy_navigation_kind = None
-            self._zolfy_navigation_radius = 400.0
-            self._zolfy_navigation_last_target = None
-            self._zolfy_navigation_last_owner = None
-            self._zolfy_navigation_last_owner_id = None
-            self._zolfy_navigation_last_radius = None
-            return output
-
         active_run = bool(getattr(self, "_zolfy_navigation_active", False))
         target = getattr(self, "_zolfy_navigation_target", None)
         owner = getattr(self, "_zolfy_navigation_owner", None)
@@ -88,7 +71,6 @@ class Bot(VirxERLU):
             emergency = False
 
         # Grid's defensive/emergency positioning can use the Zolfy runner.
-        # Kickoff is handled above by Volt's dedicated kickoff routines.
         force_contact = emergency or current_name == "grid_defense"
         if force_contact and current is not None:
             target = self.ball.location
@@ -100,7 +82,9 @@ class Bot(VirxERLU):
 
         protected = {
             "zolfy_attack", "Aerial", "Redirect", "double_jump",
-            "recovery", "flip", "half_flip",
+            "recovery", "flip", "half_flip", "speedflip_kickoff",
+            "kickoff_cheat", "kickoff", "kickoff_boost", "kickoff_dodge",
+            "generic_kickoff", "emergency_clear", "emergency_save",
             "wall_shot", "WallShot", "wall_approach", "wall_dash",
         }
         active = (
