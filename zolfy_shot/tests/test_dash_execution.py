@@ -152,6 +152,8 @@ def test_long_ground_routes_are_handed_to_zolfy_before_legacy_returns():
     attack_source = (ROOT / "util/zolfy_attack.py").read_text()
     assert "self.brain.attack(me, world, alone=False)" in attack_source
     assert "self.brain.decide(world)" not in attack_source
+    main_source = (ROOT / "instructions for chatgpt on volt").read_text()
+    assert 'current_name == "grid_defense"' in main_source
     brain_source = (ROOT / "zolfy_shot/upstream/brain.py").read_text()
     assert "int(FLY and p[2] > FLY_OVER)" in brain_source
     shot_source = (ROOT / "zolfy_shot/src/shot.rs").read_text()
