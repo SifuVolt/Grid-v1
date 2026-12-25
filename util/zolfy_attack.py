@@ -127,9 +127,6 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
     """Create a Volt routine candidate using Zolfy's own reach calculation."""
     if getattr(agent, "_zolfy_disabled", False):
         return None
-    emergency = getattr(agent, "defensive_emergency", None)
-    if callable(emergency) and emergency():
-        return None
     packet = getattr(agent, "_zolfy_packet", None)
     # Zolfy's archived Bot/Pilot consumes the RLBot v5 flat GamePacket. Do
     # not fabricate its jump/dodge state from VirxERLU's reduced car wrapper.
@@ -172,7 +169,7 @@ def find_zolfy_shot(agent, cap_=6, shot_type="SHOT_FOUND"):
 
     try:
         world = _build_world(agent, _basic_state(agent, packet), packet)
-        if world.kickoff or not world.ball or world.ball_now is None:
+        if not world.ball or world.ball_now is None:
             return None
 
         brain = _brain(agent)
@@ -303,20 +300,17 @@ class _ZolfyRunner:
         pilot = self.pilot
         pilot.queue = pending
         n = len(pending)
+        # Volt uses Zolfy's native attacker order generator for every movement
+        # owner. Do not run Brain.decide(): its support/guard/boost roles are
+        # deliberately bypassed so the Pilot always works toward ball contact.
+        # Kickoff is also a normal contact dash, never Zolfy's kickoff order.
+        world.kickoff = False
         if pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
-        elif navigation_mode:
-            # Match DashStriker.bot.make_plan: the complete Zolfy Brain chooses
-            # the next order from the current world every four ticks. Volt's
-            # captured target identifies which ordinary movement routine owns
-            # the car; it is not substituted for Zolfy's chosen destination.
-            order = self.brain.decide(world)
         else:
             me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
                     world.me.boost, world.index)
-            # The dedicated Volt shot facade has already elected the attacker.
-            # Keep this path on Zolfy's native attacker order generator.
             order = self.brain.attack(me, world, alone=False)
         at = getattr(order, "points", None) or [
             getattr(order, "point", None) or order.spot
