@@ -202,8 +202,14 @@ fn attitude(q: &CarState, nose: Vec3A) -> [f32; 3] {
 
 /// Where the car centre should be when it meets the ball at `b`.
 fn contact(s: &Touch, b: Vec3A, a: &Aim, normal: Vec3A) -> Vec3A {
-    let d = Vec3A::new(a.x - b.x, a.y - b.y, if a.top > 0.0 { (a.top * 0.6 - b.z).min(0.0) * 0.5 } else { 0.0 }).normalize_or_zero();
-    b - d * 125.0 + Vec3A::new(-d.y, d.x, 0.0) * s.side + normal * (s.lift - 15.0)
+    let mut d = Vec3A::new(a.x - b.x, a.y - b.y, if a.top > 0.0 { (a.top * 0.6 - b.z).min(0.0) * 0.5 } else { 0.0 });
+    // Wall approaches must place the car centre on the same surface plane:
+    // use the shot direction projected into the surface, not a floor-only
+    // XY offset that can put the target through the wall.
+    d -= normal * d.dot(normal);
+    d = d.normalize_or_zero();
+    let side = normal.cross(d).normalize_or_zero();
+    b - d * 125.0 + side * s.side + normal * (s.lift - 15.0)
 }
 
 /// Can boosting close the gap that is left after the jumps? Saves simulating hopeless flights.
