@@ -65,6 +65,7 @@ class Bot(VirxERLU):
 
         current = self.stack[-1] if self.stack else None
         current_name = current.__class__.__name__ if current is not None else None
+        phase_kickoff = packet.match_info.match_phase == flat.MatchPhase.Kickoff
         try:
             emergency = bool(self.defensive_emergency())
         except Exception:
@@ -87,6 +88,8 @@ class Bot(VirxERLU):
             "generic_kickoff", "emergency_clear", "emergency_save",
             "wall_shot", "WallShot", "wall_approach", "wall_dash",
         }
+        if phase_kickoff:
+            protected.add("goto_boost")
         active = (
             current
             if current_name == owner and current is not None and id(current) == owner_id
