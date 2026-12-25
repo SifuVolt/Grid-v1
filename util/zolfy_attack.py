@@ -215,6 +215,7 @@ class _ZolfyRunner:
         self.aim = (0.0, 0.0)
         self._paused = False
         self._was_navigation_dodging = False
+        self._was_kickoff = False
         self.restart()
 
     def restart(self):
@@ -300,7 +301,15 @@ class _ZolfyRunner:
         pilot = self.pilot
         pilot.queue = pending
         n = len(pending)
-        if pilot.flight is not None:
+        me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
+                world.me.boost, world.index)
+        if world.kickoff:
+            # A kickoff is a fresh scripted Zolfy Dash order, not a continuation
+            # of an aerial or an ordinary chain-dash navigation target.
+            # Brain.decide preserves Zolfy's taker/cheater/support assignment;
+            # its taker order carries flip=side, which starts Pilot.speedflip().
+            order = self.brain.decide(world) if navigation_mode else self.brain.attack(me, world, alone=False)
+        elif pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
         elif navigation_mode:
@@ -310,8 +319,6 @@ class _ZolfyRunner:
             # the car; it is not substituted for Zolfy's chosen destination.
             order = self.brain.decide(world)
         else:
-            me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
-                    world.me.boost, world.index)
             # The dedicated Volt shot facade has already elected the attacker.
             # Keep this path on Zolfy's native attacker order generator.
             order = self.brain.attack(me, world, alone=False)
@@ -415,12 +422,28 @@ class _ZolfyRunner:
         me = packet.players[agent.index]
         frame = packet.match_info.frame_num
         phase = packet.match_info.match_phase
+        kickoff = phase == flat.MatchPhase.Kickoff
         playing = (
             phase in (flat.MatchPhase.Active, flat.MatchPhase.Kickoff)
             and me.demolished_timeout < 0
         )
         ticks = frame - self.frame
         self.frame = frame
+
+        # Never carry an ordinary chain-dash queue or an old aerial through
+        # the kickoff pause. Zolfy starts its kickoff speedflip from a clean
+        # Pilot state; without this transition reset, queued navigation controls
+        # can keep playing and make kickoff look like slow chain-dashing.
+        if kickoff and not self._was_kickoff:
+            if self.plan is not None:
+                self.plan.result()
+                self.plan = None
+            self.restart()
+            self.pilot.reset()
+            self.state_is_clear = False
+            self._was_navigation_dodging = False
+            print("[ZOLFY KICKOFF] cleared navigation queue; starting native kickoff order", flush=True)
+        self._was_kickoff = kickoff
 
         # Match the archived DashStriker loop: tolerate packet/frame gaps up
         # to 30 ticks, consume skipped controls, and keep the dash combo alive.
