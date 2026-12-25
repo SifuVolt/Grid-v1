@@ -300,17 +300,20 @@ class _ZolfyRunner:
         pilot = self.pilot
         pilot.queue = pending
         n = len(pending)
-        # Volt uses Zolfy's native attacker order generator for every movement
-        # owner. Do not run Brain.decide(): its support/guard/boost roles are
-        # deliberately bypassed so the Pilot always works toward ball contact.
-        # Preserve the match-phase kickoff flag: Brain.attack() owns Zolfy's
-        # native kickoff Dash order, while Pilot executes its chain dashes.
         if pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
+        elif navigation_mode:
+            # Match DashStriker.bot.make_plan: the complete Zolfy Brain chooses
+            # the next order from the current world every four ticks. Volt's
+            # captured target identifies which ordinary movement routine owns
+            # the car; it is not substituted for Zolfy's chosen destination.
+            order = self.brain.decide(world)
         else:
             me = Car(tuple(world.me.pos), tuple(world.me.vel), tuple(world.me.fwd),
                     world.me.boost, world.index)
+            # The dedicated Volt shot facade has already elected the attacker.
+            # Keep this path on Zolfy's native attacker order generator.
             order = self.brain.attack(me, world, alone=False)
         at = getattr(order, "points", None) or [
             getattr(order, "point", None) or order.spot
