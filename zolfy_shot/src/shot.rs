@@ -488,7 +488,7 @@ pub unsafe extern "C" fn cd_touch(p: *mut Planner, now: *const State, ball: *con
     let best = warm.unwrap();
     let k = &mut p.workers[0];
     k.restore(from); k.arena.set_ball_state(s); k.arena.clear_persistent_manifolds();
-    let mut d = Driver { t: 0, grounded: true, dodged: false, normal: s.normal };
+    let mut d = Driver { t: 0, grounded: true, dodged: false, normal: best.normal };
     for i in 0..BLOCK {
         let (q, b) = (k.state(), k.arena.get_ball_state().phys);
         let c = d.controls(&best, &q, &b, &a, &path);
