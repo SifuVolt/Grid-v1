@@ -303,8 +303,8 @@ class _ZolfyRunner:
         # Volt uses Zolfy's native attacker order generator for every movement
         # owner. Do not run Brain.decide(): its support/guard/boost roles are
         # deliberately bypassed so the Pilot always works toward ball contact.
-        # Kickoff is also a normal contact dash, never Zolfy's kickoff order.
-        world.kickoff = False
+        # Preserve the match-phase kickoff flag: Brain.attack() owns Zolfy's
+        # native kickoff Dash order, while Pilot executes its chain dashes.
         if pilot.flight is not None:
             pilot.flight.time -= BLOCK / 120
             order = self.brain.follow(pilot.flight, world, pilot.flight.time)
