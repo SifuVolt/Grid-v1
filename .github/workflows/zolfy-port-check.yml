@@ -5,6 +5,7 @@ on:
     branches:
       - zolfy-attack-port
       - zolfy-chain-dash-port
+      - zolfy-nonstop-contact-chain-dash
   pull_request:
     branches:
       - partycannon-python-port
