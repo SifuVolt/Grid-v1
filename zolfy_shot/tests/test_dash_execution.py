@@ -45,9 +45,15 @@ def test_pilot_hit_uses_the_original_zolfy_dash_handoff():
     assert captured[0].eager is False
 
 
-def test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination():
+def test_navigation_uses_zolfy_attacker_contact_order_even_during_kickoff():
     runner = object.__new__(_ZolfyRunner)
-    world = SimpleNamespace(me=object(), index=0)
+    me = SimpleNamespace(
+        pos=(0.0, -2000.0, 17.0),
+        vel=(0.0, 0.0, 0.0),
+        fwd=(0.0, 1.0, 0.0),
+        boost=0.0,
+    )
+    world = SimpleNamespace(me=me, index=0, kickoff=True)
     chosen = Dash(
         [(420.0, 850.0, 17.0), (900.0, 1200.0, 17.0), (1400.0, 1600.0, 17.0)],
         radius=80.0,
@@ -56,8 +62,8 @@ def test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination():
     calls = []
     pilot = SimpleNamespace(queue=[object()], flight=None, tried=0)
 
-    def decide(actual_world):
-        calls.append(actual_world)
+    def attack(actual_me, actual_world, alone):
+        calls.append((actual_me, actual_world, alone))
         return chosen
 
     def think(now, order):
@@ -67,7 +73,7 @@ def test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination():
 
     pilot.think = think
     runner.pilot = pilot
-    runner.brain = SimpleNamespace(decide=decide)
+    runner.brain = SimpleNamespace(attack=attack)
     runner.aim = (0.0, 0.0)
 
     result = runner.make_plan(
@@ -76,7 +82,9 @@ def test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination():
         navigation_mode=True,
     )
 
-    assert calls == [world, chosen]
+    assert world.kickoff is False
+    assert calls[0][1:] == (world, False)
+    assert calls[1] is chosen
     assert runner.aim == (420.0, 850.0)
     assert len(result) == 1
 
@@ -141,7 +149,16 @@ def test_long_ground_routes_are_handed_to_zolfy_before_legacy_returns():
     assert "capture_zolfy_navigation_target(agent, final_target)" in routines_source
     assert "radius=175.0 if best_pad is not None else 400.0" in routines_source
     assert "if not boost.large:" in routines_source
-    assert "self.brain.decide(world)" in (ROOT / "util/zolfy_attack.py").read_text()
+    attack_source = (ROOT / "util/zolfy_attack.py").read_text()
+    assert "self.brain.attack(me, world, alone=False)" in attack_source
+    assert "self.brain.decide(world)" not in attack_source
+    brain_source = (ROOT / "zolfy_shot/upstream/brain.py").read_text()
+    assert "int(FLY and p[2] > FLY_OVER)" in brain_source
+    shot_source = (ROOT / "zolfy_shot/src/shot.rs").read_text()
+    assert "if a.fly == 0 { best.jump = NEVER; best.meet = 0; }" in shot_source
+    assert "if a.fly == 0 { s.jump = NEVER; s.meet = 0; }" in shot_source
+    pilot_source = (ROOT / "zolfy_shot/upstream/pilot.py").read_text()
+    assert "w.hop = float(ground is FLOOR)" in pilot_source
     assert 'runner = getattr(self, "_zolfy_runner", None)' in agent_source
     assert "_zolfy_navigation_runner" not in agent_source
     assert 'current_name != "zolfy_attack"' in agent_source
@@ -228,7 +245,7 @@ def test_archived_pilot_emits_real_chain_dash_from_dash_order():
 
 if __name__ == "__main__":
     test_pilot_hit_uses_the_original_zolfy_dash_handoff()
-    test_navigation_uses_zolfy_brain_to_choose_the_order_and_destination()
+    test_navigation_uses_zolfy_attacker_contact_order_even_during_kickoff()
     test_runner_read_handles_the_live_dodge_transition()
     test_long_ground_routes_are_handed_to_zolfy_before_legacy_returns()
     test_support_routine_has_no_small_pad_detour()
