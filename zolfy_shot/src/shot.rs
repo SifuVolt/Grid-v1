@@ -145,6 +145,12 @@ fn changed(mut s: Touch, r: &mut Rng, wide: bool) -> Touch {
     s
 }
 
+fn next_flight_candidate(base: &Touch, r: &mut Rng, profile: &mut usize) -> Touch {
+    let selected = *profile;
+    *profile += 1;
+    flight_candidate(base, r, selected)
+}
+
 /// How good it is that the ball leaves `p` with velocity `v`: about the useful uu/s, and by how much it misses.
 fn worth(p: Vec3A, v: Vec3A, a: &Aim) -> (f32, f32) {
     let (dx, dy) = (a.x - p.x, a.y - p.y);
@@ -200,8 +206,18 @@ fn reachable(s: &Touch, q: &CarState, path: &[Vec3A], a: &Aim) -> bool {
     } else { 0.0 };
     let lift = 292.0 * air + 1458.0 * (h * air - h * h / 2.0) + second_lift - 325.0 * air * air;
     let gap = contact(s, *b, a) - q.phys.pos - q.phys.vel * t - Vec3A::Z * lift;
-    let push = (air - 0.25).max(0.0);
-    gap.length() < 500.0 * push * push + 350.0 * (s.jump as f32 / 120.0).powi(2) + 120.0 && gap.z > -250.0
+
+    // This is only a cheap rejection bound before the full RocketSim rollout.
+    // Credit realistic boost displacement after a short orientation allowance,
+    // and account for boost likely spent on the ground before take-off. Keep it
+    // deliberately optimistic: the simulated rollout is the final reach test.
+    let takeoff = s.jump.max(0) as f32 / 120.0;
+    let boost_seconds = (q.boost / 33.3 - takeoff * 0.75)
+        .max(0.0)
+        .min((air - 0.18).max(0.0));
+    let boost_reach = 0.5 * 1058.0 * boost_seconds * boost_seconds;
+    let ground_runup = 350.0 * takeoff * takeoff;
+    gap.length() < boost_reach + ground_runup + 160.0 && gap.z > -350.0
 }
 
 impl Driver {
@@ -335,13 +351,18 @@ impl Worker {
         // Short, low-boost aerials are still worth simulating; RocketSim decides
         // whether they can actually reach the fixed contact geometry.
         let fly = a.fly != 0 && from.boost > 1.0;
+        let launch_flight = fly && from.is_on_ground();
+        let mut flight_profile = 0usize;
         let mut n = 1;
         while n < evals && until.is_none_or(|t| Instant::now() < t) {
-            // Always seed flight candidates when flight is enabled. The old
+            // Always seed flight candidates when take-off is available. The old
             // search only introduced them after the current best already had
             // a jump, so a fresh search could spend its entire budget grounded.
-            let mut s = if fly && (n % 2 == 0 || best.meet > 0 && self.rng.f() < 0.45) {
-                flight_candidate(&best, &mut self.rng, n)
+            // Once a flight is already warm-started, continue refining it in air.
+            let mut s = if launch_flight && n % 2 == 0
+                || fly && best.meet > 0 && self.rng.f() < 0.45
+            {
+                next_flight_candidate(&best, &mut self.rng, &mut flight_profile)
             } else if self.rng.f() < fresh {
                 if wide { wide_touch(&mut self.rng) } else { random_touch(&mut self.rng) }
             } else {
@@ -358,7 +379,7 @@ impl Worker {
             if s.meet > 0 {
                 let mut retries = 0;
                 while !reachable(&s, &from, path, a) && retries < 12 {
-                    s = flight_candidate(&best, &mut self.rng, n + retries + 1);
+                    s = next_flight_candidate(&best, &mut self.rng, &mut flight_profile);
                     retries += 1;
                 }
                 if !reachable(&s, &from, path, a) {
@@ -456,13 +477,19 @@ mod aerial_search_tests {
     fn flight_profiles_include_fast_aerial_and_single_jump_flip() {
         let base = base_touch();
         let mut rng = Rng(0x1234_5678_9abc_def1);
-        let fast = flight_candidate(&base, &mut rng, 0);
+        let mut profile = 0usize;
+        let samples: Vec<_> = (0..16)
+            .map(|_| next_flight_candidate(&base, &mut rng, &mut profile))
+            .collect();
+        assert_eq!(profile, 16);
+
+        let fast = samples[0];
         assert_eq!((fast.up, fast.flip, fast.double_hold, fast.dodge), (3, 1, 3, false));
 
-        let single = flight_candidate(&base, &mut rng, 5);
+        let single = samples[5];
         assert_eq!((single.up, single.flip, single.double_hold, single.dodge), (4, -1, 0, false));
 
-        let flipping = flight_candidate(&base, &mut rng, 9);
+        let flipping = samples[9];
         assert_eq!((flipping.up, flipping.flip, flipping.double_hold, flipping.dodge), (4, 12, 1, true));
 
         for candidate in [fast, single, flipping] {
