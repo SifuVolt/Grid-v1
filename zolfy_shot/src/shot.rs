@@ -184,7 +184,7 @@ fn worth(p: Vec3A, v: Vec3A, a: &Aim) -> (f32, f32) {
     (1300.0 * on + speed * (0.25 + 0.75 * on), miss)
 }
 
-struct Driver { t: i32, grounded: bool, dodged: bool }
+struct Driver { t: i32, grounded: bool, dodged: bool, normal: Vec3A }
 
 /// Sticks that turn the car to point `nose` forward, roof up.
 fn attitude(q: &CarState, nose: Vec3A) -> [f32; 3] {
@@ -199,9 +199,9 @@ fn attitude(q: &CarState, nose: Vec3A) -> [f32; 3] {
 }
 
 /// Where the car centre should be when it meets the ball at `b`.
-fn contact(s: &Touch, b: Vec3A, a: &Aim) -> Vec3A {
+fn contact(s: &Touch, b: Vec3A, a: &Aim, normal: Vec3A) -> Vec3A {
     let d = Vec3A::new(a.x - b.x, a.y - b.y, if a.top > 0.0 { (a.top * 0.6 - b.z).min(0.0) * 0.5 } else { 0.0 }).normalize_or_zero();
-    b - d * 125.0 + Vec3A::new(-d.y, d.x, 0.0) * s.side + Vec3A::Z * (s.lift - 15.0)
+    b - d * 125.0 + Vec3A::new(-d.y, d.x, 0.0) * s.side + normal * (s.lift - 15.0)
 }
 
 /// Can boosting close the gap that is left after the jumps? Saves simulating hopeless flights.
@@ -217,8 +217,12 @@ fn reachable(s: &Touch, q: &CarState, path: &[Vec3A], a: &Aim) -> bool {
     let second_lift = if s.flip >= 0 && !s.dodge {
         292.0 * second_air + 1458.0 * (second_hold * second_air - second_hold * second_hold / 2.0)
     } else { 0.0 };
-    let lift = 292.0 * air + 1458.0 * (h * air - h * h / 2.0) + second_lift - 325.0 * air * air;
-    let gap = contact(s, *b, a) - q.phys.pos - q.phys.vel * t - Vec3A::Z * lift;
+    let jump_lift = 292.0 * air + 1458.0 * (h * air - h * h / 2.0) + second_lift;
+    // Jump impulse follows the car's take-off normal (which may be a wall),
+    // while gravity always remains world-down.
+    let normal = q.phys.rot_mat.z_axis;
+    let gap = contact(s, *b, a, normal) - q.phys.pos - q.phys.vel * t
+        - normal * jump_lift + Vec3A::Z * (325.0 * air * air);
 
     // This is only a cheap rejection bound before the full RocketSim rollout.
     // Credit realistic boost displacement after a short orientation allowance,
@@ -237,16 +241,22 @@ impl Driver {
     fn controls(&mut self, s: &Touch, q: &CarState, b: &PhysState, a: &Aim, path: &[Vec3A]) -> CarControls {
         if s.meet > 0 && self.t >= s.jump {
             let k = self.t - s.jump;
-            if k == 0 { self.grounded = q.is_on_ground(); }
+            if k == 0 {
+                self.grounded = q.is_on_ground();
+                if self.grounded { self.normal = q.phys.rot_mat.z_axis; }
+            }
             let left = (s.meet - self.t).max(1) as f32 / 120.0;
-            let goal = contact(s, path[(s.meet as usize).min(path.len() - 1)], a);
+            let goal = contact(s, path[(s.meet as usize).min(path.len() - 1)], a, self.normal);
             let mut rest = goal - q.phys.pos - q.phys.vel * left + Vec3A::Z * 325.0 * left * left;
             let holding = (s.up - k).max(0) as f32 / 120.0;
             let second = s.flip >= 0 && k < s.up + s.flip;
-            rest -= q.phys.rot_mat.z_axis * (1458.0 * holding * (left - holding / 2.0).max(0.0) + if second { 292.0 * left } else { 0.0 });
+            rest -= self.normal * (1458.0 * holding * (left - holding / 2.0).max(0.0) + if second { 292.0 * left } else { 0.0 });
             let size = rest.length();
             let mut nose = if size > 70.0 { rest / size } else { (b.pos - q.phys.pos).normalize_or_zero() };
-            if k <= s.up + s.flip.max(0) { nose.z = nose.z.max(0.2); nose = nose.normalize(); }
+            if k <= s.up + s.flip.max(0) {
+                let normal_part = nose.dot(self.normal);
+                if normal_part < 0.2 { nose = (nose + self.normal * (0.2 - normal_part)).normalize(); }
+            }
             let [pitch, yaw, roll] = attitude(q, nose);
             let mut c = CarControls { throttle: 1.0, steer: 0.0, pitch, yaw, roll, jump: false, handbrake: false,
                 boost: k > 3 && q.boost > 0.0 && size > 70.0 && q.phys.rot_mat.x_axis.dot(nose) > 0.8 && size > 17.0 * left * 1.0 };
@@ -315,7 +325,7 @@ impl Worker {
         self.restore(from);
         self.arena.set_ball_state(ball);
         self.arena.clear_persistent_manifolds();
-        let mut d = Driver { t: 0, grounded: true, dodged: false };
+        let mut d = Driver { t: 0, grounded: true, dodged: false, normal: Vec3A::Z };
         let (mut near, mut near_at, mut aside) = (f32::MAX, 0, 0.0);
         let wide = a.boost & WIDE != 0;
         for k in 0..if s.meet > 0 { (s.meet + 12).min(FLIGHT) } else if wide { FAR } else { REACH } {
@@ -475,7 +485,7 @@ pub unsafe extern "C" fn cd_touch(p: *mut Planner, now: *const State, ball: *con
     let best = warm.unwrap();
     let k = &mut p.workers[0];
     k.restore(from); k.arena.set_ball_state(s); k.arena.clear_persistent_manifolds();
-    let mut d = Driver { t: 0, grounded: true, dodged: false };
+    let mut d = Driver { t: 0, grounded: true, dodged: false, normal: Vec3A::Z };
     for i in 0..BLOCK {
         let (q, b) = (k.state(), k.arena.get_ball_state().phys);
         let c = d.controls(&best, &q, &b, &a, &path);
