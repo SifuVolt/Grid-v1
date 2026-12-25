@@ -18,7 +18,7 @@ from .surface import BACK, SIDE, surface_of
 
 CONTACT = 150.0        # car centre to ball centre when they touch
 SHOT_RADIUS = 30.0     # how far off the line through the ball a shot may be
-PASSING = True
+PASSING = False  # Volt contact mode: do not pass away from the ball
 LANE = 350.0           # an opponent this close to the ball's path cuts a pass out
 RUN_AT = 1.2           # seconds before the touch at which the receiver sets off
 PASS_SPEED = 2000.0    # of the ball, on average
@@ -32,9 +32,9 @@ LOW = 165.0            # a ball below this can be hit with the wheels down
 CRUISE = 2150.0
 SHORT_OF_BOOST = 35.0
 AERIAL_TOP = 1500.0
-SAVES = True
+SAVES = False  # Volt contact mode: always attack the predicted ball contact
 SAVE_TOP = 250.0       # a ball above this is met later, or in the air
-KICK = True            # plan the kickoff touch as well
+KICK = False           # Volt replaces kickoff with the ordinary contact dash
 SPEEDFLIP = 1          # kick off with a speedflip, and no boost after it
 KICK_BURN = 1          # kickoff: boost all the way after the speedflip too (0: V3, boost only in the flip)
 FIFTY = 1              # kickoff: flip into the ball when the opponent is there first or not this much later (DashSave V3)
@@ -92,7 +92,7 @@ SHADOW_IN = 0.0        # no shadowing once the ball is this near our goal's midd
 SHADOW_WALL = 0        # also shadow a ball on the wall that the opponent gets first
 HOME_AHEAD = 300.0     # one-on-one: this far ahead of the ball, we get home instead
 BEHIND = 1100.0        # from far away, aim for a point up to this far behind the ball
-RUN_UP = 0.5           # with this many seconds to spare before a high ball comes down, dash for a run-up (0: wait under it; alone only, a team-mate is left on its own by it)
+RUN_UP = 0.0           # Volt contact mode: do not leave the ball for a run-up
 FETCH = 60.0           # with less boost than this, the run-up goes by way of a big pad if there is time
 STICK = 0.4            # seconds in favour of going on with the attack rather than home
 OFF_LINE = 0.9         # radians the shot may differ from the car's own line to the ball, far away
@@ -313,7 +313,7 @@ class Brain:
                 # nobody near and too far out to shoot: keep the ball close and take it along
                 go = unit((-0.5 * p[0], w.side * BACK - p[1], 0.0))
                 other = Strike(w.ball_now, Aim(p[0] + 4000 * go[0], p[1] + 4000 * go[1], 500.0, 0.0, CONTROL_SPEED, 500.0, 300.0, 0, 0), PASS_LEAST, within=WITHIN)
-            aim = Aim(0.0, w.side * BACK, GOAL_HALF, 480.0, POWER, hurry, LEAP, 1 + WIDE_BALL, int(FLY and any(q[2] > FLY_OVER for s, q, _ in w.ball if s < 2.0)))
+            aim = Aim(0.0, w.side * BACK, GOAL_HALF, 480.0, POWER, hurry, LEAP, 1 + WIDE_BALL, int(FLY and p[2] > FLY_OVER))
             strike = Strike(w.ball_now, aim, LEAST if p[1] * w.side > 0 else LEAST_HOME, other,
                             within=WITHIN, heights=[(s, q[2]) for s, q, _ in w.ball] if FLY_LEAST else None, floor=FLY_LEAST, good=GOOD_SHOT if lane_clear(p, (0.0, w.side * BACK), w.foes) else GUARDED_SHOT)
         if RUN_UP and not w.mates and wait and (not RUN_UP_FOE or foe > t + RUN_UP_FOE) and (spare := t - travel(me, (*touch, 17), self.dashes)) > RUN_UP:
