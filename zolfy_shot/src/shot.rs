@@ -523,6 +523,22 @@ mod aerial_search_tests {
     }
 
     #[test]
+    fn wall_contact_geometry_stays_on_the_wall_plane() {
+        let mut touch = base_touch();
+        touch.side = 0.0;
+        touch.lift = 15.0;
+        let aim = Aim {
+            x: 0.0, y: 5120.0, half: 300.0, top: 0.0,
+            speed: 2000.0, hurry: 0.0, leap: 0.0, boost: 0, fly: 1,
+        };
+        let ball = Vec3A::new(4000.0, 100.0, 600.0);
+        let wall_contact = contact(&touch, ball, &aim, Vec3A::X);
+        let floor_contact = contact(&touch, ball, &aim, Vec3A::Z);
+        assert!((wall_contact.x - ball.x).abs() < 0.001);
+        assert!((floor_contact.z - ball.z).abs() < 0.001);
+    }
+
+    #[test]
     fn flight_profiles_include_fast_aerial_and_single_jump_flip() {
         let mut base = base_touch();
         // A wall take-off normal must survive candidate generation and the
