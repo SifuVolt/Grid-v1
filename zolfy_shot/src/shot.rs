@@ -518,7 +518,10 @@ mod aerial_search_tests {
 
     #[test]
     fn flight_profiles_include_fast_aerial_and_single_jump_flip() {
-        let base = base_touch();
+        let mut base = base_touch();
+        // A wall take-off normal must survive candidate generation and the
+        // subsequent four-tick RocketSim replans.
+        base.normal = Vec3A::X;
         let mut rng = Rng(0x1234_5678_9abc_def1);
         let mut profile = 0usize;
         let samples: Vec<_> = (0..20)
@@ -538,6 +541,7 @@ mod aerial_search_tests {
         for candidate in &samples {
             assert_eq!(candidate.side, base.side);
             assert_eq!(candidate.lift, base.lift);
+            assert_eq!(candidate.normal, Vec3A::X);
             assert!(candidate.meet > candidate.jump + candidate.up + candidate.flip.max(0) + candidate.double_hold);
         }
     }
