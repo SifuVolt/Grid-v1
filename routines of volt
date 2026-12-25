@@ -439,6 +439,13 @@ class wall_approach:
         speed_required = cap(distance / max(T - jump_time, 0.12), 500, 2200)
         local_angle = abs(math.atan2(local_target.y, local_target.x))
 
+        # Keep Volt's wall-plan/shot handoff active, but let the archived
+        # Zolfy Brain and Pilot own the approach movement. Brain chooses the
+        # live wall-ball order; Pilot handles surface-relative driving and
+        # its native wall_dash sequence. The wrapper only applies this while
+        # this exact wall_approach instance still owns the stack.
+        capture_zolfy_navigation_target(agent, target_og_pos)
+
         attached = (
             abs(car.location.x) > 3720
             and abs(car.up.x) > 0.34
