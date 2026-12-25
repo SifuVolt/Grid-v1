@@ -61,25 +61,38 @@ fn wide_touch(r: &mut Rng) -> Touch {
 /// They vary take-off timing, first-jump hold, fast double-jump timing/hold, and
 /// single-jump directional dodges. RocketSim then judges the actual contact.
 fn flight_candidate(base: &Touch, r: &mut Rng, profile: usize) -> Touch {
-    let (up, flip, double_hold, dodge) = match profile % 16 {
-        0 => (3, 1, 3, false),
-        1 => (4, 1, 3, false),
-        2 => (6, 1, 3, false),
-        3 => (3, 2, 3, false),
-        4 => (6, 2, 3, false),
-        5 => (4, -1, 0, false),
-        6 => (8, -1, 0, false),
-        7 => (12, -1, 0, false),
-        8 => (24, -1, 0, false),
-        9 => (4, 12, 1, true),
-        10 => (6, 20, 1, true),
-        11 => (8, 32, 1, true),
-        12 => (4, 6, 3, false),
-        13 => (8, 8, 3, false),
-        14 => (12, 3, 3, false),
-        _ => (18, 2, 3, false),
+    let (up, flip, double_hold, dodge) = match profile % 20 {
+        // Classic fast aerials: hold the first jump, release briefly, tap the
+        // second jump, and keep boosting/orienting through the flight.
+        0 => (24, 2, 1, false),
+        1 => (24, 1, 1, false),
+        2 => (18, 2, 1, false),
+        3 => (12, 2, 1, false),
+        4 => (8, 2, 1, false),
+        5 => (6, 2, 1, false),
+        6 => (4, 2, 1, false),
+        7 => (3, 1, 1, false),
+        // Also test slightly longer second-jump holds.
+        8 => (3, 1, 3, false),
+        9 => (6, 2, 3, false),
+        // One-jump aerials without a second press.
+        10 => (4, -1, 0, false),
+        11 => (8, -1, 0, false),
+        12 => (12, -1, 0, false),
+        13 => (24, -1, 0, false),
+        // One first jump followed by a directional dodge/flip.
+        14 => (4, 12, 1, true),
+        15 => (6, 20, 1, true),
+        16 => (8, 32, 1, true),
+        17 => (4, 6, 3, false),
+        18 => (8, 8, 3, false),
+        _ => (12, 3, 3, false),
     };
-    let jump = [0, 1, 2, 4, 6, 9, 12, 16, 20][r.k(9)] as i32;
+    let jump = if profile % 20 < 10 {
+        [0, 0, 1, 2, 4, 6][r.k(6)] as i32
+    } else {
+        [0, 2, 4, 6, 9, 12, 16, 20][r.k(8)] as i32
+    };
     let first_end = jump + up + flip.max(0) + double_hold;
     let min_meet = (first_end + 18).max(25).min(FLIGHT - 1);
     let span = (FLIGHT - min_meet).max(1) as usize;
@@ -495,21 +508,21 @@ mod aerial_search_tests {
         let base = base_touch();
         let mut rng = Rng(0x1234_5678_9abc_def1);
         let mut profile = 0usize;
-        let samples: Vec<_> = (0..16)
+        let samples: Vec<_> = (0..20)
             .map(|_| next_flight_candidate(&base, &mut rng, &mut profile))
             .collect();
-        assert_eq!(profile, 16);
+        assert_eq!(profile, 20);
 
         let fast = samples[0];
-        assert_eq!((fast.up, fast.flip, fast.double_hold, fast.dodge), (3, 1, 3, false));
+        assert_eq!((fast.up, fast.flip, fast.double_hold, fast.dodge), (24, 2, 1, false));
 
-        let single = samples[5];
+        let single = samples[10];
         assert_eq!((single.up, single.flip, single.double_hold, single.dodge), (4, -1, 0, false));
 
-        let flipping = samples[9];
+        let flipping = samples[14];
         assert_eq!((flipping.up, flipping.flip, flipping.double_hold, flipping.dodge), (4, 12, 1, true));
 
-        for candidate in [fast, single, flipping] {
+        for candidate in &samples {
             assert_eq!(candidate.side, base.side);
             assert_eq!(candidate.lift, base.lift);
             assert!(candidate.meet > candidate.jump + candidate.up + candidate.flip.max(0) + candidate.double_hold);
