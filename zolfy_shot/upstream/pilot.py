@@ -550,11 +550,28 @@ class Pilot:
     def strike(self, now: State, order: Strike, least: float, going: bool) -> bool:
         """The last second before a touch: tries touches in the simulator and adds a block of the best one."""
         b = order.ball
-        if not going and (hypot(b[0] - now.pos[0], b[1] - now.pos[1]) > (FLY_FROM if order.aim.fly else STRIKE_FROM) or (b[2] > STRIKE_TOP and not order.aim.fly)):
+        surface_now = surface_of(now)
+        wall_now = surface_now is not FLOOR
+        distance = sqrt(sum((b[i] - now.pos[i]) ** 2 for i in range(3))) if wall_now else hypot(b[0] - now.pos[0], b[1] - now.pos[1])
+        if not going and (distance > (FLY_FROM if order.aim.fly else STRIKE_FROM) or (b[2] > STRIKE_TOP and not order.aim.fly)):
             return False
         if not going:
             s = self.after(now)
-            if (s.up[2] < 0.3 or s.pos[2] > 200 or surface_of(s) is not FLOOR) if AIR_STRIKE else (s.wheels < 3 or s.up[2] < 0.9 or s.flipping or surface_of(s) is not FLOOR):
+            surface = surface_of(s)
+            on_wall = surface is not FLOOR
+            if on_wall:
+                # A wall aerial is valid only from the same driveable wall as
+                # the predicted ball contact. Do not launch across corners or
+                # from a different wall.
+                wall_ball = (
+                    surface.name == "left" and abs(b[0] + SIDE) < 300
+                    or surface.name == "right" and abs(b[0] - SIDE) < 300
+                    or surface.name == "front" and abs(b[1] + BACK) < 300
+                    or surface.name == "back" and abs(b[1] - BACK) < 300
+                )
+                if not wall_ball or dot(s.up, surface.axes[2]) < 0.3 or s.wheels < 2:
+                    return False
+            elif (s.up[2] < 0.3 or s.pos[2] > 200) if AIR_STRIKE else (s.wheels < 3 or s.up[2] < 0.9 or s.flipping):
                 return False
         touch_options = max(
             30,
